@@ -1,5 +1,7 @@
 # Jak AccessOS ma prowadzić rozmowę i wykonywać zadania
 
+Stan wdrożenia tego projektu opisują [ADR 0004](adr/0004-pilot.md) i [wyniki próby lokalnej](../dowody/0.3.0-local.1/README.md). Poniższe diagramy pozostają docelową architekturą do porównania.
+
 **Projekt do porównania w 0.3.0.** Telefon prowadzi zadanie, pilnuje źródła odpowiedzi i pozwala przerwać każdy krok. Interpreter proponuje, co zrobić dalej. Można więc porównać różne modele, zachowując to samo zachowanie przycisku, lektury i błędów. W próbie używamy wyłącznie fikcyjnych danych, atrap narzędzi i własnego ekranu. Nie wybrano usługi ani budżetu.
 
 ## Punkt wyjścia w 0.2.0

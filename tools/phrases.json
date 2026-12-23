@@ -13,5 +13,17 @@
   "faster": "Przyspiesz.",
   "restart": "Czytaj od początku.",
   "close": "Zakończ czytanie.",
-  "readMail": "Przeczytaj maila."
+  "readMail": "Przeczytaj maila.",
+  "whenStart": "O której zaczyna się spotkanie?",
+  "whenArrive": "O której mam tam być?",
+  "fromWhere": "Skąd wiesz?",
+  "place": "Gdzie się spotykamy?",
+  "confirmBy": "Do kiedy mam potwierdzić?",
+  "sensor": "Jaka jest temperatura w salonie?",
+  "inOffice": "A w gabinecie?",
+  "setpoint": "Jaka jest nastawa w gabinecie?",
+  "target": "Jaka jest temperatura zadana w gabinecie?",
+  "correct": "Czytaj dalej, a właściwie o której mam tam być?",
+  "returnToMail": "Dobra, możesz czytać dalej.",
+  "personal": "Wyślij wiadomość do banku."
 }

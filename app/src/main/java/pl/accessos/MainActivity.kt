@@ -2,11 +2,16 @@ package pl.accessos
 
 import android.Manifest.permission.RECORD_AUDIO
 import android.app.Activity
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager.PERMISSION_GRANTED
 import android.media.*
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.provider.Settings
@@ -14,30 +19,36 @@ import android.view.WindowManager
 
 class MainActivity : Activity() {
     private lateinit var session: Session
+    private lateinit var home: HomeView
+    private val app get() = application as AccessApp
+    private val handler = Handler(Looper.getMainLooper())
+    private val routeReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) interrupt()
+        }
+    }
     private val audio by lazy { getSystemService(AudioManager::class.java) }
     private val focus by lazy {
         AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
             .setAudioAttributes(speechAttributes)
             .setWillPauseWhenDucked(true)
             .setOnAudioFocusChangeListener { change ->
-                if (change < 0) {
-                    session.stop(true)
-                    stopEmergency()
-                }
+                if (change < 0) interrupt()
             }.build()
     }
     private val tone by lazy { runCatching { ToneGenerator(AudioManager.STREAM_MUSIC, 55) }.getOrNull() }
     private var emergency: MediaPlayer? = null
     private var first = true
+    private var requestingPermission = false
     private var pendingPermission = false
     private var foreground = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         volumeControlStream = AudioManager.STREAM_MUSIC
-        val app = application as AccessApp
-        val home = HomeView(this, ::press, { text ->
-            if (!session.screen.active && requestAudio()) session.command(text)
+        home = HomeView(this, ::press, { text ->
+            if (foreground && emergency == null && !requestingPermission &&
+                !session.screen.active && requestAudio()) session.command(text)
         }) {
             startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
         }
@@ -45,10 +56,15 @@ class MainActivity : Activity() {
             home.render(state)
             if (state.active) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             else {
+                app.voice.endTurn()
                 window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 audio.abandonAudioFocusRequest(focus)
             }
-        }, ::feedback)
+        }, ::feedback, deadline = Deadline { delay, expire ->
+            val task = Runnable(expire)
+            handler.postDelayed(task, delay)
+            return@Deadline { handler.removeCallbacks(task) }
+        })
         setContentView(home)
         home.render(session.screen)
     }
@@ -56,12 +72,11 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         foreground = true
+        app.voice.onRouteLost = ::interrupt
+        registerReceiver(routeReceiver, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY))
         if (pendingPermission) {
             pendingPermission = false
-            if (requestAudio()) {
-                if (checkSelfPermission(RECORD_AUDIO) == PERMISSION_GRANTED) session.start()
-                else session.denied()
-            }
+            announcePermission()
         } else if (first) {
             first = false
             if (requestAudio()) session.welcome()
@@ -76,6 +91,7 @@ class MainActivity : Activity() {
     }
 
     private fun press() {
+        if (!foreground || requestingPermission) return
         if (emergency != null) {
             stopEmergency()
             session.stop()
@@ -83,17 +99,24 @@ class MainActivity : Activity() {
             session.stop()
         } else if (checkSelfPermission(RECORD_AUDIO) != PERMISSION_GRANTED) {
             feedback(Signal.PRESS)
+            requestingPermission = true
             requestPermissions(arrayOf(RECORD_AUDIO), 1)
         } else if (requestAudio()) session.start()
     }
 
     override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
         super.onRequestPermissionsResult(code, permissions, results)
-        if (code != 1) return
+        if (code != 1 || !requestingPermission) return
+        requestingPermission = false
         if (!foreground) pendingPermission = true
-        else if (requestAudio()) {
-            if (results.firstOrNull() == PERMISSION_GRANTED) session.start() else session.denied()
-        }
+        else announcePermission()
+    }
+
+    // Permission may arrive late. Only a fresh press can start a new capture.
+    private fun announcePermission() {
+        if (session.screen.active || !requestAudio()) return
+        if (checkSelfPermission(RECORD_AUDIO) == PERMISSION_GRANTED) session.permissionGranted()
+        else session.denied()
     }
 
     private fun feedback(event: Signal) {
@@ -111,27 +134,48 @@ class MainActivity : Activity() {
             Signal.FAULT -> {
                 buzz(260)
                 tone?.startTone(ToneGenerator.TONE_PROP_NACK, 200)
-                if (requestAudio()) {
-                    emergency = MediaPlayer.create(this, R.raw.no_voice)?.apply {
-                        setOnCompletionListener { stopEmergency() }
-                        start()
-                    }
-                }
+                if (foreground && requestAudio()) playEmergency()
             }
         }
     }
 
+    private fun playEmergency() {
+        val player = runCatching { MediaPlayer.create(this, R.raw.no_voice) }.getOrNull()
+        if (player == null) {
+            audio.abandonAudioFocusRequest(focus)
+            return
+        }
+        emergency = player
+        home.render(session.screen.copy(phase = Phase.SPEAKING))
+        runCatching {
+            player.setOnCompletionListener { if (emergency === it) stopEmergency() }
+            player.setOnErrorListener { failed, _, _ ->
+                if (emergency === failed) stopEmergency()
+                true
+            }
+            player.start()
+        }.onFailure { stopEmergency() }
+    }
+
     private fun stopEmergency() {
-        emergency?.release()
-        if (emergency != null) audio.abandonAudioFocusRequest(focus)
+        val player = emergency ?: return
         emergency = null
+        player.release()
+        audio.abandonAudioFocusRequest(focus)
+        home.render(session.screen)
+    }
+
+    private fun interrupt() {
+        session.stop(true)
+        stopEmergency()
+        tone?.stopTone()
     }
 
     override fun onPause() {
         foreground = false
-        session.stop(true)
-        stopEmergency()
-        tone?.stopTone()
+        app.voice.onRouteLost = null
+        unregisterReceiver(routeReceiver)
+        interrupt()
         super.onPause()
     }
 

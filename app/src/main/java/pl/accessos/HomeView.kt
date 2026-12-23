@@ -7,6 +7,8 @@ import android.graphics.drawable.RippleDrawable
 import android.content.res.ColorStateList
 import android.util.TypedValue
 import android.view.Gravity
+import android.os.SystemClock
+import android.view.MotionEvent
 import android.view.View
 import android.widget.*
 import kotlin.math.min
@@ -19,14 +21,10 @@ private val muted = Color.rgb(190, 207, 220)
 private val coral = Color.rgb(255, 143, 125)
 private fun Context.dp(n: Int) = (n * resources.displayMetrics.density).roundToInt()
 
-private class TalkButton(context: Context) : Button(context) {
+// A STOP node can never turn into a microphone, even for a delayed click.
+private class TalkButton @JvmOverloads constructor(context: Context, private val active: Boolean = false) : Button(context) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    var active = false
-        set(value) {
-            field = value
-            contentDescription = if (value) "Stop. Zatrzymaj" else "Mów. Uruchom mikrofon"
-            invalidate()
-        }
+    var enableAfterMs = 0L
 
     init {
         background = null
@@ -35,7 +33,23 @@ private class TalkButton(context: Context) : Button(context) {
         isHapticFeedbackEnabled = false
         minimumWidth = 0
         minimumHeight = 0
-        active = false
+        contentDescription = if (active) "Stop. Zatrzymaj" else "Mów. Uruchom mikrofon"
+    }
+
+    override fun performClick(): Boolean {
+        if (!isShown || !isEnabled || SystemClock.uptimeMillis() < enableAfterMs) return false
+        return super.performClick()
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            if (active) {
+                performClick()
+                return true
+            }
+            if (event.eventTime < enableAfterMs) return false
+        }
+        return if (active) true else super.onTouchEvent(event)
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -102,7 +116,12 @@ class HomeView @JvmOverloads constructor(
 
     private val title = label("", 38, bold = true)
     private val detail = label("", 19, muted)
-    private val primary = TalkButton(context)
+    private val primary = FrameLayout(context)
+    private val talk = TalkButton(context, false)
+    private val stop = TalkButton(context, true).apply { visibility = GONE }
+    private val mode = Button(context)
+    private var questions = false
+    private var previous = Screen()
     private val tests = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private val keys = mutableListOf<Button>()
     private val progress = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply {
@@ -145,7 +164,10 @@ class HomeView @JvmOverloads constructor(
         detail.minLines = 4
         column.addView(detail, layout())
         gap(5, 0.6f)
-        primary.setOnClickListener { onPress() }
+        talk.setOnClickListener { if (!previous.active) onPress() }
+        stop.setOnClickListener { if (previous.active) onPress() }
+        primary.addView(talk, FrameLayout.LayoutParams(-1, -1))
+        primary.addView(stop, FrameLayout.LayoutParams(-1, -1))
         val screenWidth = resources.configuration.screenWidthDp
         val diameter = min(294, min(screenWidth - 36, (resources.configuration.screenHeightDp * 0.33).toInt().coerceAtLeast(210)))
         column.addView(primary, layout(dp(diameter), dp(diameter)))
@@ -164,7 +186,23 @@ class HomeView @JvmOverloads constructor(
         gap(10, 1.2f)
         column.addView(View(context).apply { setBackgroundColor(0xFF2C3C4C.toInt()) }, layout(-1, dp(1)))
         gap(10)
-        column.addView(label("Test bez mikrofonu", 15, muted, true), layout())
+        val category = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
+        category.addView(label("Test bez mikrofonu", 15, muted, true).apply {
+            gravity = Gravity.START
+        }, layout(0, -2, 1f))
+        category.addView(mode.apply {
+            isAllCaps = false
+            setTextColor(mint)
+            textSize = 16f
+            minimumHeight = dp(48)
+            setPadding(dp(16), 0, dp(16), 0)
+            background = RippleDrawable(ColorStateList.valueOf(0x553FE6BF), rounded(0xFF153531.toInt(), 22), null)
+            setOnClickListener {
+                questions = !questions
+                render(previous)
+            }
+        }, layout(-2))
+        column.addView(category, layout())
         gap(6)
         val stacked = resources.configuration.fontScale > 1.3f || screenWidth < 355
         repeat(2) {
@@ -199,9 +237,13 @@ class HomeView @JvmOverloads constructor(
     private fun gap(height: Int, weight: Float = 0f) = column.addView(Space(context), layout(-1, dp(height), weight))
 
     fun render(state: Screen) {
+        if (previous.mail != null && state.mail == null) questions = false
+        if (previous.active && !state.active) talk.enableAfterMs = SystemClock.uptimeMillis() + 320
+        previous = state
         title.text = state.title
         detail.text = state.hint
-        primary.active = state.active
+        stop.visibility = if (state.active) VISIBLE else GONE
+        talk.visibility = if (state.active) GONE else VISIBLE
         settings.visibility = if (state.settings) VISIBLE else GONE
         val mark = state.mail
         progress.visibility = if (mark == null) INVISIBLE else VISIBLE
@@ -220,7 +262,18 @@ class HomeView @JvmOverloads constructor(
             help.text = if (state.active) "Aby przerwać" else "Spróbuj powiedzieć"
             example.text = if (state.active) "Naciśnij STOP" else "„Przeczytaj wiadomość”"
         }
-        val actions = if (mark == null) listOf(
+        mode.text = if (questions) "Sterowanie" else "Pytania"
+        mode.contentDescription = if (questions) "Pokaż sterowanie bez mikrofonu" else "Pokaż przykładowe pytania"
+        mode.isEnabled = !state.active
+        val actions = if (questions && mark != null) listOf(
+            "Start" to "O której zaczyna się spotkanie?", "Na którą?" to "O której mam tam być?",
+            "Miejsce" to "Gdzie się spotykamy?", "Termin" to "Do kiedy mam potwierdzić?",
+            "Skąd wiesz?" to "Skąd wiesz?", "Powtórz" to "Powtórz"
+        ) else if (questions) listOf(
+            "Salon" to "Jaka jest temperatura w salonie?", "A gabinet?" to "A w gabinecie?",
+            "Nastawa" to "Jaka jest nastawa w gabinecie?", "Skąd wiesz?" to "Skąd wiesz?",
+            "Powtórz" to "Powtórz", "Czytaj mail" to "Przeczytaj wiadomość"
+        ) else if (mark == null) listOf(
             "Godzina" to "Która jest godzina?", "Powtórz" to "Powtórz", "Czytaj mail" to "Przeczytaj wiadomość"
         ) else listOf(
             if (mark.finished) "Od nowa" to "Czytaj od początku" else "Dalej" to "Czytaj dalej",
@@ -228,17 +281,17 @@ class HomeView @JvmOverloads constructor(
             if (mark.pace == Pace.NORMAL) "Zwolnij" to "Zwolnij" else "Normalnie" to "Normalne tempo",
             "Godzina" to "Która jest godzina?", "Zakończ" to "Zakończ"
         )
-        tests.getChildAt(1).visibility = if (mark != null) VISIBLE else GONE
+        tests.getChildAt(1).visibility = if (actions.size > 3) VISIBLE else GONE
         tests.alpha = if (state.active) 0.6f else 1f
         actions.forEachIndexed { index, (name, command) ->
             keys[index].apply {
                 text = name
                 tag = command
                 contentDescription = "Test bez mikrofonu. $command"
-                isEnabled = !state.active && !(index == 3 && mark?.finished == true)
-                setTextColor(when (index) {
-                    0 -> if (mark != null) mint else light
-                    5 -> coral
+                isEnabled = !state.active && !(!questions && index == 3 && mark?.finished == true)
+                setTextColor(when {
+                    index == 0 && mark != null -> mint
+                    index == 5 && !questions -> coral
                     else -> light
                 })
             }

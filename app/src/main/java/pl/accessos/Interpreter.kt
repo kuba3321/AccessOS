@@ -9,10 +9,18 @@ interface Interpreter {
     fun cancel()
 }
 
+// The session passes the whole final utterance and a snapshot, never a document body.
+interface ModelGateway : Interpreter {
+    fun propose(turn: Turn, result: (Decision) -> Unit)
+
+    override fun interpret(text: String, result: (Decision) -> Unit) =
+        propose(Turn(0L, text, TaskState(null, null, SourceStamp())), result)
+}
+
 sealed interface Decision
 enum class Command : Decision {
     CLOCK, REPEAT, OPEN, RESTART, RESUME, PREVIOUS, REPLAY, SLOW, FAST, NORMAL, CLOSE, HELP,
-    UNKNOWN, UNAVAILABLE
+    PAUSE, CLARIFY, CLARIFY_POSITION, UNKNOWN, UNAVAILABLE
 }
 
 // An answer is only for speaking. It can never enter the command parser.

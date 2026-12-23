@@ -1,6 +1,8 @@
 # AccessOS • decyzje przed 0.3.0
 
-23 grudnia 2026 r. · stan odniesienia [0.2.0](../dowody/0.2.0/README.md), tag `v0.2.0`, commit `0ddcbe9` · **do zatwierdzenia kierunku prób**
+23 grudnia 2026 r. · stan odniesienia [0.2.0](../dowody/0.2.0/README.md), tag `v0.2.0`, commit `0ddcbe9` · **zatwierdzona i wykonana pierwsza próba lokalna**
+
+**Aktualny stan.** [Wyniki 0.3.0-local.1](../dowody/0.3.0-local.1/README.md) oraz [ADR 0004](adr/0004-pilot.md) opisują zrealizowany etap, rundę 4 i recenzje. Poniżej zachowano plan i wyniki badawcze sprzed implementacji. Warianty głosowe, dostęp do usług, płatne próby i urządzenie rodziny nadal czekają na osobne decyzje.
 
 **Rekomendacja.** Zachować kontrolę sesji, uprawnień, narzędzi, zakładki i głośnika na telefonie. Porównać, kto rozumie wypowiedź i w jaki sposób prowadzi rozmowę. Dostawca, budżet, docelowy głos i reguły przekazywania pytań pozostają otwarte. W tej rewizji zmieniły się badania, protokół testów i instrukcje. APK działa jak dotychczas. Nie wywoływaliśmy usług AI na danych projektu, nie kupowaliśmy kredytów i nie udzielaliśmy nowych uprawnień.
 
@@ -90,4 +92,4 @@ Czwartą rundę organizacyjną, czyli implementację, uruchomić dopiero po zatw
 
 ## Decyzje właściciela
 
-**Teraz** zatwierdzenie lub zmiana kierunku pierwszej lokalnej próby. Bez wyboru modelu i wydatków. **Przed usługami** ustalić dostawców dopuszczonych dla tego zastosowania, region, retencję, konkretne kategorie danych, maksymalny koszt prób, zasady zatrzymania oraz miejsce utrzymania pośrednika. API tekstowe, głos, dokument i obraz mają odrębne zakresy. **Przed urządzeniem i kontami** oddzielna zgoda na instalację, głos użytkownika, dostęp do aplikacji, uprawnienia, skróty awaryjne, utrwalanie preferencji i ewentualne przyszłe działania. Żadna z tych zgód nie wynika z samej akceptacji planu.
+**Zatwierdzono** lokalną implementację i próby na emulatorze. **Przed usługami** ustalić dostawców dopuszczonych dla tego zastosowania, region, retencję, konkretne kategorie danych, maksymalny koszt prób, zasady zatrzymania oraz miejsce utrzymania pośrednika. API tekstowe, głos, dokument i obraz mają odrębne zakresy. **Przed urządzeniem i kontami** oddzielna zgoda na instalację, głos użytkownika, dostęp do aplikacji, uprawnienia, skróty awaryjne, utrwalanie preferencji i ewentualne przyszłe działania. Żadna z tych zgód nie wynika z samej akceptacji planu.

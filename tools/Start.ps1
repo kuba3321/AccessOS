@@ -6,10 +6,12 @@ $devices = adb.exe devices
 if ($LASTEXITCODE -ne 0) { throw 'ADB nie odpowiada.' }
 if (-not ($devices -match "^$serial\s")) {
     $flags = "-avd $avd -port 5574 -memory 4096 -gpu auto -timezone Europe/Warsaw -no-snapshot -no-boot-anim -no-metrics"
-    if ($QA) { $flags += ' -grpc 8556 -grpc-use-token' }
+    if ($QA) { $flags += ' -grpc 8556 -grpc-use-token -no-window' }
     else { $flags += ' -allow-host-audio' }
     Write-Host "Uruchamiam $avd. Pierwszy start moze potrwac okolo minuty."
-    Start-Process -FilePath "$env:ANDROID_HOME\emulator\emulator.exe" -ArgumentList $flags -RedirectStandardOutput "$root\.local\start.log" -RedirectStandardError "$root\.local\start.err"
+    $launch = @{}
+    if ($QA) { $launch.WindowStyle = 'Hidden' }
+    Start-Process -FilePath "$env:ANDROID_HOME\emulator\emulator.exe" -ArgumentList $flags -RedirectStandardOutput "$root\.local\start.log" -RedirectStandardError "$root\.local\start.err" @launch
 }
 $deadline = (Get-Date).AddMinutes(3)
 do {

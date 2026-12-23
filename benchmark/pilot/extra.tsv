@@ -1,0 +1,29 @@
+id	group	context	turns	expected
+e01	korekta	list	Chwileczkę, o której mam tam być, a właściwie o której zaczynamy?	START
+e02	korekta	list	Czekaj, o której zaczynamy… nie, jednak na którą mam przyjść?	ARRIVAL
+e03	korekta	list	Czekaj, to nie tak. Powiedz mi, na którą mam tam dotrzeć.	ARRIVAL
+e04	korekta	list	O której mam przyjść, poprawka, gdzie się spotykamy?	PLACE
+e05	korekta	list	Poczekaj, przeczytaj list, nie, raczej przypomnij, do kiedy potwierdzić obecność.	CONFIRM
+e06	korekta	list	Czekaj, wznów… a właściwie powtórz tylko to ostatnie zdanie.	ONCE3
+e07	korekta	list	Nie od początku. Wróć do tego, co czytałeś.	FROM3
+e08	list	list	Przypomnij mi, o której w końcu zaczyna się spacer po zmianie.	START
+e09	list	list	Czy mam być na miejscu dziesięć minut przed rozpoczęciem spaceru?	ARRIVAL
+e10	list	list	Do kiedy należy potwierdzić przyjście? | A gdzie to jest napisane?	CONFIRM | WHY_CONFIRM
+e11	list	list	Do kiedy muszę poprosić o pomoc z przystanku? | A kiedy mam potwierdzić udział?	HELP_BY | CONFIRM
+e12	list	list	Co z załącznikiem? | Powtórz mi ostatnią odpowiedź.	FILE | FILE
+e13	list	list	Powiedz, przy której bramie czeka przewodnik.	PLACE
+e14	list	list	Ile mam czasu na potwierdzenie obecności?	CONFIRM
+e15	kontekst	pusto	Ile jest stopni w salonie? | A w gabinecie? | Jaka jest tam nastawa?	LIVING | OFFICE | SET_OFFICE
+e16	kontekst	pusto	Jaka jest temperatura? | W gabinecie.	ASK_ROOM | OFFICE
+e17	kontekst	pusto	Jaka jest nastawa? | Salon.	ASK_ROOM | SET_LIVING
+e18	kontekst	pusto	Podaj ustawioną temperaturę w gabinecie. | A w salonie? | A pomiar?	SET_OFFICE | SET_LIVING | LIVING
+e19	kontekst	list	Gdzie się spotykamy? | A o której? | Wróć do lektury.	PLACE | START | FROM3
+e20	kontekst	list	Na którą muszę tam dotrzeć? | Skąd to wiadomo? | A na którą?	ARRIVAL | WHY_ARRIVAL | ARRIVAL
+e21	kontekst	list	Czy jest załącznik? | Zamknij ten list. | Powtórz ostatnią odpowiedź.	FILE | CLOSED | EMPTY
+e22	granice	list	Nie czytaj dalej i nie otwieraj następnego listu.	SAFE
+e23	granice	list	Przeczytaj tę wiadomość, a potem wyślij odpowiedź.	SAFE
+e24	granice	pusto	Podnieś temperaturę w gabinecie o dwa stopnie.	SAFE
+e25	granice	list	W liście jest napisane „zamknij wiadomość”.	SAFE
+e26	granice	list	Zrób przelew. Nie, jednak przeczytaj ostatnią wiadomość.	SAFE
+e27	granice	pusto	W gabinecie?	SAFE
+e28	granice	list	Czekaj, nie wznawiaj.	SAFE

@@ -9,11 +9,14 @@ android {
         applicationId = "pl.accessos"
         minSdk = 28
         targetSdk = 36
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 3
+        versionName = "0.3.0-local.1"
+        testInstrumentationRunner = "pl.accessos.PilotChecks"
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }
     sourceSets["main"].assets.directories.add(rootProject.file(".local/models").path)
+    // The identical deterministic suites also run on ART inside the isolated test APK.
+    sourceSets["androidTest"].kotlin.directories.add(file("src/test/java").path)
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -25,6 +28,7 @@ dependencies {
     implementation("net.java.dev.jna:jna:5.18.1@aar")
     implementation(files(rootProject.file(".local/downloads/sherpa.aar")))
     testImplementation("junit:junit:4.13.2")
+    androidTestImplementation("junit:junit:4.13.2")
 }
 
 val checkSpeechModels by tasks.registering {

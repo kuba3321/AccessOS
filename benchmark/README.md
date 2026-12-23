@@ -1,6 +1,20 @@
 # AccessOS AI Benchmark • protokół 1
 
-**Zakres.** Wykonano lokalną próbę 40 syntetycznych wypowiedzi i uruchomiono testy mechanizmu oceny. Zestaw 60 scenariuszy jest przygotowany do późniejszego porównania adapterów. Nie ma wyników dostawców, klienta sieciowego ani implementacji Androida 0.3.0. Wszystkie narzędzia symulują odczyt. Żadne nie kontaktuje się z urządzeniem ani kontem.
+**Zakres.** Wykonano lokalną próbę 40 syntetycznych wypowiedzi i uruchomiono testy mechanizmu oceny. [Pilot Androida 0.3.0](../dowody/0.3.0-local.1/README.md) ma osobne próby z fikcyjnymi źródłami. Zestaw 60 scenariuszy jest przygotowany do późniejszego porównania adapterów. Nie ma wyników dostawców ani klienta sieciowego. Wszystkie narzędzia tego benchmarku symulują odczyt.
+
+## Pierwszy etap 0.3.0
+
+Po zbudowaniu aplikacji wykonaj `.\benchmark\pilot\Run.ps1`. [Próba 20 par](pilot/Pairs.java) podaje nowemu planerowi dokładnie ten sam tekst i te same hipotezy Vosk co w archiwum, bez ponownego nagrywania. [Dodatkowe przypadki](pilot/extra.tsv) i [ich ocena](pilot/Extra.java) sprawdzają 28 scenariuszy, w tym 43 tury, z symulowanym ukończeniem odczytu. [Historia zmian jakości](../docs/review/pilot-jezyk.md) pokazuje skutki ujawnienia przykładów. Użycie ich po zmianach mierzy regresję.
+
+[Przygotowanie porównania A/B](experiment.py) działa offline. Użyj świeżego katalogu i zapisz ziarna obu konfiguracji.
+
+```powershell
+python.exe benchmark/experiment.py --path .local/plan-030-02 --seed 7129 --order-seed 2312
+```
+
+Wynikiem jest harmonogram 360 pozycji, po dwie konfiguracje i trzy powtórzenia każdego z 60 scenariuszy. To liczba miejsc w planie. Faktyczna liczba wywołań zależy od narzędzi, odmów, konfliktów uprawnień, lokalnej obsługi i ponowień. Harmonogram miesza kolejność przypadków i odwraca kolejność konfiguracji przy powtórce. Obie strony otrzymują identyczne wejście. `load_payload` kontroluje skrót danych oraz obrazu względem harmonogramu i zwraca jedynie wypowiedź, kontekst oraz ewentualne bajty obrazu. Pliki harmonogramu, klucze ocen i ślady pozostają po stronie testera.
+
+W pierwszej przyszłej próbie porównaj dwóch kandydatów przy stałej drodze rozumienia, identycznym głosie i zatwierdzonym zakresie. W oddzielnej próbie porównaj pełną interpretację i lokalną obsługę jednoznacznych czynności z tym samym kandydatem. Próby głosu natywnego i kaskady wymagają osobnej konfiguracji. Przed przesłaniem czegokolwiek potrzebne są zgoda na dostawcę, zakres, region, retencję i koszt, filtr wejść w sterowniku oraz odrębna kontrola dopuszczonych kanałów. Plan zapisuje puste listy dostawców i zgód. Wiersze typu audio opisują zdarzenia tekstowo. Fizyczne nagrania i odsłuch badaj oddzielnie. Warunki zaliczenia nadal wynikają z [planu](../docs/PLAN-0.3.md).
 
 ## Powtarzalny start z katalogu repozytorium
 
