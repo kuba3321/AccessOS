@@ -20,7 +20,7 @@ class SessionTest {
         override fun cancel() { cancelled++ }
     }
     private val voice = object : Voice {
-        override fun say(text: String, started: () -> Unit, done: (Boolean) -> Unit) {
+        override fun say(text: String, speed: Float, started: () -> Unit, done: (Boolean) -> Unit) {
             readings.add(text)
             started()
             completions.add(done)
@@ -91,8 +91,8 @@ class SessionTest {
         completions.first()(true)
         completions.first()(true)
         assertEquals(2, readings.size)
-        for (i in 1 until Conversation.sample.speech.size) completions[i](true)
-        assertEquals(Conversation.sample.speech, readings)
+        for (i in 1..ExampleMail.sentences.size) completions[i](true)
+        assertEquals(ExampleMail.sentences + "Koniec wiadomości.", readings)
         assertFalse(session.screen.active)
     }
 

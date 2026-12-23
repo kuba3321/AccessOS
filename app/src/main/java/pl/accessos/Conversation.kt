@@ -2,46 +2,109 @@ package pl.accessos
 
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
-import java.util.Locale
 
-data class Answer(val display: String, val speech: List<String> = listOf(display), val guidance: Boolean = false)
+class Conversation(
+    val sentences: List<String> = ExampleMail.sentences,
+    private val clock: () -> LocalTime = LocalTime::now
+) {
+    init { require(sentences.isNotEmpty() && sentences.none { it.isBlank() }) }
 
-class Conversation(private val clock: () -> LocalTime = LocalTime::now) {
     private var last: Answer? = null
+    var bookmark: Bookmark? = null
+        private set
 
-    fun answer(input: String): Answer {
-        val phrase = input.lowercase(Locale.forLanguageTag("pl"))
-            .replace(Regex("[^a-ząćęłńóśźż]+"), " ").trim()
-            .removePrefix("proszę ").removeSuffix(" proszę")
-        val response = when (phrase) {
-            "która jest godzina", "która godzina", "która jest", "godzina", "podaj godzinę",
-            "podaj mi godzinę", "którą mamy godzinę", "jaka jest godzina", "powiedz która jest godzina",
-            "powiedz mi która jest godzina", "która teraz jest godzina", "która jest teraz godzina" -> {
+    fun answer(decision: Decision): Reply {
+        val mark = bookmark
+        return when (decision) {
+            Command.CLOCK -> {
                 val now = clock()
-                Answer(now.format(DateTimeFormatter.ofPattern("HH:mm")), listOf(spokenTime(now)))
+                Answer(now.format(DateTimeFormatter.ofPattern("HH:mm")), listOf(spokenTime(now))).also { last = it }
             }
-            "powtórz", "powtórz to", "jeszcze raz", "powiedz jeszcze raz", "powtórz ostatnią odpowiedź" ->
-                return last ?: Answer("Brak odpowiedzi", listOf("Nie mam jeszcze odpowiedzi. Zapytaj o godzinę."), true)
-            "czytaj", "czytaj tekst", "przeczytaj tekst", "czytaj przykład", "przeczytaj przykład",
-            "przeczytaj przykładowy tekst", "czytaj długi tekst", "przeczytaj długi tekst",
-            "czytaj wiadomość", "przeczytaj wiadomość" -> sample
-            else -> return Answer("Nie rozumiem", listOf("Nie rozumiem. Naciśnij przycisk i zapytaj o godzinę."), true)
+            Command.REPEAT ->
+                last ?: if (mark != null) replay(mark) else guidance("Brak odpowiedzi", "Nie mam jeszcze odpowiedzi. Zapytaj o godzinę.")
+            Command.OPEN ->
+                move(Bookmark(sentences.size))
+            Command.RESTART ->
+                if (mark == null) noMail() else move(mark.copy(next = 0, lastStarted = null))
+            Command.RESUME ->
+                when {
+                    mark == null -> noMail()
+                    mark.finished -> guidance("Koniec wiadomości", "To już koniec wiadomości. Możesz powiedzieć „czytaj od początku”.")
+                    else -> move(mark)
+                }
+            Command.PREVIOUS ->
+                when {
+                    mark == null -> noMail()
+                    mark.current == 0 -> move(mark, "To pierwsze zdanie.")
+                    else -> move(mark.copy(next = mark.current - 1))
+                }
+            Command.REPLAY ->
+                if (mark == null) noMail() else replay(mark)
+            Command.SLOW -> changePace(Pace.SLOW)
+            Command.FAST -> changePace(Pace.FAST)
+            Command.NORMAL -> changePace(Pace.NORMAL)
+            Command.CLOSE -> {
+                clear()
+                Answer("Zakończono", listOf("Zakończono. Miejsce czytania zostało usunięte."))
+            }
+            Command.HELP -> Answer("Pomoc", if (mark == null) listOf(
+                "Powiedz „przeczytaj wiadomość” albo zapytaj o godzinę.",
+                "Dotknij środka ekranu, żeby przerwać. Naciśnij ponownie, żeby wydać polecenie."
+            ) else listOf(
+                "Możesz powiedzieć „czytaj dalej”, „wróć o jedno zdanie” albo „powtórz ostatnie zdanie”.",
+                "Żeby zmienić tempo, powiedz „zwolnij”, „czytaj szybciej” albo „normalne tempo”.",
+                "Powiedz „zakończ”, żeby zamknąć wiadomość."
+            ))
+            is Explanation -> Answer("Odpowiedź", listOf(decision.text)).also { last = it }
+            Command.UNAVAILABLE -> guidance("Brak połączenia", "Nie mogę teraz połączyć się z modelem. Spróbuj ponownie.")
+            Command.UNKNOWN -> guidance("Nie rozumiem", "Nie rozumiem. Naciśnij przycisk i powiedz „pomoc”.")
         }
-        last = response
-        return response
     }
 
-    fun clear() { last = null }
+    private fun guidance(title: String, hint: String) = Answer(title, listOf(hint), true)
+
+    private fun noMail() = guidance("Brak wiadomości", "Nie ma otwartej wiadomości. Powiedz „przeczytaj wiadomość”.")
+
+    private fun move(mark: Bookmark, cue: String? = null): Read {
+        bookmark = mark
+        last = null
+        return Read(mark.next, cue = cue)
+    }
+
+    private fun replay(mark: Bookmark): Reply {
+        val index = mark.lastStarted
+            ?: return guidance("Początek", "Jeszcze nic nie przeczytałam. Powiedz „czytaj dalej”.")
+        last = null
+        return Read(index, once = true)
+    }
+
+    private fun changePace(pace: Pace): Reply {
+        val mark = bookmark ?: return noMail()
+        if (mark.finished) return guidance("Koniec wiadomości", "To już koniec. Powiedz „czytaj od początku”.")
+        val cue = when (pace) {
+            Pace.SLOW -> "Czytam wolniej."
+            Pace.NORMAL -> "Wracam do zwykłego tempa."
+            Pace.FAST -> "Czytam szybciej."
+        }
+        return move(mark.copy(pace = pace), cue)
+    }
+
+    fun started(index: Int) {
+        bookmark = bookmark?.copy(lastStarted = index)
+    }
+
+    fun completed(index: Int) {
+        val mark = checkNotNull(bookmark)
+        check(mark.next == index)
+        bookmark = mark.copy(next = index + 1)
+    }
+
+    fun clear() {
+        last = null
+        bookmark = null
+    }
 
     companion object {
-        val sample = Answer("Czytam przykład", listOf(
-            "To jest przykładowa wiadomość. Możesz ją zatrzymać w każdej chwili.",
-            "Dzień dobry, w sobotę spotykamy się przy głównym wejściu do ogrodu botanicznego.",
-            "Po krótkim spacerze po szklarni przewodnik pokaże nam rośliny, które kwitną tylko nocą.",
-            "Jeśli będzie padało, zamiast spaceru zapraszam na pokaz zdjęć w sali obok kawiarni.",
-            "Proszę zabrać wygodne buty i coś do picia. Do zobaczenia w sobotę.",
-            "Koniec przykładowej wiadomości."
-        ))
 
         private val hours = ("północ|pierwsza|druga|trzecia|czwarta|piąta|szósta|siódma|ósma|dziewiąta|" +
             "dziesiąta|jedenasta|dwunasta|trzynasta|czternasta|piętnasta|szesnasta|siedemnasta|" +

@@ -103,10 +103,16 @@ class HomeView @JvmOverloads constructor(
     private val title = label("", 38, bold = true)
     private val detail = label("", 19, muted)
     private val primary = TalkButton(context)
-    private val tests = LinearLayout(context)
+    private val tests = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+    private val keys = mutableListOf<Button>()
+    private val progress = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply {
+        progressTintList = ColorStateList.valueOf(mint)
+        progressBackgroundTintList = ColorStateList.valueOf(0xFF344A57.toInt())
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
     private val settings = Button(context)
     private val help = label("Spróbuj powiedzieć", 15, muted)
-    private val example = label("„Która jest godzina?”", 22, bold = true)
+    private val example = label("", 20, bold = true)
 
     init {
         isFillViewport = true
@@ -129,23 +135,23 @@ class HomeView @JvmOverloads constructor(
             background = rounded(0xFF153531.toInt(), 22)
         }, layout(-2))
         column.addView(row, layout())
-        gap(18, 1f)
+        gap(8, 1f)
         title.apply {
             maxLines = 2
             setAutoSizeTextTypeUniformWithConfiguration(23, 40, 1, TypedValue.COMPLEX_UNIT_SP)
         }
-        column.addView(title, layout(-1, dp(68)))
-        detail.setPadding(dp(10), 0, dp(10), 0)
-        detail.minLines = 2
+        column.addView(title, layout(-1, dp(58)))
+        detail.setPadding(dp(5), 0, dp(5), 0)
+        detail.minLines = 4
         column.addView(detail, layout())
-        gap(12, 0.6f)
+        gap(5, 0.6f)
         primary.setOnClickListener { onPress() }
         val screenWidth = resources.configuration.screenWidthDp
-        val diameter = min(312, min(screenWidth - 36, (resources.configuration.screenHeightDp * 0.39).toInt().coerceAtLeast(220)))
+        val diameter = min(294, min(screenWidth - 36, (resources.configuration.screenHeightDp * 0.33).toInt().coerceAtLeast(210)))
         column.addView(primary, layout(dp(diameter), dp(diameter)))
-        gap(14, 0.7f)
+        gap(8, 0.7f)
         column.addView(help, layout())
-        gap(5)
+        column.addView(progress, layout(-1, dp(15)).apply { setMargins(dp(24), 0, dp(24), 0) })
         column.addView(example, layout())
         settings.apply {
             setText(R.string.open_permissions)
@@ -155,31 +161,33 @@ class HomeView @JvmOverloads constructor(
             visibility = GONE
         }
         column.addView(settings, layout())
-        gap(20, 1.2f)
+        gap(10, 1.2f)
         column.addView(View(context).apply { setBackgroundColor(0xFF2C3C4C.toInt()) }, layout(-1, dp(1)))
-        gap(15)
+        gap(10)
         column.addView(label("Test bez mikrofonu", 15, muted, true), layout())
-        gap(11)
-        tests.gravity = Gravity.CENTER
-        if (resources.configuration.fontScale > 1.3f || screenWidth < 355) tests.orientation = LinearLayout.VERTICAL
-        listOf("Godzina" to "Która jest godzina?", "Powtórz" to "Powtórz", "Czytaj" to "Przeczytaj długi tekst")
-            .forEach { (name, command) ->
+        gap(6)
+        val stacked = resources.configuration.fontScale > 1.3f || screenWidth < 355
+        repeat(2) {
+            val strip = LinearLayout(context)
+            if (stacked) strip.orientation = LinearLayout.VERTICAL
+            repeat(3) {
                 val key = Button(context).apply {
                     isAllCaps = false
-                    text = name
-                    contentDescription = "Test bez mikrofonu. $command"
-                    setPadding(dp(4), dp(6), dp(4), dp(6))
+                    setPadding(dp(2), dp(6), dp(2), dp(6))
                     setTextColor(light)
                     textSize = 17f
-                    minHeight = dp(58)
-                    minimumHeight = dp(58)
-                    background = RippleDrawable(ColorStateList.valueOf(0x553FE6BF), rounded(0xFF223445.toInt(), 16), null)
-                    setOnClickListener { onCommand(command) }
+                    minHeight = dp(52)
+                    minimumHeight = dp(52)
+                    background = RippleDrawable(ColorStateList.valueOf(0x553FE6BF), rounded(0xFF223445.toInt(), 14), null)
+                    setOnClickListener { onCommand(tag as String) }
                 }
-                val param = if (tests.orientation == LinearLayout.VERTICAL) layout() else layout(0, -2, 1f)
+                keys.add(key)
+                val param = if (stacked) layout() else layout(0, -2, 1f)
                 param.setMargins(dp(4), dp(3), dp(4), dp(3))
-                tests.addView(key, param)
+                strip.addView(key, param)
             }
+            tests.addView(strip, layout())
+        }
         column.addView(tests, layout())
     }
 
@@ -195,10 +203,46 @@ class HomeView @JvmOverloads constructor(
         detail.text = state.hint
         primary.active = state.active
         settings.visibility = if (state.settings) VISIBLE else GONE
-        help.text = if (state.active) "Aby przerwać" else "Spróbuj powiedzieć"
-        example.text = if (state.active) "Naciśnij STOP" else "„Która jest godzina?”"
-        tests.alpha = if (state.active) 0.55f else 1f
-        for (i in 0 until tests.childCount) tests.getChildAt(i).isEnabled = !state.active
+        val mark = state.mail
+        progress.visibility = if (mark == null) INVISIBLE else VISIBLE
+        help.setTextColor(if (mark == null) muted else mint)
+        if (mark != null) {
+            val number = (state.readingIndex ?: mark.current) + 1
+            progress.max = mark.size
+            progress.progress = number
+            help.text = context.getString(R.string.position, number, mark.size, mark.pace.label)
+            example.text = when {
+                state.active -> "Naciśnij STOP, aby przerwać"
+                mark.finished -> "„Czytaj od początku”"
+                else -> "„Czytaj dalej” lub „Zakończ”"
+            }
+        } else {
+            help.text = if (state.active) "Aby przerwać" else "Spróbuj powiedzieć"
+            example.text = if (state.active) "Naciśnij STOP" else "„Przeczytaj wiadomość”"
+        }
+        val actions = if (mark == null) listOf(
+            "Godzina" to "Która jest godzina?", "Powtórz" to "Powtórz", "Czytaj mail" to "Przeczytaj wiadomość"
+        ) else listOf(
+            if (mark.finished) "Od nowa" to "Czytaj od początku" else "Dalej" to "Czytaj dalej",
+            "Cofnij" to "Wróć o jedno zdanie", "Powtórz" to "Powtórz ostatnie zdanie",
+            if (mark.pace == Pace.NORMAL) "Zwolnij" to "Zwolnij" else "Normalnie" to "Normalne tempo",
+            "Godzina" to "Która jest godzina?", "Zakończ" to "Zakończ"
+        )
+        tests.getChildAt(1).visibility = if (mark != null) VISIBLE else GONE
+        tests.alpha = if (state.active) 0.6f else 1f
+        actions.forEachIndexed { index, (name, command) ->
+            keys[index].apply {
+                text = name
+                tag = command
+                contentDescription = "Test bez mikrofonu. $command"
+                isEnabled = !state.active && !(index == 3 && mark?.finished == true)
+                setTextColor(when (index) {
+                    0 -> if (mark != null) mint else light
+                    5 -> coral
+                    else -> light
+                })
+            }
+        }
         if (state.active) post { scrollTo(0, (primary.top - height / 4).coerceAtLeast(0)) }
     }
 }

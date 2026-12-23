@@ -1,4 +1,6 @@
-# Próby z 23 grudnia 2026
+# AccessOS 0.1.0 z 23 grudnia 2026
+
+Nowsze próby z długim mailem, nagraniami i pomiarami STOP są w [raporcie 0.2.0](0.2.0/README.md).
 
 Windows 11 Pro, Ryzen 7 9800X3D, Radeon RX 9070 XT, WHPX. AVD AccessOS_API36, profil Pixel 6, AOSP Android 16 API 36 x86_64, 1080 × 2400. Strefa Europe/Warsaw. Wyłączone usługi dostępności, tryb samolotowy, Wi-Fi wyłączone. APK debug 0.1.0 ma 157 474 953 bajty. Podpis v2 zweryfikowany przez apksigner. SHA-256 wynosi `514da201da2fbb9713535838031cd111ba4f96591c260828eedc44e9d677040c`.
 

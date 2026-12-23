@@ -1,4 +1,5 @@
 <resources>
+    <string name="position">Zdanie %1$d z %2$d   ·   %3$s</string>
     <string name="open_permissions">Otwórz uprawnienia</string>
     <style name="Theme.AccessOS" parent="android:style/Theme.Material.NoActionBar">
         <item name="android:windowBackground">#0B141F</item>

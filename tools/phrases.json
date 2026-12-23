@@ -1,0 +1,17 @@
+{
+  "time": "Która jest godzina?",
+  "read": "Przeczytaj długi tekst.",
+  "mail": "Przeczytaj wiadomość.",
+  "resume": "Czytaj dalej.",
+  "back": "Wróć o jedno zdanie.",
+  "sentence": "Powtórz ostatnie zdanie.",
+  "slow": "Zwolnij.",
+  "normal": "Normalne tempo.",
+  "finish": "Zakończ.",
+  "repeat": "Powtórz.",
+  "help": "Pomoc.",
+  "faster": "Przyspiesz.",
+  "restart": "Czytaj od początku.",
+  "close": "Zakończ czytanie.",
+  "readMail": "Przeczytaj maila."
+}

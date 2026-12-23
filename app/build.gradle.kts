@@ -9,8 +9,8 @@ android {
         applicationId = "pl.accessos"
         minSdk = 28
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }
     sourceSets["main"].assets.directories.add(rootProject.file(".local/models").path)
@@ -29,7 +29,7 @@ dependencies {
 
 val checkSpeechModels by tasks.registering {
     val required = listOf("listen/am/final.mdl", "listen/graph/Gr.fst", "voice/tokens.txt",
-        "voice/espeak-ng-data/pl_dict", "voice/pl_PL-gosia-medium.onnx")
+        "voice/espeak-ng-data/pl_dict", "voice/pl_PL-justyna_wg_glos-medium.onnx")
     val models = rootProject.file(".local/models")
     doLast {
         check(required.all { models.resolve(it).isFile }) { "Brak modeli. Uruchom tools/Models.ps1." }

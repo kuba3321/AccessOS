@@ -62,7 +62,7 @@ def screen_text():
     return [node.get("text") for node in nodes.iter("node") if node.get("package") == "pl.accessos"]
 
 
-def run():
+def check_device():
     assert adb("emu", "avd", "name").splitlines()[0] == b"AccessOS_API36"
     assert b"1080x2400" in adb("shell", "wm", "size")
     assert adb("shell", "settings", "get", "secure", "accessibility_enabled").strip() == b"0"
@@ -70,6 +70,11 @@ def run():
     assert adb("shell", "settings", "get", "global", "wifi_on").strip() == b"0"
     assert b"android.permission.RECORD_AUDIO: granted=true" in adb("shell", "dumpsys", "package", "pl.accessos")
     stub, headers = connect()
+    return stub, headers
+
+
+def run():
+    stub, headers = check_device()
     assert "Gotowe" in screen_text(), "Wait for the greeting to finish on the home screen"
     events = []
     worker = threading.Thread(target=capture, args=(stub, headers, events, 20))

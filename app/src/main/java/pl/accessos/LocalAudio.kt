@@ -18,7 +18,8 @@ import java.util.concurrent.atomic.AtomicLong
 
 // Both native libraries need ordinary file paths. Publish only complete copies.
 private fun Context.unpack(name: String): File {
-    val dest = File(noBackupFilesDir, "$name-1")
+    val version = if (name == "voice") 2 else 1
+    val dest = File(noBackupFilesDir, "$name-$version")
     if (dest.isDirectory) return dest
     val tmp = File(noBackupFilesDir, "$name.tmp")
     fun copy(asset: String, file: File) {
@@ -122,10 +123,11 @@ class PolishVoice(private val context: Context) : Voice {
     @Volatile private var generation = 0L
     private val engine by lazy {
         val base = context.unpack("voice")
-        check(File(base, "pl_PL-gosia-medium.onnx").length() > 0)
+        val model = File(base, "pl_PL-justyna_wg_glos-medium.onnx")
+        check(model.length() > 0)
         check(File(base, "tokens.txt").isFile && File(base, "espeak-ng-data/pl_dict").isFile)
         val vits = OfflineTtsVitsModelConfig(
-            model = "$base/pl_PL-gosia-medium.onnx",
+            model = model.path,
             tokens = "$base/tokens.txt",
             dataDir = "$base/espeak-ng-data"
         )
@@ -142,7 +144,7 @@ class PolishVoice(private val context: Context) : Voice {
         track = null
     }
 
-    override fun say(text: String, started: () -> Unit, done: (Boolean) -> Unit) {
+    override fun say(text: String, speed: Float, started: () -> Unit, done: (Boolean) -> Unit) {
         stop()
         val id = generation
         fun finish(ok: Boolean) {
@@ -154,7 +156,7 @@ class PolishVoice(private val context: Context) : Voice {
         worker.execute {
             if (id != generation) return@execute
             val output = runCatching {
-                val audio = engine.generate(text)
+                val audio = engine.generate(text, speed = speed)
                 check(audio.samples.isNotEmpty() && audio.samples.any { it > 0.001f })
                 val pcm = ShortArray(audio.samples.size) {
                     (audio.samples[it].coerceIn(-1f, 1f) * 32767).toInt().toShort()

@@ -1,3 +1,4 @@
+param([switch]$Mail, [switch]$Full, [switch]$SamplesOnly)
 . "$PSScriptRoot\Environment.ps1"
 $python = "$root\.local\qa\Scripts\python.exe"
 if (-not (Test-Path $python)) {
@@ -13,12 +14,15 @@ $voice = New-Object System.Speech.Synthesis.SpeechSynthesizer
 try {
     $voice.SelectVoice('Microsoft Paulina Desktop')
     $format = [System.Speech.AudioFormat.SpeechAudioFormatInfo]::new(16000, [System.Speech.AudioFormat.AudioBitsPerSample]::Sixteen, [System.Speech.AudioFormat.AudioChannel]::Mono)
-    $phrases = @{time="Kt$([char]0xF3)ra jest godzina?"; read="Przeczytaj d$([char]0x142)ugi tekst."}
-    foreach ($pair in $phrases.GetEnumerator()) {
-        $voice.SetOutputToWaveFile("$root\.local\$($pair.Key).wav", $format)
+    $phrases = Get-Content "$PSScriptRoot\phrases.json" -Raw -Encoding UTF8 | ConvertFrom-Json
+    foreach ($pair in $phrases.PSObject.Properties) {
+        $voice.SetOutputToWaveFile("$root\.local\$($pair.Name).wav", $format)
         $voice.Speak($pair.Value)
         $voice.SetOutputToNull()
     }
 } finally { $voice.Dispose() }
-& $python "$PSScriptRoot\AudioCheck.py"
+if ($SamplesOnly) { return }
+if ($Full) { & $python "$PSScriptRoot\MailCheck.py" --full }
+elseif ($Mail) { & $python "$PSScriptRoot\MailCheck.py" }
+else { & $python "$PSScriptRoot\AudioCheck.py" }
 if ($LASTEXITCODE -ne 0) { throw 'Test audio nie przeszedl.' }
