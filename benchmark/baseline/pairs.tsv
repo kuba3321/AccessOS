@@ -1,0 +1,21 @@
+intent	known	variant
+CLOCK	Która jest godzina?	Zerknij, ile już mamy na zegarku.
+OPEN	Przeczytaj wiadomość.	Mógłbyś mi przeczytać ten list?
+RESUME	Czytaj dalej.	No dobra, wracamy tam, gdzie skończyliśmy.
+PREVIOUS	Wróć o jedno zdanie.	Puść od zdania wcześniej, potem leć dalej.
+REPLAY	Powtórz ostatnie zdanie.	Jeszcze raz tylko to ostatnie zdanie, bo nie dosłyszałem.
+SLOW	Zwolnij.	Troszkę za szybko mi to czytasz.
+FAST	Przyspiesz.	Spróbuj to przeczytać trochę żwawiej.
+NORMAL	Normalne tempo.	Czytaj znowu tak jak zwykle.
+RESTART	Czytaj od początku.	Wiesz co, przeczytaj mi wszystko od samego początku.
+CLOSE	Zakończ.	Zamknij już tego maila i zapomnij, gdzie byliśmy.
+HELP	Pomoc.	Co ja mogę teraz powiedzieć?
+REPEAT	Powtórz.	Nie usłyszałem odpowiedzi, powiesz mi to jeszcze raz?
+CLOCK	Podaj mi godzinę.	Która to już teraz będzie godzina?
+OPEN	Przeczytaj maila.	No to przeczytaj mi tę wiadomość, proszę.
+RESUME	Wznów.	Dobra, możesz czytać dalej.
+PREVIOUS	Cofnij o zdanie.	Cofnij się tylko o jedno zdanie i czytaj.
+REPLAY	Powtórz to zdanie.	Jeszcze raz to zdanie i zrób pauzę.
+SLOW	Czytaj wolniej.	Czy możesz mówić nieco wolniej?
+RESTART	Zacznij od początku.	Wróć na sam początek tej wiadomości.
+CLOSE	Zamknij wiadomość.	Już wystarczy, zamykamy tę wiadomość.

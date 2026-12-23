@@ -36,9 +36,11 @@ Wyjście z aplikacji lub utrata fokusu dźwięku także usuwa pozycję, tempo i 
 
 **Jeśli jest cisza**, spróbuj przycisku „Godzina” w sekcji „Test bez mikrofonu”. Gdy głos działa, sprawdź w emulatorze **⋯ → Microphone → Enable Host Microphone Access** oraz domyślne wejście i zgodę dla aplikacji klasycznych w Windows. Zobacz [instrukcję emulatora](https://developer.android.com/studio/run/emulator-extended-controls#microphone). Jeśli nie słychać nawet powitania, sprawdź wyjście dźwięku Windows i głośność multimediów Androida. Po odmowie uprawnienia dostępny jest przycisk „Otwórz uprawnienia”. Przy awarii syntezy aplikacja korzysta z osobnego nagrania. Awaria głośnika lub wyciszone multimedia uniemożliwią także odsłuch tego nagrania.
 
-## Jak będzie działał model
+## Kierunek 0.3.0
 
-W docelowym trybie **każde rozpoznane pytanie taty trafia do modelu przez API**, także pytanie o godzinę. Telefon nie wybiera pytań według trudności. Przycisk STOP pozostaje niezależny od sieci. Wersja 0.2.0 jest demonstracją offline. Używa lokalnego zestawu poleceń, nie łączy się jeszcze z dostawcą modelu i nie wymaga klucza. Testy z atrapą modelu sprawdzają kierowanie wypowiedzi i anulowanie oczekiwania.
+Docelowo AccessOS ma pomagać obsługiwać telefon głosem po polsku, z TalkBackiem i bez niego. Wersja 0.2.0 jest demonstracją offline. Testy z atrapą modelu sprawdzają kierowanie wypowiedzi i anulowanie oczekiwania. Nie wybraliśmy jeszcze modelu, dostawcy głosu ani budżetu. Przycisk STOP zawsze działa na telefonie. W planie porównamy pełne przekazywanie wypowiedzi do modelu z rozumieniem części sterowania na urządzeniu, a także dwie drogi obsługi głosu.
+
+[Raport i plan 0.3.0](docs/PLAN-0.3.md) · [Benchmark](benchmark/README.md) · [Warianty kosztów](docs/koszty.md) · [Projekt architektury](docs/architektura.md)
 
 ## Prywatność
 
