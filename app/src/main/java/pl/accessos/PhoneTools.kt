@@ -30,6 +30,21 @@ internal class PhoneTools(context: Context) {
         }
     }
 
+    fun spoken(field: String): String = when (field) {
+        "model" -> "Model telefonu to " + PhoneSpeech.model(read("device").getString("model")) + "."
+        "android" -> "Masz Androida " + read("device").getString("android_release") + "."
+        "battery" -> "Bateria ma " + read("battery").getInt("percent") + " procent."
+        "charging" -> if (read("battery").getBoolean("charging")) "Telefon się ładuje." else "Telefon się nie ładuje."
+        "time" -> "Jest " + read("clock").getString("time") + "."
+        "date" -> PhoneSpeech.date(java.time.LocalDate.parse(read("clock").getString("date"))) + "."
+        "storage" -> {
+            val mb = read("storage").getLong("available_bytes") / 1_000_000
+            if (mb == 0L) "Dla aplikacji zostało mniej niż jeden megabajt."
+            else "Dla aplikacji zostało około $mb megabajtów."
+        }
+        else -> error("Unsupported field")
+    }
+
     private fun battery(): JSONObject {
         val manager = checkNotNull(app.getSystemService(BatteryManager::class.java))
         val percent = manager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)

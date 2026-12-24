@@ -1,4 +1,8 @@
-# AccessOS 0.4.0 • Mila Live
+# AccessOS 0.4.1 • Mila Live
+
+[Odbiór 0.4.1 i nagrania](dowody/0.4.1/README.md) · [Wyniki 60 prób](dowody/0.4.1/wyniki.html) · [Źródła odpowiedzi](docs/adr/0012-odpowiedz.md)
+
+## Wcześniejsze próby 0.4.0
 
 [Mila Explore · nowe aplikacje, próby wyjścia z błędnego widoku i nagrania](dowody/0.4.0/Explore/README.md)
 

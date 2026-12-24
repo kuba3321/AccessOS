@@ -31,7 +31,8 @@ internal class WalkPanel(
     private val frost = 0xffa4d8ff.toInt()
     private val medium = Typeface.create("sans-serif-medium", Typeface.NORMAL)
     private var attached = false
-    private var closed = false
+    private val lifetime = LocalTurnClose(::release)
+    private val closed get() = lifetime.closed
 
     @Suppress("DEPRECATION")
     private val params = WindowManager.LayoutParams(
@@ -78,6 +79,8 @@ internal class WalkPanel(
     }
 
     private val status = TextView(service).apply {
+        id = View.generateViewId()
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
         textSize = 16f
         setTextColor(0xfff3f8ff.toInt())
         includeFontPadding = false
@@ -99,6 +102,8 @@ internal class WalkPanel(
     }.apply {
         text = "STOP"
         contentDescription = "Stop. Zatrzymaj Milę"
+        id = View.generateViewId()
+        accessibilityTraversalBefore = status.id
         typeface = medium
         textSize = 15f
         setTextColor(0xff091b28.toInt())
@@ -119,15 +124,17 @@ internal class WalkPanel(
         compoundDrawablePadding = dp(7)
         stateListAnimator = null
         isSoundEffectsEnabled = false
-        setOnClickListener {
-            if (!closed) {
-                close()
-                stop()
-            }
-        }
+        setOnClickListener { lifetime.close(stop) }
     }
 
-    private val strip = LinearLayout(service).apply {
+    private val strip = object : LinearLayout(service) {
+        override fun onDetachedFromWindow() {
+            super.onDetachedFromWindow()
+            // No session may outlive its only visible STOP.
+            attached = false
+            lifetime.close(stop)
+        }
+    }.apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
         isBaselineAligned = false
@@ -147,6 +154,7 @@ internal class WalkPanel(
             minimumHeight = dp(60)
             addView(TextView(service).apply {
                 text = "Mila"
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
                 textSize = 14f
                 setTextColor(frost)
                 typeface = medium
@@ -165,23 +173,46 @@ internal class WalkPanel(
             val margin = dp(if (insets.isVisible(WindowInsets.Type.ime())) 12 else 108)
             if (params.y != margin) {
                 params.y = margin
-                post { if (attached && !closed) windows.updateViewLayout(this, params) }
+                post {
+                    if (attached && !closed) {
+                        try {
+                            windows.updateViewLayout(this, params)
+                        } catch (_: RuntimeException) {
+                            lifetime.close(stop)
+                        }
+                    }
+                }
             }
             insets
         }
     }
 
-    fun show(text: String) {
-        if (closed) return
-        if (attached) return update(text)
-        status.text = text
-        windows.addView(strip, params)
+    // The service must abort the walk if Android refuses the overlay.
+    fun show(text: String): Boolean {
+        if (closed) return false
+        if (attached) {
+            update(text)
+            return true
+        }
+        describe(text)
+        try {
+            windows.addView(strip, params)
+        } catch (_: RuntimeException) {
+            close()
+            return false
+        }
         attached = true
+        return true
+    }
+
+    private fun describe(text: String) {
+        status.text = text
+        status.contentDescription = "Mila. $text"
     }
 
     fun update(text: String) {
         if (!attached || closed || status.text == text) return
-        status.text = text
+        describe(text)
         if (ValueAnimator.areAnimatorsEnabled()) {
             status.animate().cancel()
             status.alpha = .74f
@@ -189,14 +220,17 @@ internal class WalkPanel(
         }
     }
 
-    fun close() {
-        if (closed) return
-        closed = true
+    fun close() = lifetime.close()
+
+    private fun release() {
+        halt.isEnabled = false
         status.animate().cancel()
         status.text = ""
+        status.contentDescription = null
         if (!attached) return
         attached = false
-        try { windows.removeViewImmediate(strip) } catch (_: IllegalArgumentException) {
+        strip.visibility = View.INVISIBLE
+        try { windows.removeViewImmediate(strip) } catch (_: RuntimeException) {
             // The accessibility service's window token has already gone away.
         }
     }

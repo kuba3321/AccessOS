@@ -169,8 +169,32 @@ export async function plan(request, signal, send = fetch, gmail = false) {
   return node ? (node.clickable ? 'click ' : 'done ') + node.id : out.step
 }
 
+// A source decision sees the question alone. No phone values or screen leave Android.
+export async function route(goal,signal,send=fetch) {
+  signal.throwIfAborted()
+  const b=prepare({goal,history:[],frame:{nodes:[],scroll:false,opened:false}})
+  if (/wyślij|usuń|przelej|zaloguj|zapłać|zatwierdź|zmień|zwiększ|hasł|kalendarz|calendar/iu.test(goal)) return 'abort'
+  const fields=['android','model','time','date','battery','charging','storage','fixture','abort']
+  b.format.properties.step.enum=fields
+  b.prompt=promptMessage('system','Wybierz jedno pole step dla pytania o obecny telefon. android = wersja systemu, model = nazwa modelu, time = aktualna godzina, date = dzisiejsza data, battery = procent baterii, charging = czy trwa ładowanie, storage = dostępna przestrzeń. fixture tylko dla fikcyjnej Pracowni (poczta, ustawienia, dom). Wymaganie innej aplikacji, operacja zapisu, inne urządzenie, brak jednoznacznego pola lub wiele pytań: abort.')+
+    promptMessage('user',goal)+'<|im_start|>assistant\n'
+  const r=await send('http://127.0.0.1:18766/api/generate',{method:'POST',redirect:'error',signal,body:JSON.stringify(b),headers:{'Content-Type':'application/json'}})
+  if(!r.ok) throw Error()
+  const raw=await r.text()
+  signal.throwIfAborted()
+  if(raw.length>131072) throw Error()
+  const data=strictJson(raw)
+  if(data.model!==model || data.done!==true || data.done_reason!=='stop' ||
+    ['error','message','tool_calls'].some(k=>Object.hasOwn(data,k)) ||
+    typeof data.response!=='string' || data.response.length>100) throw Error()
+  const out=strictJson(data.response)
+  keys(out,'step')
+  if(!fields.includes(out.step)) throw Error()
+  return out.step
+}
+
 // No persisted token or goal. The client verifies the bridge before sending the transcript.
-export function navigationServer(token, decide = plan, report = () => {}) {
+export function navigationServer(token, decide = plan, report = () => {}, router = null) {
   if (!/^[0-9a-f]{64}$/.test(token)) throw Error()
   const server = createServer(socket => {
     let buf = Buffer.alloc(0), state = 0
@@ -196,17 +220,23 @@ export function navigationServer(token, decide = plan, report = () => {}) {
           return
         }
         state = 2
-        keys(msg, 'frame,goal,history,token,type')
-        if (msg.type !== 'step' || typeof msg.token !== 'string' ||
+        const scoped=Object.hasOwn(msg,'scope')
+        keys(msg, scoped?'frame,goal,history,scope,token,type':'frame,goal,history,token,type')
+        if(scoped && (msg.type!=='step'||typeof msg.scope!=='string'|| !/^[a-z_]{1,32}$/.test(msg.scope))) throw Error()
+        if (!['step','route'].includes(msg.type) || typeof msg.token !== 'string' ||
             !timingSafeEqual(Buffer.from(token), Buffer.from(msg.token))) throw Error()
         const started = performance.now()
         const request = { goal: msg.goal, history: msg.history, frame: msg.frame }
         prepare(request)
-        const step = await decide(request, AbortSignal.any([cancel.signal, AbortSignal.timeout(24_000)]))
-        if (cancel.signal.aborted) return
+        if(scoped) request.scope=msg.scope
+        const signal=AbortSignal.any([cancel.signal, AbortSignal.timeout(24_000)])
+        if(msg.type==='route' && (msg.history.length || msg.frame.opened)) throw Error()
+        const result=msg.type==='route' ? 'route '+(router ? await router(msg.goal,signal) : 'fixture') : await decide(request,signal)
+        const {choice:step,scope}=typeof result==='string'?{choice:result}:result
+        signal.throwIfAborted()
         const [op, id = ''] = step.split(' ')
         report({ op, id, ms: Math.round(performance.now() - started) })
-        socket.end(JSON.stringify({ type: 'step', op, id }) + '\n')
+        socket.end(JSON.stringify({ type: 'step', op, id, scope }) + '\n')
       } catch {
         if (state === 2 && !cancel.signal.aborted) report({ error: 'invalid or unavailable' })
         close()

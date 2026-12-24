@@ -37,11 +37,20 @@ internal class LivePlanner(private val key: String, private val goal: String) {
         runCatching { socket.close() }
     }
 
-    fun decide(view: NavFrame, result: (NavStep?) -> Unit) {
+    var scope: String? = null
+        private set
+
+    fun route(result: (String?) -> Unit) = request("route", NavFrame(emptyList(),false,false)) {
+        result(it?.takeIf { step -> step.op == "route" }?.id)
+    }
+
+    fun decide(view: NavFrame, result: (NavStep?) -> Unit) = request("step",view,result)
+
+    private fun request(type: String, view: NavFrame, result: (NavStep?) -> Unit) {
         val socket = LocalSocket()
         active = socket
         thread(name = "AccessOS-local-navigation") {
-            val decision = try {
+            val response = try {
                 socket.use {
                     check(active === socket)
                     socket.connect(LocalSocketAddress("pl.accessos.nav", LocalSocketAddress.Namespace.ABSTRACT))
@@ -55,18 +64,23 @@ internal class LivePlanner(private val key: String, private val goal: String) {
                     val nodes = JSONArray()
                     for (n in view.nodes) nodes.put(JSONObject().put("id", n.id)
                         .put("text", n.text).put("clickable", n.clickable))
-                    send(JSONObject().put("type", "step").put("token", key).put("goal", goal)
+                    send(JSONObject().put("type", type).put("scope", scope).put("token", key).put("goal", goal)
                         .put("history", history).put("frame", JSONObject().put("nodes", nodes)
                             .put("opened", view.opened).put("scroll", view.scroll)))
                     val reply = frame(input)
-                    check(reply.size == 3 && reply["type"] == "step")
-                    NavStep(reply.getValue("op") as String, reply.getValue("id") as String)
+                    check(reply["type"] == "step")
+                    val field = reply["scope"] as? String
+                    check(reply.size == (if (field == null) 3 else 4))
+                    NavStep(reply.getValue("op") as String, reply.getValue("id") as String) to field
                 }
             } catch (_: Exception) { null }
             main.post {
                 if (active !== socket) return@post
                 active = null
-                if (decision != null) {
+                val decision = response?.first
+                if (scope != null && scope != response?.second) return@post result(null)
+                scope = response?.second
+                if (decision != null && type == "step") {
                     val label = view.nodes.find { it.id == decision.id }?.text.orEmpty().take(100)
                     history.put(decision.op + " " + label)
                 }

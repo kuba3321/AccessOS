@@ -38,6 +38,7 @@ internal object LiveSetup {
     }
 
     var interruptHome: (() -> Unit)? = null
+    var closeWalk: (() -> Unit)? = null
     var closeLive: (() -> Unit)? = null
 }
 
@@ -53,9 +54,12 @@ internal class LiveCoordinator(private val context: Context, private val dismiss
     private var planner: LivePlanner? = null
     private var reading: NavSurface? = null
     private var source: NavSnapshot? = null
-    private var cuePending = false
-    private var cueAudible = false
-    private var afterCue: (() -> Unit)? = null
+    private val turn = LocalTurn { done ->
+        app.liveVoice.say("Już sprawdzam.", 1f, {
+            if (!stopped) Log.i("AccessLive","waiting")
+        }) { done() }
+    }
+    private var systemRead = false
     private var micActive = false
     private val audio = context.getSystemService(AudioManager::class.java)
     private val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
@@ -68,6 +72,7 @@ internal class LiveCoordinator(private val context: Context, private val dismiss
     }
 
     fun show(trustedGesture: Boolean): View {
+        LiveSetup.closeWalk?.invoke()
         LiveSetup.interruptHome?.invoke()
         LiveSetup.closeLive = dismiss
         panel.render("Uruchamiam", false)
@@ -77,7 +82,7 @@ internal class LiveCoordinator(private val context: Context, private val dismiss
             panel.post {
                 if (!stopped && !micActive && planner == null && !finished) {
                     app.liveVoice.onRouteLost = dismiss
-                    app.liveVoice.say("Mikrofon jest wyłączony. Dotknij przycisku Mów.", 1f, {}) {}
+                    app.liveVoice.say("Mikrofon jest wyłączony. Dotknij Mów, żeby zacząć, albo Stop, żeby zamknąć.", 1f, {}) {}
                 }
             }
         } else panel.post { if (!stopped) begin(true) }
@@ -118,9 +123,6 @@ internal class LiveCoordinator(private val context: Context, private val dismiss
         if (context.checkSelfPermission(RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
             return answer(false, "W ustawieniach AccessOS przyznaj dostęp do mikrofonu.")
         val key = LivePlanner.pairing(context)
-            ?: return answer(false, "Połącz AccessOS z lokalnym komputerem.")
-        if (NavService.current == null)
-            return answer(false, "W ustawieniach dostępności włącz nawigację próbną AccessOS.")
         val transcript = runCatching { labInput(context) }.getOrNull()
         if (transcript != null) {
             Log.i("AccessLive", "input=lab")
@@ -139,7 +141,7 @@ internal class LiveCoordinator(private val context: Context, private val dismiss
         app.liveMic.listenInput(sample, {
             if (!stopped) {
                 Log.i("AccessLive", "listening")
-                panel.render(if (sample == null) "Słucham" else "Słucham próbki", false)
+                panel.render(if (sample == null && key == null) "Słucham lokalnie" else if (sample == null) "Słucham" else "Słucham próbki", false)
                 buzz(0, 35, 55, 35)
             }
         }) { heard ->
@@ -180,11 +182,43 @@ internal class LiveCoordinator(private val context: Context, private val dismiss
         main.postDelayed({ if (!stopped && !finished) dismiss() }, 26_000L)
     }
 
-    private fun navigate(key: String, goal: String) {
+    private fun navigate(key: String?, goal: String) {
         if (goal.trim().lowercase() in setOf("anuluj", "stop", "zatrzymaj")) return dismiss()
-        val surface = NavService.current ?: return answer(false, "Utraciłam dostęp do Pracowni.")
+        Log.i("AccessLive","task")
+        panel.render("Sprawdzam", false)
+        turn.start()
+        if (key == null) {
+            val field = PhoneScope.offline(goal)
+                ?: return answer(false, "Bez połączenia mogę sprawdzić podstawowe dane telefonu. Zapytaj na przykład o poziom baterii.")
+            return systemAnswer(goal, field)
+        }
         val client = LivePlanner(key, goal)
         planner = client
+        client.route { field ->
+            if (stopped || finished) return@route
+            when (field) {
+                null -> answer(false, "Utraciłam połączenie. Spróbuj ponownie.")
+                "fixture" -> fixture(client)
+                else -> systemAnswer(goal, field)
+            }
+        }
+    }
+
+    private fun systemAnswer(goal: String, field: String) {
+        if (!PhoneScope.permits(goal, field))
+            return answer(false, "Nie mogę tego potwierdzić. Zapytaj o jedną informację z telefonu.")
+        turn.finish {
+            if (stopped || finished) return@finish
+            systemRead = true
+            val text = runCatching { PhoneTools(context).spoken(field) }.getOrNull()
+                ?: return@finish answer(false, "Odczyt telefonu jest niedostępny. Spróbuj ponownie.")
+            Log.i("AccessLive","source=system field=$field")
+            answer(true, text)
+        }
+    }
+
+    private fun fixture(client: LivePlanner) {
+        val surface = NavService.current ?: return answer(false, "Pracownia jest niedostępna. Sprawdź dostęp do nawigacji.")
         val nav = NavEngine(surface, client::decide, surface::launchFixture,
             { delay, task -> main.postDelayed({ if (!stopped) task() }, delay) },
             { title ->
@@ -192,20 +226,6 @@ internal class LiveCoordinator(private val context: Context, private val dismiss
                 panel.render(title, true)
             }, ::answer)
         engine = nav
-        main.postDelayed({
-            if (!stopped && !finished) {
-                cuePending = true
-                app.liveVoice.say("Już sprawdzam.", 1f, {
-                    if (!stopped) cueAudible = true
-                }) {
-                    cuePending = false
-                    cueAudible = false
-                    val play = afterCue
-                    afterCue = null
-                    if (!stopped) play?.invoke()
-                }
-            }
-        }, 1900)
         nav.start()
     }
 
@@ -213,18 +233,17 @@ internal class LiveCoordinator(private val context: Context, private val dismiss
         if (stopped || finished) return
         finished = true
         planner?.stop()
-        if (cuePending && !cueAudible) app.liveVoice.stop()
         panel.render(if (ok) "Odczytuję wynik" else "Nie udało się", false)
         Log.i("AccessLive", "result=$ok")
         if (!ok) buzz(0, 240, 65, 50)
-        val surface = reading ?: NavService.current
-        val evidence = if (ok) source ?: surface?.snapshot() else null
+        val surface = if (systemRead) null else reading ?: NavService.current
+        val evidence = if (ok) source ?: engine?.evidence else null
         fun verify() {
             if (stopped) return
             if (surface == null || evidence == null || !surface.stillCurrent(evidence)) dismiss()
             else main.postDelayed(::verify, 160L)
         }
-        if (ok) verify()
+        if (ok && !systemRead) verify()
         if (stopped) return
         fun play() {
             if (stopped) return
@@ -241,7 +260,7 @@ internal class LiveCoordinator(private val context: Context, private val dismiss
                 }
             }
         }
-        if (cueAudible) afterCue = ::play else play()
+        if (systemRead) play() else turn.finish(::play)
     }
 
     fun stop() {
@@ -249,14 +268,15 @@ internal class LiveCoordinator(private val context: Context, private val dismiss
         stopped = true
         reading = null
         source = null
-        afterCue = null
+        turn.cancel()
         main.removeCallbacksAndMessages(null)
         engine?.stop()
-        planner?.stop()
         app.liveMic.onLevel = null
         app.liveMic.cancel()
         app.liveVoice.onRouteLost = null
         app.liveVoice.stop()
+        planner?.stop()
+        panel.close()
         audio.abandonAudioFocusRequest(focus)
         if (LiveSetup.closeLive === dismiss) LiveSetup.closeLive = null
         if (!completed) buzz(0, 110, 75, 110)

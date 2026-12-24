@@ -1,16 +1,11 @@
-import { navigationServer, plan } from './navigation.mjs'
+import { navigationServer, plan, route } from './navigation.mjs'
 import { randomBytes } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { existsSync } from 'node:fs'
 
 const mode = process.argv[2]
-const cloud = mode === 'explore-api'
-const credential = cloud ? process.env.DASHSCOPE_API_KEY : undefined
-if (cloud) {
-  delete process.env.DASHSCOPE_API_KEY
-  if (!credential || process.env.ACCESSOS_CONFIRM !== 'EXPLORE_QA_5580_SG') throw Error('Missing authorisation')
-}
+if(mode==='explore-api') throw Error('Cloud screen transport disabled')
 const gmail = mode === 'gmail'
 const walk = mode === 'walk'
 const avd = gmail || walk ? 'AccessOS_Gmail_QA' : 'AccessOS_Play_QA'
@@ -26,7 +21,7 @@ if (adb(['emu', 'avd', 'name']).split('\r')[0].split('\n')[0] !== avd ||
     adb(['shell', 'settings', 'get', 'global', 'wifi_on']) !== '0') throw Error('Wymagany Play QA offline')
 const socket = 'localabstract:pl.accessos.nav'
 const token = randomBytes(32).toString('hex')
-if (!['local', 'mock', 'delay', 'invalid', 'gmail','walk','explore','explore-api'].includes(mode)) throw Error()
+if (!['local', 'route-delay', 'mock', 'delay', 'invalid', 'gmail','walk','explore'].includes(mode)) throw Error()
 
 async function fake({history}, signal) {
   await sleep(mode === 'delay' ? 6000 : 650, null, { signal })
@@ -41,12 +36,15 @@ async function gmailRead(request, signal) {
   const result = await plan(request, signal, fetch, true)
   return /^done n\d\d$/.test(result) ? result : 'abort'
 }
-const explore = mode === 'explore' || cloud
+const explore = mode === 'explore'
 if (explore && !/Accounts: 0\b/.test(adb(['shell','dumpsys','account']))) throw Error('Expected no accounts')
-const walkDecision = cloud ? (await import('./explore-api.mjs')).createCloudPlanner(credential)
-  : explore ? (await import('./explore.mjs')).explorePlan : walk ? (await import('./walk-model.mjs')).walkPlan : null
+const walkDecision = explore ? (await import('./explore.mjs')).planExplore : walk ? (await import('./walk-model.mjs')).walkPlan : null
 const bridge = navigationServer(token, (walk || explore) ? walkDecision : gmail ? gmailRead : mode === 'local' ? plan : fake,
-  row => console.log(JSON.stringify({ mode, ...row })))
+  row => console.log(JSON.stringify({ mode, ...row })), mode==='local'||mode==='explore' ? route : mode==='route-delay' ? async () => {
+    // Deliberately ignore cancellation to exercise stale response handling.
+    await sleep(2600)
+    return 'storage'
+  } : null)
 let opened = false
 function end() {
   if (opened) {

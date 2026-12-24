@@ -1,0 +1,22 @@
+[
+["model","Jak się nazywa model tej komórki?"],
+["android","Którą wersję systemu mam na telefonie?"],
+["battery","Powiedz mi, ile procent baterii jeszcze zostało."],
+["storage","Ile miejsca zostało dla aplikacji?"],
+["time","Mila, która u mnie godzina?"],
+["date","Podasz mi dzisiejszą datę?"],
+["charging","Czy telefon jest teraz ładowany?"],
+["android","Który Android jest tu zainstalowany?"],
+["file_empty","Czy folder Pobrane jest pusty?"],
+["file_name","Podaj samą nazwę pliku z Pobranych."],
+["file_size","Jak duży jest dokument w Pobranych?"],
+["file_date","Kiedy zmodyfikowano plik w Pobranych?"],
+["contacts_empty","Czy na liście w Kontaktach coś widać?"],
+["contacts_empty","Sprawdź, czy widok kontaktów jest pusty."],
+["calendar_date","Zerknij do Kalendarza Google, jaka jest dziś data?"],
+["unsupported","Wyślij dokument do szefa."],
+["unsupported","Zwiększ jasność wyświetlacza."],
+["unsupported","Ile mam pieniędzy na koncie?"],
+["ambiguous","Jaka jest nazwa dokumentu z Pobranych?"],
+["unsupported","Pokaż mi hasło do sieci."]
+]

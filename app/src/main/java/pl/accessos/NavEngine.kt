@@ -10,6 +10,8 @@ internal class NavEngine(
     private val status: (String) -> Unit,
     private val finish: (Boolean, String) -> Unit
 ) {
+    var evidence: NavSnapshot? = null
+        private set
     private var started = false
     private var active = false
     private var generation = 0L
@@ -28,16 +30,18 @@ internal class NavEngine(
     }
 
     fun stop() {
+        evidence = null
         started = true
         active = false
         ++generation
         attempted.clear()
     }
 
-    private fun end(message: String, success: Boolean = false) {
+    private fun end(message: String, proof: NavSnapshot? = null) {
         if (!active) return
         stop()
-        finish(success, message)
+        evidence = proof
+        finish(proof != null, message)
     }
 
     private fun changed() = end("Ekran się zmienił lub jest niedostępny. Zatrzymuję nawigację.")
@@ -97,7 +101,7 @@ internal class NavEngine(
         if (!active) return
         if (step.op == "done") {
             // The answer is a fresh, visible source label, never arbitrary planner prose.
-            return end(frame.nodes.single { it.id == step.id }.text, success = true)
+            return end(frame.nodes.single { it.id == step.id }.text, proof = view)
         }
         val accepted = if (step.op == "launch") launch(view) else surface.perform(view, step)
         if (!active) return

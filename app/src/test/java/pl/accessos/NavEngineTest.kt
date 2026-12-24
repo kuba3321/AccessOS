@@ -69,6 +69,15 @@ class NavEngineTest {
         fun failed() = assertFalse(result.single().first)
     }
 
+    @Test fun completedReadKeepsTheOriginalWindowProofUntilStopped() {
+        val s = Driver(details).start()
+        s.reply(done)
+        s.visible = menu
+        assertEquals(details, s.engine.evidence)
+        s.engine.stop()
+        assertNull(s.engine.evidence)
+    }
+
     @Test fun coldLaunchAndScrollWaitForAStableResultBeforePlanningAgain() {
         val s = Driver(home).start()
         assertEquals(listOf(home.frame), s.frames)

@@ -21,10 +21,10 @@ import android.view.accessibility.AccessibilityWindowInfo as Win
 import java.io.File
 import java.lang.ref.WeakReference
 
-private const val DESKTOP = "com.google.android.apps.nexuslauncher"
+private const val DESKTOP = ScreenEvidence.HOME
 private const val MAIL = "com.google.android.gm"
 private const val CLOCK = "com.google.android.deskclock"
-private const val SETTINGS = "com.android.settings"
+private const val SETTINGS = ScreenEvidence.SETTINGS
 private const val TAG = "MilaWalk"
 
 internal class WalkStart : BroadcastReceiver() {
@@ -43,8 +43,8 @@ internal class ExploreService : WalkService()
 internal open class WalkService : AccessibilityService() {
     private val explore get() = this is ExploreService
     private val apps by lazy {
-        if (explore) linkedMapOf("Calendar" to "com.google.android.calendar",
-            "Files" to "com.google.android.documentsui", "Contacts" to "com.google.android.contacts",
+        if (explore) linkedMapOf("Calendar" to ScreenEvidence.CALENDAR,
+            "Files" to ScreenEvidence.FILES, "Contacts" to ScreenEvidence.CONTACTS,
             "Settings" to SETTINGS)
         else linkedMapOf("Gmail" to MAIL, "Clock" to CLOCK, "Settings" to SETTINGS)
     }
@@ -54,15 +54,16 @@ internal open class WalkService : AccessibilityService() {
             private set
     }
     private val ui = Handler(Looper.getMainLooper())
+    private val interrupt: () -> Unit = ::cancel
     private var running = false
     private var session = 0L
     private var planner: LivePlanner? = null
+    private var turn: LocalTurn? = null
+    private var declining = false
     private var panel: WalkPanel? = null
     private var questions = emptyList<String>()
     private var question = 0
     private var step = 0
-    private var debugShape = ""
-    private var lastWindows = ""
     private val repeated = mutableSetOf<Pair<Evidence, String>>()
     private val voice get() = (applicationContext as AccessApp).liveVoice
     private val audio by lazy { getSystemService(AudioManager::class.java) }
@@ -96,12 +97,15 @@ internal open class WalkService : AccessibilityService() {
     private fun end(reason: String) {
         if (!running) return
         running = false
+        if (LiveSetup.closeWalk === interrupt) LiveSetup.closeWalk = null
         session++
+        turn?.cancel()
+        turn = null
         ui.removeCallbacksAndMessages(null)
-        planner?.stop()
-        planner = null
         voice.onRouteLost = null
         voice.stop()
+        planner?.stop()
+        planner = null
         audio.abandonAudioFocusRequest(focus)
         panel?.close()
         panel = null
@@ -111,21 +115,33 @@ internal open class WalkService : AccessibilityService() {
     }
 
     fun start() {
-        if (running || !safe() || attached.get() !== this || LivePlanner.pairing(this) == null) return
+        if (LiveSetup.closeLive != null || LiveSetup.closeWalk != null) return
+        if (running || !safe() || attached.get() !== this || !explore && LivePlanner.pairing(this) == null) return
         val f = File(filesDir, "walk.once")
         if (!f.isFile || f.length() !in 3..1800 || System.currentTimeMillis() - f.lastModified() !in 0..25000L) return
         val tasks = f.readLines().filter(String::isNotBlank)
         if (!f.delete() || tasks.size !in 1..5 || tasks.any { it.length > 240 || '@' in it }) return
         if (audio.requestAudioFocus(focus) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) return
+        LiveSetup.closeWalk = interrupt
         running = true
+        declining = false
         session++
         question = 0
         questions = tasks
         Log.i(TAG,"begin tasks=" + questions.size)
-        panel = WalkPanel(this, ::cancel).also { it.show("Sprawdzam pulpit") }
+        val overlay = WalkPanel(this, ::cancel)
+        panel = overlay
+        if (!overlay.show("Sprawdzam pulpit") || !running) return end("panel")
         voice.onRouteLost = ::cancel
         val run = session
-        later(125000) { if (session == run) end("timeout") }
+        // Leave time for the spoken refusal before the QA recorder stops.
+        later(if (explore) 112000 else 125000) {
+            if (session == run) {
+                turn?.cancel()
+                turn = null
+                decline("timeout", ScreenProblem.TIMEOUT)
+            }
+        }
         later(550) { beginQuestion() }
     }
     private fun later(ms: Long, work: () -> Unit) {
@@ -133,24 +149,73 @@ internal open class WalkService : AccessibilityService() {
         ui.postDelayed({
             if (running && run == session) try {
                 if (safe()) work() else end("offline-guard")
-            } catch (e: Exception) { end("error-" + e.javaClass.simpleName) }
+            } catch (_: Exception) {
+                if (declining) end("error") else decline("error", ScreenProblem.FAILED)
+            }
         }, ms)
     }
 
     private fun beginQuestion() {
-        val key = LivePlanner.pairing(this) ?: return end("unpaired")
+        val key = LivePlanner.pairing(this) ?: return decline("unpaired", ScreenProblem.UNPAIRED)
         planner?.stop()
         planner = LivePlanner(key, questions[question])
         step = 0
         repeated.clear()
         Log.i(TAG, "task=" + (question + 1))
+        if (explore) {
+            val run = session
+            turn = LocalTurn { done ->
+                if (running && run == session && safe()) {
+                    voice.say("Już sprawdzam.", 1f, {
+                        if (running && run == session) Log.i(TAG, "waiting")
+                    }) { done() }
+                } else done()
+            }.also { it.start() }
+        }
         settle(null, null, 18)
+    }
+
+    private fun afterCue(work: () -> Unit) {
+        val pending = turn ?: return work()
+        val run = session
+        pending.finish {
+            if (running && run == session && turn === pending) {
+                turn = null
+                later(0, work)
+            }
+        }
+    }
+
+    // Errors never start a second question. A refusal is audible, but never
+    // generates the "played" event used as evidence for a successful answer.
+    private fun decline(reason: String, problem: ScreenProblem) {
+        if (!running || declining) return
+        if (!explore || !safe()) return end(reason)
+        declining = true
+        val message = problem.speechFor(planner?.scope)
+        val run = ++session
+        ui.removeCallbacksAndMessages(null)
+        planner?.stop()
+        planner = null
+        panel?.update(if (problem == ScreenProblem.MULTIPLE) "Doprecyzuj" else "Nie udało się")
+        if (!running || run != session) return
+        later(12000) { end("audio-timeout") }
+        afterCue {
+            voice.say(message, 1f, {
+                if (running && run == session) Log.i(TAG, "refusal=" + problem.name)
+            }) { ok ->
+                if (running && run == session) {
+                    if (ok) Log.i(TAG, "refusal-played")
+                    end(if (ok) reason else "audio-failed")
+                }
+            }
+        }
     }
 
     private data class Option(val label: String, val caption: String, val answer: String? = null,
         val target: String? = null, val act: () -> Boolean = { false })
     private data class Evidence(val pkg: String, val window: Int, val labels: List<String>,
-        val bounds: List<Rect>, val answers: List<String?>)
+        val bounds: List<Rect>, val answers: List<String?>, val proof: ScreenEvidence?)
     private data class Screen(val evidence: Evidence, val actions: List<Option>) {
         fun frame() = NavFrame(actions.mapIndexed { i, it ->
             NavItem("n" + (i+1).toString().padStart(2,'0'), it.label, it.answer == null)
@@ -161,62 +226,104 @@ internal open class WalkService : AccessibilityService() {
         val seen = capture()
         if (!running) return
         if (seen != null && seen.evidence.pkg != previous?.pkg && expect != null &&
-            seen.evidence.pkg != expect) return end("unexpected-window")
+            seen.evidence.pkg != expect) return decline("unexpected-window", ScreenProblem.SOURCE)
         val current = seen?.takeIf { it.actions.isNotEmpty() && it.evidence != previous &&
             (expect == null || expect == it.evidence.pkg) }
         if (current != null && current.evidence == candidate) return ask(current)
-        if (attempts <= 0) return end(if (seen==null) "unavailable" else "unchanged")
+        if (attempts <= 0) return if (seen == null) decline("unavailable", ScreenProblem.UNAVAILABLE)
+            else decline("unchanged", ScreenProblem.FIELD)
         later(170) { settle(previous,expect,attempts-1,current?.evidence) }
     }
 
     private fun ask(page: Screen) {
-        if (++step > 8) return end("limit")
+        if (++step > 8) return decline("limit", ScreenProblem.TIMEOUT)
         val frame = page.frame()
-        if (!NavPolicy.valid(frame)) return end("invalid")
+        if (!NavPolicy.valid(frame)) return decline("invalid", ScreenProblem.FIELD)
         val run = session
         val expected = page.evidence
-        Log.i(TAG, "screen=" + expected.pkg.substringAfterLast('.') + " allowed=" +
-            frame.nodes.joinToString("|") { it.id + " " + it.text })
-        planner?.decide(frame) { choice ->
-            if (!running || run != session) return@decide
-            if (choice == null || !NavPolicy.permits(frame,choice)) return@decide end("declined")
+        val client = planner ?: return decline("unpaired", ScreenProblem.UNPAIRED)
+        client.decide(frame) { choice ->
+            if (!running || run != session || planner !== client) return@decide
+            val scope = client.scope
+            if (explore && (choice == null || !ScreenEvidence.agrees(questions[question], scope))) {
+                return@decide decline("declined", if (choice == null) ScreenProblem.FAILED else ScreenProblem.REQUEST)
+            }
+            // Ambiguity is a terminal result, even if the planner proposes another click.
+            if (explore && choice?.op == "click" &&
+                expected.proof?.resolve(questions[question],scope,null)?.problem == ScreenProblem.MULTIPLE) {
+                return@decide afterCue {
+                    if (capture()?.evidence != expected) decline("stale", ScreenProblem.CHANGED)
+                    else decline("declined", ScreenProblem.MULTIPLE)
+                }
+            }
+            if (choice == null || !NavPolicy.permits(frame,choice)) {
+                if (!explore || choice?.op != "abort") return@decide decline("declined", ScreenProblem.FIELD)
+                // An abort may mean more than one file or a time without
+                // a date. Never derive even these explanations from a stale row.
+                return@decide afterCue {
+                    if (capture()?.evidence != expected) decline("stale", ScreenProblem.CHANGED)
+                    else decline("declined", expected.proof?.resolve(questions[question], scope, null)?.problem
+                        ?: ScreenProblem.FIELD)
+                }
+            }
             val index = frame.nodes.indexOfFirst { it.id == choice.id }
             val action = page.actions[index]
-            Log.i(TAG, "selected=" + choice.id + " " + action.label)
+            if (explore && action.target != null && action.target != DESKTOP && action.target != ScreenEvidence.source(scope))
+                return@decide decline("source", ScreenProblem.SOURCE)
+            Log.i(TAG, "selected=" + choice.id + " op=" + choice.op)
             panel?.update(action.caption)
             later(500) {
                 val fresh = capture()
                 if (fresh == null || expected != fresh.evidence) {
-                    if (fresh != null && fresh.evidence.pkg == DESKTOP && expected.pkg == DESKTOP &&
+                    if (explore && choice.op == "done" && fresh != null &&
+                        fresh.evidence.pkg == expected.pkg && fresh.evidence.window == expected.window) {
+                        // Only re-observe. Dropping the stale selection is mandatory.
+                        settle(null, expected.pkg, 10)
+                    } else if (fresh != null && fresh.evidence.pkg == DESKTOP && expected.pkg == DESKTOP &&
                         fresh.evidence.window == expected.window) {
                         Log.i(TAG,"replan")
                         settle(null,DESKTOP,10)
-                    } else end("stale")
+                    } else decline("stale", ScreenProblem.CHANGED)
                     return@later
                 }
-                if (!repeated.add(expected to choice.id)) return@later end("cycle")
+                if (!repeated.add(expected to choice.id)) return@later decline("cycle", ScreenProblem.FIELD)
                 val next = fresh.actions[index]
-                if (next.answer != null) read(expected,next)
+                if (next.answer != null) afterCue { read(expected, next.answer, scope) }
                 else if (next.act()) later(if (next.label.startsWith("Wyszukaj")) 1380 else 680) { settle(expected,next.target,18) }
-                else end("action-failed")
+                else decline("action-failed", ScreenProblem.FAILED)
             }
         }
     }
 
-    private fun read(expected: Evidence, action: Option) {
+    private fun read(expected: Evidence, selected: String, scope: String?) {
         val run = session
-        val text = action.answer ?: return end("empty")
+        val text = if (explore) {
+            if (capture()?.evidence != expected) return decline("stale", ScreenProblem.CHANGED)
+            val result = expected.proof?.resolve(questions[question], scope, selected)
+                ?: return decline("source", ScreenProblem.SOURCE)
+            result.text ?: return decline("declined", result.problem ?: ScreenProblem.FIELD)
+        } else selected
         var done = false
         fun verify() {
             if (!running || run != session || done) return
-            if (capture()?.evidence != expected) return end("changed")
+            if (capture()?.evidence != expected) return decline("changed", ScreenProblem.CHANGED)
             later(320) { verify() }
         }
         later(300) { verify() }
-        voice.say(if (explore) localize(text) else text, 1.0f, { if (running && session == run) Log.i(TAG,"speech") }) { ok ->
+        val spoken = when (scope) {
+            "file_date" -> PhoneSpeech.fileDay(text)
+            "file_name" -> PhoneSpeech.fileName(text)
+            else -> text
+        }
+        voice.say(spoken, 1.0f, { if (running && session == run) Log.i(TAG,"speech") }) { ok ->
             if (!running || session != run) return@say
             done = true
             if (!ok) return@say end("audio-failed")
+            if (explore) {
+                if (runCatching { capture()?.evidence }.getOrNull() != expected)
+                    return@say decline("changed", ScreenProblem.CHANGED)
+                if (ScreenEvidence.source(scope) != null) Log.i(TAG, "field=" + scope)
+            }
             Log.i(TAG,"played")
             if (++question == questions.size) {
                 panel?.update("Gotowe")
@@ -228,26 +335,8 @@ internal open class WalkService : AccessibilityService() {
         }
     }
 
-    private fun localize(line: String): String {
-        val date = runCatching {
-            val input = java.time.format.DateTimeFormatter.ofPattern("EEE, MMM d",java.util.Locale.US).parse(line)
-            java.time.format.DateTimeFormatter.ofPattern("EEEE, d MMMM",java.util.Locale.forLanguageTag("pl-PL")).format(input)
-        }.getOrNull()
-        return date ?: when (line) {
-            "No contacts yet" -> "Lista kontaktów jest pusta."
-            "No items" -> "Brak elementów."
-            else -> line.replace("Android version • ", "Wersja Androida to ").replace(" • ", ". ")
-        }
-    }
-
     private fun capture(): Screen? {
         if (Build.VERSION.SDK_INT < 33 || !safe() || isCacheEnabled) return null
-        val signature = windows.joinToString("|") { w ->
-            val own = w.getRoot(0)?.packageName?.toString()
-            val public = if (own in targets || own == packageName) own else if (own==null) "null" else "other"
-            w.type.toString() + ":" + public + ":" + w.isActive + ":" + w.isFocused
-        }
-        if (signature != lastWindows) {lastWindows=signature; Log.i(TAG,"windows="+signature)}
         var root: Node? = null
         var keyboard = false
         var clockParent: Int? = null
@@ -278,11 +367,18 @@ internal open class WalkService : AccessibilityService() {
         if (clockParent != null && (pkg != CLOCK || tree.windowId != clockParent)) return null
         if (pkg !in targets || (keyboard && pkg != DESKTOP)) return null
         val nodes = mutableListOf<Node>()
+        var complete = true
         fun walk(n: Node, depth: Int) {
-            if (depth > 30 || nodes.size >= 420 || n.packageName?.toString() != pkg ||
-                n.windowId != tree.windowId || n.isPassword || !n.isVisibleToUser) return
+            if (depth > 30 || nodes.size >= 420 || n.childCount >= 100) {
+                complete = false
+                return
+            }
+            if (n.packageName?.toString() != pkg || n.windowId != tree.windowId || n.isPassword || !n.isVisibleToUser) return
             nodes += n
-            if (n.childCount < 100) for (i in 0 until n.childCount) n.getChild(i,0)?.let { walk(it, depth+1) }
+            for (i in 0 until n.childCount) {
+                val child = n.getChild(i,0)
+                if (child == null) complete = false else walk(child, depth + 1)
+            }
         }
         walk(tree,0)
         val options = mutableListOf<Option>()
@@ -299,9 +395,13 @@ internal open class WalkService : AccessibilityService() {
             if (node.isClickable && node.isEnabled && !node.isEditable && node.actionList.any { it.id == Node.ACTION_CLICK })
                 offer(node,Option(label,caption,target=target) { node.performAction(Node.ACTION_CLICK) })
         }
-        if (explore && pkg != DESKTOP) explorePage(pkg, tree, nodes, ::offer, ::tap)
+        var proof: ScreenEvidence? = null
+        if (explore && pkg != DESKTOP) proof = explorePage(pkg, tree, nodes, complete, ::offer, ::tap)
         else when (pkg) {
-            DESKTOP -> launcher(tree, nodes, ::offer, ::tap)
+            DESKTOP -> {
+                launcher(tree, nodes, ::offer, ::tap)
+                if (explore) proof = ScreenEvidence(pkg, options.mapNotNull { it.answer?.let(::listOf) }, complete)
+            }
             MAIL -> mail(nodes, ::offer, ::tap)
             CLOCK -> clock(nodes, ::offer, ::tap)
             SETTINGS -> settings(nodes, ::offer, ::tap)
@@ -311,16 +411,25 @@ internal open class WalkService : AccessibilityService() {
         if (pkg != DESKTOP && options.isNotEmpty()) offer(tree, Option("Wróć na pulpit, aby znaleźć inną aplikację","Wracam na pulpit",target=DESKTOP) {
             performGlobalAction(GLOBAL_ACTION_HOME)
         })
-        return Screen(Evidence(pkg,tree.windowId,options.map { it.label },bounds,options.map { it.answer }), options)
+        return Screen(Evidence(pkg,tree.windowId,options.map { it.label },bounds,options.map { it.answer },proof), options)
     }
 
-    private fun explorePage(pkg: String, root: Node, nodes: List<Node>, offer: (Node,Option)->Unit,
-                            tap: (Node,String,String,String)->Unit) {
+    private fun explorePage(pkg: String, root: Node, nodes: List<Node>, complete: Boolean,
+                            offer: (Node,Option)->Unit, tap: (Node,String,String,String)->Unit): ScreenEvidence {
         val source = apps.entries.single { it.value == pkg }.key
         val sensitive = Regex("(?i)IMEI|serial number|phone number|MAC address|IP address|SIM status|EID|@|[0-9]{9}|^\\+|^EMULATOR[0-9]")
+        var intact = complete
+        val spaces = Regex("""[\s\p{Zs}]+""")
         val labels = nodes.mapNotNull { n ->
-            val label = n.value().ifBlank { n.desc() }.replace(Regex("\\s+")," ").take(88)
-            if (n.isEditable || label.isBlank() || sensitive.containsMatchIn(label)) null else n to label
+            val label = n.value().ifBlank { n.desc() }.replace(spaces," ")
+            when {
+                n.isEditable || label.isBlank() -> null
+                label.length > 88 || sensitive.containsMatchIn(label) || "•" in label -> {
+                    if (pkg == ScreenEvidence.FILES) intact = false
+                    null
+                }
+                else -> n to label
+            }
         }
         val blocked = nodes.filter { it.isCheckable || it.isEditable }.mapNotNull { it.parent }.toSet()
         val safeLinks = setOf("About phone","About emulated device","About tablet","System","Storage","Battery","Display & touch","Android version",
@@ -347,14 +456,20 @@ internal open class WalkService : AccessibilityService() {
                 offer(list,Option("$source • $label",label,target=pkg) { list.performAction(action) })
         }
         offer(root,Option("$source • Wstecz","Cofam",target=null) { performGlobalAction(GLOBAL_ACTION_BACK) })
+        val rows = mutableListOf<List<String>>()
         val seen = mutableSetOf<String>()
-        for ((n,label) in labels) {
-            if (seen.size >= 23) break
-            val related = labels.filter { it.first.parent == n.parent }.map { it.second }.distinct()
-            val line = if (related.size in 2..3 && related.sumOf { it.length } < 85)
-                related.joinToString(" • ") else label
-            if (seen.add(line)) offer(n,Option("$source • $line","Czytam ekran",line))
+        // Retain distinct physical rows even if the bounded menu has already
+        // deduplicated equal labels. Never join labels without a shared parent.
+        for ((parent, entries) in labels.groupBy { it.first.parent }) {
+            val cells = entries.map { it.second }
+            val joined = parent != null && cells.size in 2..3 && cells.sumOf { it.length } < 85
+            if (joined) rows += cells else rows.addAll(cells.map(::listOf))
+            for ((n, label) in entries) {
+                val line = if (joined) cells.joinToString(" • ") else label
+                if (seen.size < 23 && seen.add(line)) offer(n,Option("$source • $line","Czytam ekran",line))
+            }
         }
+        return ScreenEvidence(pkg, rows, intact)
     }
 
     private fun Node.id() = viewIdResourceName.orEmpty().substringAfter(":id/")
@@ -365,9 +480,6 @@ internal open class WalkService : AccessibilityService() {
                          tap: (Node,String,String,String)->Unit) {
         val editor = nodes.firstOrNull { it.isEditable && it.id()=="input" && !it.isPassword &&
             it.packageName?.toString()==DESKTOP && nodes.any { entry -> entry.id()=="search_container_all_apps" } }
-        val shape = nodes.filter { it.isEditable || it.id().contains("search") || it.id().contains("apps") }
-            .joinToString("|"){ it.id()+":"+it.isEditable }
-        if (shape != debugShape) { debugShape=shape; Log.i(TAG,"controls="+shape.take(420)) }
         val workspace = nodes.firstOrNull { it.id() == "workspace" }
         if (editor == null && workspace != null) {
             val rect = Rect().also { workspace.getBoundsInScreen(it) }
@@ -494,9 +606,6 @@ internal open class WalkService : AccessibilityService() {
         }
     }
     private fun settings(nodes: List<Node>,offer: (Node,Option)->Unit,tap:(Node,String,String,String)->Unit) {
-        val shape = nodes.map { it.id() }.distinct().joinToString("|").take(360) +
-            " scroll=" + nodes.filter { it.isScrollable }.joinToString { it.id() + it.actionList.any { a-> a.id==Node.ACTION_SCROLL_FORWARD } }
-        if (shape != debugShape) { debugShape=shape; Log.i(TAG, "controls=" + shape) }
         val amount = Regex("""(\d{1,3})\s*%""")
         val onBatteryPage = nodes.any { it.id()=="title" && it.value() in setOf("Battery usage","Użycie baterii") }
         val level = nodes.firstOrNull { (it.id().contains("battery_percent") ||

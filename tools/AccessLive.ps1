@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([ValidateSet('local','mock','delay','invalid','stop','gmail','walk','explore')][string]$Mode = 'local')
+param([ValidateSet('local','route-delay','mock','delay','invalid','stop','gmail','walk','explore')][string]$Mode = 'local')
 . "$PSScriptRoot\Environment.ps1"
 $dir = Join-Path $root '.local\d4'
 New-Item -ItemType Directory -Force -Path $dir | Out-Null

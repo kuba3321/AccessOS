@@ -35,7 +35,8 @@ internal class LivePanel(
     private val easing = PathInterpolator(0.20f, 0f, 0.15f, 1f)
     private var nav = false
     private var folded = false
-    private var finished = false
+    private val lifetime = LocalTurnClose(::release)
+    private val finished get() = lifetime.closed
     private var confirm: (() -> Unit)? = null
     private var caption = ""
     private var targetWidth = 0
@@ -75,6 +76,7 @@ internal class LivePanel(
         }
     }
     private val activity = context.type("", 16, strong = true).apply {
+        id = View.generateViewId()
         gravity = Gravity.START or Gravity.CENTER_VERTICAL
         maxLines = 2
         ellipsize = TextUtils.TruncateAt.END
@@ -82,7 +84,10 @@ internal class LivePanel(
         // the current label without forcing a spoken announcement at each one.
         accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_NONE
     }
-    private val navStop = VoiceAction(context, true, true)
+    private val navStop = VoiceAction(context, true, true).apply {
+        id = View.generateViewId()
+        accessibilityTraversalBefore = activity.id
+    }
     private val capsule = LinearLayout(context).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
@@ -108,10 +113,13 @@ internal class LivePanel(
         maxLines = 2
         ellipsize = TextUtils.TruncateAt.END
     }
-    private val chevron = ImageView(context)
+    private val chevron = ImageView(context).apply {
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
     private val toggle = object : LinearLayout(context) {
         override fun getAccessibilityClassName(): CharSequence = Button::class.java.name
     }.apply {
+        id = View.generateViewId()
         gravity = Gravity.CENTER_VERTICAL
         background = context.touch(0, 30)
         minimumHeight = dp(48)
@@ -126,7 +134,10 @@ internal class LivePanel(
             }
         }
     }
-    private val stop = VoiceAction(context, true, true)
+    private val stop = VoiceAction(context, true, true).apply {
+        id = View.generateViewId()
+        accessibilityTraversalBefore = toggle.id
+    }
     private val talk = VoiceAction(context, false, true).apply {
         filterTouchesWhenObscured = true
         visibility = GONE
@@ -140,14 +151,15 @@ internal class LivePanel(
             }
         }
     }
-    private val close = context.iconAction(Glyph.CLOSE, "Zakończ sesję i zamknij AccessOS") {
-        finish(onDismiss)
+    private val closeButton = context.iconAction(Glyph.CLOSE, "Zakończ rozmowę i zamknij panel") {
+        lifetime.close(onDismiss)
     }
     private val actions = LinearLayout(context).apply {
         gravity = Gravity.CENTER
-        addView(stop)
+        addView(closeButton, LinearLayout.LayoutParams(dp(48), dp(48)))
         addView(talk)
-        addView(close, LinearLayout.LayoutParams(dp(48), dp(48)))
+        // STOP keeps the outside edge even when a fresh action is required.
+        addView(stop)
     }
     private val bar = LinearLayout(context).apply {
         gravity = Gravity.CENTER
@@ -159,10 +171,11 @@ internal class LivePanel(
 
     init {
         isClickable = false
+        isSaveFromParentEnabled = false
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
         // Both buttons are real stop targets throughout the crossfade.
-        stop.setOnClickListener { finish(onStop) }
-        navStop.setOnClickListener { finish(onStop) }
+        stop.setOnClickListener { lifetime.close(onStop) }
+        navStop.setOnClickListener { lifetime.close(onStop) }
         edge.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
         edge.visibility = GONE
         capsule.visibility = GONE
@@ -172,12 +185,22 @@ internal class LivePanel(
         updateBar()
     }
 
-    private fun finish(action: () -> Unit) {
-        if (finished) return
-        finished = true
+    fun close() = lifetime.close()
+
+    private fun release() {
         confirm = null
         pulse.cancel()
-        action()
+        resize?.cancel()
+        resize = null
+        activity.animate().cancel()
+        bar.animate().cancel()
+        capsule.animate().cancel()
+        edge.animate().cancel()
+        visibility = INVISIBLE
+        caption = ""
+        activity.text = ""
+        label.text = ""
+        toggle.contentDescription = null
     }
 
     fun confirmStart(action: () -> Unit) {
@@ -195,7 +218,10 @@ internal class LivePanel(
 
     private fun updateBar() {
         val waiting = confirm != null
-        val stacked = compact && !folded
+        val stacked = (compact || waiting) && !folded
+        actions.layoutParams = LinearLayout.LayoutParams(-2,-2).apply {
+            gravity = if (stacked) Gravity.END else Gravity.CENTER_VERTICAL
+        }
         bar.orientation = if (stacked) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
         toggle.layoutParams = when {
             folded -> LinearLayout.LayoutParams(dp(76), dp(48))
@@ -205,6 +231,7 @@ internal class LivePanel(
         label.text = if (waiting) "Mikrofon wyłączony" else caption
         toggle.isClickable = !waiting
         toggle.isFocusable = !waiting
+        toggle.importantForAccessibility = if (waiting) IMPORTANT_FOR_ACCESSIBILITY_NO else IMPORTANT_FOR_ACCESSIBILITY_YES
         toggle.contentDescription = if (waiting) null
             else caption + if (folded) ". Rozwiń panel" else ". Zwiń panel"
         label.importantForAccessibility = if (waiting) IMPORTANT_FOR_ACCESSIBILITY_YES else IMPORTANT_FOR_ACCESSIBILITY_NO
@@ -212,9 +239,8 @@ internal class LivePanel(
         bars.visibility = if (waiting) GONE else VISIBLE
         chevron.visibility = if (waiting) GONE else VISIBLE
         chevron.setImageDrawable(IceIcon(context, if (folded) Glyph.UP else Glyph.DOWN, Ice.quiet, 20))
-        close.visibility = if (folded) GONE else VISIBLE
+        closeButton.visibility = if (folded || waiting) GONE else VISIBLE
         talk.visibility = if (waiting) VISIBLE else GONE
-        stop.visibility = if (waiting) GONE else VISIBLE
         positionPanels()
     }
 
@@ -268,7 +294,9 @@ internal class LivePanel(
 
     // Audio callbacks may arrive off the main thread. The view consumes only
     // the most recent level and decays to silence if input stops completely.
-    fun level(value: Float) = bars.level(value)
+    fun level(value: Float) {
+        if (!finished) bars.level(value)
+    }
 
     @Suppress("DEPRECATION")
     override fun onApplyWindowInsets(insets: WindowInsets): WindowInsets {
@@ -349,14 +377,14 @@ internal class LivePanel(
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
+        if (finished) return
         if (confirm != null) armAfterGesture()
         if (nav && ValueAnimator.areAnimatorsEnabled()) pulse.start()
     }
 
     override fun onDetachedFromWindow() {
-        pulse.cancel()
-        resize?.cancel()
         super.onDetachedFromWindow()
+        lifetime.close(onDismiss)
     }
 }
 
@@ -390,6 +418,6 @@ private class AudioTrace(context: Context) : View(context) {
             val h = r + scale * (height / 2f - r) * energy
             canvas.drawRoundRect(x - r, height / 2f - h, x + r, height / 2f + h, r, r, pen)
         }
-        if (energy > 0f || target > 0f) postInvalidateOnAnimation()
+        if (isShown && (energy > 0f || target > 0f)) postInvalidateOnAnimation()
     }
 }
