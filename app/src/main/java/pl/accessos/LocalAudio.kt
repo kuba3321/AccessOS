@@ -261,6 +261,21 @@ class PolishVoice(private val context: Context) : Voice {
         track = null
     }
 
+    // Only the fixed public cue can be cached. User speech and readings are never retained.
+    private val readyClip by lazy {
+        val audio = engine.generate("Słucham.", speed = 1.12f)
+        val raw = ShortArray(audio.samples.size) {
+            (audio.samples[it].coerceIn(-1f, 1f) * 32767).toInt().toShort()
+        }
+        val pad = audio.sampleRate / 20
+        val last = raw.indexOfLast { it.toInt() !in -60..60 }
+        val pcm = raw.copyOfRange((firstSignal(raw)-pad).coerceAtLeast(0),
+            (last+pad+1).coerceAtMost(raw.size))
+        Clip(pcm,audio.sampleRate,firstSignal(pcm))
+    }
+
+    internal fun prepareGreeting() { worker.execute { runCatching { readyClip } } }
+
     override fun say(text: String, speed: Float, started: () -> Unit, done: (Boolean) -> Unit) {
         stopClip()
         val request = ClipPlayback(started, { success ->
@@ -272,6 +287,7 @@ class PolishVoice(private val context: Context) : Voice {
         worker.execute {
             if (!request.active) return@execute
             val output = runCatching {
+                if (text == "Słucham." && speed == 1f) return@runCatching readyClip
                 val audio = engine.generate(text, speed = speed)
                 if (!request.active) return@execute
                 val pcm = ShortArray(audio.samples.size) {

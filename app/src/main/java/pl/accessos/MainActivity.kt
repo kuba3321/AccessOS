@@ -66,7 +66,7 @@ open class MainActivity : Activity() {
             if (foreground && !session.screen.active && emergency == null && !requestingPermission && requestAudio()) {
                 session.preference(action)
             }
-        }, onLocal = { press(localOnly = true) }, onMicrophone = ::requestMicrophone) {
+        }, onLocal = { press(localOnly = true) }, onMicrophone = ::requestMicrophone, onDiagnostic = ::describePhone) {
             startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
         }
         home.localNext = savedInstanceState?.getBoolean("localNext") == true
@@ -84,7 +84,6 @@ open class MainActivity : Activity() {
             handler.postDelayed(task, delay)
             return@Deadline { handler.removeCallbacks(task) }
         }, dialogue = bridge)
-        if (home.mobile) app.liveMic.prepareModel()
         setContentView(home)
         if (android.os.Build.VERSION.SDK_INT >= 33) {
             onBackInvokedDispatcher.registerOnBackInvokedCallback(
@@ -93,6 +92,11 @@ open class MainActivity : Activity() {
         }
         home.style((bridge as? LiveDialogue)?.style)
         home.render(session.screen)
+        if (home.mobile && unlocked()) {
+            // Warm offline models without creating AudioRecord or starting playback.
+            app.liveMic.prepareModel()
+            app.liveVoice.prepareGreeting()
+        }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -159,6 +163,18 @@ open class MainActivity : Activity() {
             startActivity(Intent(this, MilaFrontActivity::class.java).putExtra("localOnly", localOnly || home.localNext))
             home.localNext = false
         } else if (requestAudio()) session.start()
+    }
+
+    private fun describePhone(field: String) {
+        val title = diagnosticNames[field] ?: return
+        if (!foreground || session.screen.active || requestingPermission || !unlocked() || !requestAudio()) return
+        session.diagnostic(title) { deliver ->
+            kotlin.concurrent.thread(name = "Mila-menu", isDaemon = true) {
+                val result = runCatching { PhoneDiagnostics(applicationContext).spoken(field) }
+                    .getOrNull()?.takeIf { it.isNotBlank() } ?: "Odczyt jest niedostępny. Spróbuj ponownie."
+                handler.post { deliver(result) }
+            }
+        }
     }
 
     private fun requestMicrophone() {

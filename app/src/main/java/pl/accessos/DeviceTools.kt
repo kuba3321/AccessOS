@@ -28,7 +28,7 @@ internal val deviceLabels = mapOf(
 )
 
 // Only the two device modes use this registry. No user-supplied arguments, paths or package names.
-internal class DeviceTools(context: Context) {
+internal class DeviceTools(context: Context) : DiagnosticSource {
     private val app = context.applicationContext
     private val phone = PhoneTools(context)
 
@@ -68,7 +68,7 @@ internal class DeviceTools(context: Context) {
         if (app.checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) throw SecurityException()
     }
 
-    private fun power(): JSONObject {
+    override fun powerSupply(): PowerSupply {
         // A null receiver reads the latest protected system broadcast without subscribing.
         val status = checkNotNull(app.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)))
         check(status.action == Intent.ACTION_BATTERY_CHANGED)
@@ -81,21 +81,39 @@ internal class DeviceTools(context: Context) {
             BatteryManager.BATTERY_PLUGGED_WIRELESS -> "wireless"
             else -> if (Build.VERSION.SDK_INT >= 33 && plugged == BatteryManager.BATTERY_PLUGGED_DOCK) "dock" else "other"
         }
+        val charge = when (status.getIntExtra(BatteryManager.EXTRA_STATUS, -1)) {
+            BatteryManager.BATTERY_STATUS_CHARGING -> "charging"
+            BatteryManager.BATTERY_STATUS_FULL -> "full"
+            BatteryManager.BATTERY_STATUS_NOT_CHARGING, BatteryManager.BATTERY_STATUS_DISCHARGING -> "idle"
+            else -> "unknown"
+        }
+        return PowerSupply(supply, charge)
+    }
+
+    override fun powerSaving(): Boolean = service<PowerManager>().isPowerSaveMode
+
+    private fun power(): JSONObject {
+        val supply = powerSupply()
         val power = service<PowerManager>()
-        return JSONObject().put("supply", supply).put("power_save", power.isPowerSaveMode)
+        return JSONObject().put("supply", supply.source).put("power_save", power.isPowerSaveMode)
             .put("interactive", power.isInteractive).put("idle", power.isDeviceIdleMode)
     }
 
-    private fun network(): JSONObject {
-        checkPermission(Manifest.permission.ACCESS_NETWORK_STATE)
-        val manager = service<ConnectivityManager>()
+    override fun airplaneMode(): Boolean {
         val airplane = Settings.Global.getInt(app.contentResolver, Settings.Global.AIRPLANE_MODE_ON)
         check(airplane == 0 || airplane == 1)
+        return airplane == 1
+    }
+
+    override fun activeNetwork(): NetworkState {
+        checkPermission(Manifest.permission.ACCESS_NETWORK_STATE)
+        val manager = service<ConnectivityManager>()
         val active = manager.activeNetwork
-        val caps = active?.let { checkNotNull(manager.getNetworkCapabilities(it)) }
+        val caps = active?.let { manager.getNetworkCapabilities(it) }
         // A VPN can advertise its underlying transport as well. A vanished network is an
         // inconclusive read. With no default network the two capability flags are false.
-        check(active == manager.activeNetwork)
+        if (active != manager.activeNetwork) throw DiagnosticChanged()
+        check(active == null || caps != null)
         val transport = when {
             caps == null -> "none"
             caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> "vpn"
@@ -104,25 +122,35 @@ internal class DeviceTools(context: Context) {
             caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "ethernet"
             else -> "other"
         }
-        return JSONObject().put("transport", transport).put("airplane", airplane == 1)
-            .put("validated", caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true)
-            .put("metered", caps != null && !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED))
+        return NetworkState(transport,
+            validated = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true,
+            internet = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true,
+            portal = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL) == true,
+            suspended = caps != null && !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_SUSPENDED),
+            metered = caps != null && !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED))
     }
 
-    private fun wifi(): JSONObject {
+    private fun network(): JSONObject {
+        val active = activeNetwork()
+        return JSONObject().put("transport", active.transport).put("airplane", airplaneMode())
+            .put("validated", active.validated).put("metered", active.metered)
+    }
+
+    override fun wifiState(): String {
         checkPermission(Manifest.permission.ACCESS_WIFI_STATE)
-        if (!app.packageManager.hasSystemFeature(PackageManager.FEATURE_WIFI)) return unavailable("unsupported")
-        val state = when (service<WifiManager>().wifiState) {
+        if (!app.packageManager.hasSystemFeature(PackageManager.FEATURE_WIFI)) throw UnsupportedOperationException()
+        return when (service<WifiManager>().wifiState) {
             WifiManager.WIFI_STATE_ENABLED -> "on"
             WifiManager.WIFI_STATE_DISABLED -> "off"
             WifiManager.WIFI_STATE_ENABLING -> "enabling"
             WifiManager.WIFI_STATE_DISABLING -> "disabling"
-            else -> return unavailable("unknown")
+            else -> error("Unknown Wi-Fi state")
         }
-        return JSONObject().put("state", state)
     }
 
-    private fun adapterState(): String {
+    private fun wifi() = JSONObject().put("state", wifiState())
+
+    override fun adapterState(): String {
         if (!app.packageManager.hasSystemFeature(PackageManager.FEATURE_BLUETOOTH)) return "unsupported"
         if (Build.VERSION.SDK_INT <= 30) checkPermission(Manifest.permission.BLUETOOTH)
         val adapter = service<BluetoothManager>().adapter ?: return "unsupported"
@@ -149,49 +177,75 @@ internal class DeviceTools(context: Context) {
             .put("state", state).put("audio_output", output)
     }
 
+    private fun mode(audio: AudioManager) = when (audio.ringerMode) {
+        AudioManager.RINGER_MODE_NORMAL -> "normal"
+        AudioManager.RINGER_MODE_VIBRATE -> "vibrate"
+        AudioManager.RINGER_MODE_SILENT -> "silent"
+        else -> error("Unknown ringer mode")
+    }
+
+    private fun filter() = when (service<NotificationManager>().currentInterruptionFilter) {
+        NotificationManager.INTERRUPTION_FILTER_ALL -> "all"
+        NotificationManager.INTERRUPTION_FILTER_PRIORITY -> "priority"
+        NotificationManager.INTERRUPTION_FILTER_NONE -> "none"
+        NotificationManager.INTERRUPTION_FILTER_ALARMS -> "alarms"
+        else -> "unknown"
+    }
+
+    private fun channelScale(audio: AudioManager, stream: Int): Pair<Int, Int> {
+        val max = audio.getStreamMaxVolume(stream)
+        val value = audio.getStreamVolume(stream)
+        check(max in 0..10000 && value in 0..max)
+        return value to max
+    }
+
+    private fun level(audio: AudioManager, stream: Int): VolumeLevel {
+        val (value, max) = channelScale(audio, stream)
+        return VolumeLevel(value, max, audio.isStreamMute(stream))
+    }
+
+    override fun ringVolume(): Ringer {
+        val audio = service<AudioManager>()
+        val initial = mode(audio)
+        val ring = Ringer(level(audio, AudioManager.STREAM_RING), initial, filter())
+        if (initial != mode(audio)) throw DiagnosticChanged()
+        return ring
+    }
+
+    override fun mediaVolume(): VolumeLevel = level(service<AudioManager>(), AudioManager.STREAM_MUSIC)
+
     private fun volume(): JSONObject {
         val audio = service<AudioManager>()
         val result = JSONObject()
         fun channel(key: String, stream: Int) {
-            val max = audio.getStreamMaxVolume(stream)
-            val level = audio.getStreamVolume(stream)
-            check(max in 0..10000 && level in 0..max)
-            result.put(key, level).put(key + "_max", max)
+            val (value, max) = channelScale(audio, stream)
+            result.put(key, value).put(key + "_max", max)
         }
         channel("media", AudioManager.STREAM_MUSIC)
         channel("ring", AudioManager.STREAM_RING)
         channel("alarm", AudioManager.STREAM_ALARM)
-        val ringer = when (audio.ringerMode) {
-            AudioManager.RINGER_MODE_NORMAL -> "normal"
-            AudioManager.RINGER_MODE_VIBRATE -> "vibrate"
-            AudioManager.RINGER_MODE_SILENT -> "silent"
-            else -> return unavailable("unknown")
-        }
-        val dnd = when (service<NotificationManager>().currentInterruptionFilter) {
-            NotificationManager.INTERRUPTION_FILTER_ALL -> "all"
-            NotificationManager.INTERRUPTION_FILTER_PRIORITY -> "priority"
-            NotificationManager.INTERRUPTION_FILTER_NONE -> "none"
-            NotificationManager.INTERRUPTION_FILTER_ALARMS -> "alarms"
-            else -> "unknown"
-        }
-        return result.put("ringer", ringer).put("media_muted", audio.isStreamMute(AudioManager.STREAM_MUSIC))
-            .put("mic_muted", audio.isMicrophoneMute).put("dnd", dnd)
+        return result.put("ringer", mode(audio)).put("media_muted", audio.isStreamMute(AudioManager.STREAM_MUSIC))
+            .put("mic_muted", audio.isMicrophoneMute).put("dnd", filter())
     }
 
     // Available output types only. Do not infer the route of any particular audio track.
-    private fun outputKinds(audio: AudioManager) = audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).map { device ->
-        when (device.type) {
+    override fun audioOutputs(): Set<String> = outputKinds(service<AudioManager>(), distinguishHeadsets = true)
+
+    private fun outputKinds(audio: AudioManager, distinguishHeadsets: Boolean = false) =
+        audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).map { device -> when (device.type) {
             AudioDeviceInfo.TYPE_BUILTIN_SPEAKER, AudioDeviceInfo.TYPE_BUILTIN_SPEAKER_SAFE -> "speaker"
             AudioDeviceInfo.TYPE_BUILTIN_EARPIECE -> "earpiece"
-            AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+            AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADPHONES ->
+                if (distinguishHeadsets) "wired_headset" else "wired"
+            AudioDeviceInfo.TYPE_USB_HEADSET -> if (distinguishHeadsets) "usb_headset" else "usb"
+            AudioDeviceInfo.TYPE_BLE_HEADSET -> if (distinguishHeadsets) "ble_headset" else "bluetooth"
             AudioDeviceInfo.TYPE_LINE_ANALOG, AudioDeviceInfo.TYPE_LINE_DIGITAL, AudioDeviceInfo.TYPE_AUX_LINE -> "wired"
             AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLUETOOTH_SCO, AudioDeviceInfo.TYPE_HEARING_AID,
-            AudioDeviceInfo.TYPE_BLE_HEADSET, AudioDeviceInfo.TYPE_BLE_SPEAKER, AudioDeviceInfo.TYPE_BLE_BROADCAST -> "bluetooth"
-            AudioDeviceInfo.TYPE_USB_DEVICE, AudioDeviceInfo.TYPE_USB_ACCESSORY, AudioDeviceInfo.TYPE_USB_HEADSET -> "usb"
+            AudioDeviceInfo.TYPE_BLE_SPEAKER, AudioDeviceInfo.TYPE_BLE_BROADCAST -> "bluetooth"
+            AudioDeviceInfo.TYPE_USB_DEVICE, AudioDeviceInfo.TYPE_USB_ACCESSORY -> "usb"
             AudioDeviceInfo.TYPE_HDMI, AudioDeviceInfo.TYPE_HDMI_ARC, AudioDeviceInfo.TYPE_HDMI_EARC -> "hdmi"
             else -> "other"
-        }
-    }.toSet()
+        } }.toSet()
 
     private fun outputs(): JSONObject {
         val audio = service<AudioManager>()
@@ -223,10 +277,19 @@ internal class DeviceTools(context: Context) {
             .put("has_microphone", pm.hasSystemFeature(PackageManager.FEATURE_MICROPHONE))
     }
 
+    override fun microphoneGranted(): Boolean =
+        app.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+    override fun connectionMode() = when {
+        !MilaVault.configured(app) -> ConnectionMode.LOCAL
+        MilaEndpoint.provisionable -> ConnectionMode.CONFIGURED
+        else -> ConnectionMode.BLOCKED
+    }
+
     private fun permissions(): JSONObject {
         // Only this process. No permission prompts or access to the data behind these grants.
         fun has(name: String) = app.checkSelfPermission(name) == PackageManager.PERMISSION_GRANTED
-        return JSONObject().put("microphone", has(Manifest.permission.RECORD_AUDIO))
+        return JSONObject().put("microphone", microphoneGranted())
             .put("network_state", has(Manifest.permission.ACCESS_NETWORK_STATE))
             .put("wifi_state", has(Manifest.permission.ACCESS_WIFI_STATE))
             .put("camera", has(Manifest.permission.CAMERA))

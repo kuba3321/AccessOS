@@ -12,12 +12,14 @@ import org.junit.runner.JUnitCore
 class PilotChecks : Instrumentation() {
     private lateinit var suites: List<String>
     private var mobile = false
+    private var inputDiagnostics = false
     private var stopMatrix = false
     private var screenLab: String? = null
 
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
         mobile = arguments?.getString("mobile") == "yes"
+        inputDiagnostics = arguments?.getString("inputDiagnostics") == "yes"
         stopMatrix = arguments?.getString("stopMatrix") == "yes"
         screenLab = arguments?.getString("screenLab")
         suites = arguments?.getString("suites").orEmpty().split(',')
@@ -40,6 +42,10 @@ class PilotChecks : Instrumentation() {
             }
             check(targetContext.checkSelfPermission(android.Manifest.permission.INTERNET) ==
                 PackageManager.PERMISSION_DENIED)
+            if (inputDiagnostics) {
+                InputChecks044.run(this, report)
+                return@runCatching
+            }
             screenLab?.let {
                 require(it == "allowed" || it == "denied")
                 ScreenLabChecks.run(this, it == "allowed")

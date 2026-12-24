@@ -20,6 +20,11 @@ test('loopback stub handles only the agreed synthetic context and makes no speec
     return events
   }
   assert.deepEqual(await turn('Która godzina?'), [{ type: 'read', field: 'time' }])
+  const problem = 'Czemu nie mam internetu?'
+  assert.deepEqual(await turn(problem), [{ type: 'read', field: 'internet' }])
+  assert.deepEqual(await turn('Nie słyszę dzwonka', [{ user: problem, answer: '[internet]' }]),
+    [{ type: 'read', field: 'ring' }])
+  assert.deepEqual((await turn('Zmień głośność dzwonka.')).map(e => e.type), ['say','say'])
   const user = 'Ile mam baterii?'
   assert.deepEqual(await turn(user), [{ type: 'read', field: 'battery' }])
   assert.deepEqual(await turn('A czy się ładuje?', [{ user, answer: '[battery]' }]), [{ type: 'read', field: 'charging' }])

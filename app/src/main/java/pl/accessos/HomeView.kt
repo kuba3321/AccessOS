@@ -32,9 +32,10 @@ class HomeView @JvmOverloads constructor(
     private val onStyle: (StyleAction) -> Unit = {},
     onLocal: () -> Unit = {},
     private val onMicrophone: () -> Unit = {},
+    private val onDiagnostic: (String) -> Unit = {},
     onSettings: () -> Unit = {}
 ) : FrameLayout(context) {
-    private enum class Page { HOME, SETUP, INFO }
+    private enum class Page { HOME, SETUP, INFO, PHONE }
 
     private fun dp(value: Int) = context.ice(value)
     private fun row() = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
@@ -213,6 +214,12 @@ class HomeView @JvmOverloads constructor(
                 column.addView(offline,layout())
                 column.gap(8)
                 column.addView(shortcut().apply {
+                    setText(R.string.mila_phone)
+                    filterTouchesWhenObscured = true
+                    setOnClickListener { if (!previous.active) open(Page.PHONE) }
+                },layout())
+                column.gap(8)
+                column.addView(shortcut().apply {
                     setText(R.string.mila_voices)
                     setOnClickListener { if (!previous.active) context.startActivity(Intent(context,MilaVoiceActivity::class.java)) }
                 },layout())
@@ -274,7 +281,11 @@ class HomeView @JvmOverloads constructor(
         preferences.removeAll { it.second.tag == "settings" }
         options.removeAllViews()
         if (page == Page.HOME) return refreshSetup()
-        val name = if (page == Page.SETUP) "Ustawienia" else "Diagnostyka"
+        val name = when (page) {
+            Page.SETUP -> "Ustawienia"
+            Page.PHONE -> context.getString(R.string.mila_phone)
+            else -> "Diagnostyka"
+        }
         pages.accessibilityPaneTitle = name
         options.addView(row().apply {
             addView(context.iconAction(Glyph.BACK, "Wróć") { back() }, layout(dp(48), dp(48)))
@@ -283,7 +294,16 @@ class HomeView @JvmOverloads constructor(
                 gravity = Gravity.START
             }, layout(0, -2, 1f))
         }, layout())
-        if (page == Page.SETUP) buildSettings() else buildDiagnostics()
+        when (page) {
+            Page.SETUP -> buildSettings()
+            Page.PHONE -> {
+                note("Wybierz informację. Mila odczyta ją na głos bez mikrofonu i internetu. Środek ekranu zatrzymuje mowę.")
+                diagnosticNames.forEach { (field, title) ->
+                    setting(title) { if (!previous.active) { open(Page.HOME); onDiagnostic(field) } }
+                }
+            }
+            else -> buildDiagnostics()
+        }
         pages.scrollTo(0, 0)
         pages.alpha = .75f
         pages.animate().alpha(1f).setDuration(150).start()
@@ -307,9 +327,11 @@ class HomeView @JvmOverloads constructor(
     }
 
     private fun setting(label: String, action: () -> Unit) {
+        val ownerPage = page
         options.divider()
         options.addView(Button(context).apply {
             text = label
+            filterTouchesWhenObscured = true
             gravity = Gravity.CENTER_VERTICAL or Gravity.START
             textSize = 17f
             isAllCaps = false
@@ -318,7 +340,7 @@ class HomeView @JvmOverloads constructor(
             setPadding(dp(4), dp(9), dp(4), dp(9))
             background = context.touch(0, 12)
             setCompoundDrawablesRelative(null, null, IceIcon(context, Glyph.NEXT, Ice.quiet, 20), null)
-            setOnClickListener { if (!previous.active && page == Page.SETUP) action() }
+            setOnClickListener { if (!previous.active && page == ownerPage) action() }
         }, layout())
     }
 
@@ -658,7 +680,7 @@ class HomeView @JvmOverloads constructor(
                 else -> "„Czytaj dalej” lub „Zakończ”"
             }
         } else {
-            help.text = "Spróbuj powiedzieć"
+            help.setText(R.string.mila_example_label)
             example.text = if (state.active) "" else "„Przeczytaj wiadomość”"
         }
         mode.text = if (questions) "Sterowanie" else "Pytania"

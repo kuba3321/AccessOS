@@ -72,6 +72,7 @@ internal class MilaConversation(
     private var captureReady = false
     private var unclear = 0
     private var pendingVoice: String? = null
+    private var localResult = false
     private var playing = false
     private var waiting = false
     private var started = false
@@ -184,6 +185,7 @@ internal class MilaConversation(
         if (control == MilaInterruption.PAUSE) return listen()
         val id = session.begin(text)
         work = id
+        localResult = false
         time = SystemClock.elapsedRealtime()
         metrics.lastStartMs = -1
         state("Sprawdzam")
@@ -191,8 +193,10 @@ internal class MilaConversation(
         listen() // Keep capturing while the model and player are busy.
         if (!session.current(id)) return
         val choice = MilaSession.voiceRequest(text)
-        if (choice != null || profile == null) {
-            val field = MilaLanguage.offline(text)
+        // The narrow diagnostic path works even with an unreachable server.
+        val diagnostic = DiagnosticLanguage.field(text)
+        if (choice != null || profile == null || diagnostic != null || DiagnosticLanguage.clarify(text) != null) {
+            val field = diagnostic ?: MilaLanguage.offline(text)
             val action = when {
                 choice in voices -> MilaFrame("voice",checkNotNull(choice))
                 field != null -> MilaFrame("read",field)
@@ -237,9 +241,33 @@ internal class MilaConversation(
                         pendingVoice = command.value
                         queue.addLast("Teraz mówi " + MilaVoices.name(command.value) + ".")
                     }
-                    "read" -> queue.addLast(PhoneTools(context).spoken(command.value))
+                    "read" -> {
+                        val field = command.value
+                        if (field in diagnosticNames) {
+                            localResult = true
+                            // System service lookups must not block a touch on STOP.
+                            complete = false
+                            var pending = true
+                            fun deliver(result: String) {
+                                if (!pending || !session.current(id)) return
+                                pending = false
+                                queue.addLast(result)
+                                if (waiting && !started) stopSound()
+                                complete = true
+                                drain(id)
+                            }
+                            handler.postDelayed({ deliver("Telefon nie odpowiedział na czas. Spróbuj ponownie.") }, 4_000)
+                            thread(name="Mila-local",isDaemon=true) {
+                                val result = runCatching { PhoneDiagnostics(context).spoken(field) }
+                                    .getOrNull()?.takeIf { it.isNotBlank() } ?: "Nie udało mi się tego odczytać. Spróbuj ponownie."
+                                handler.post { deliver(result) }
+                            }
+                            return
+                        }
+                        queue.addLast(PhoneTools(context).spoken(field))
+                    }
                     "end" -> return dismiss()
-                    "refuse" -> queue.addLast(if (profile == null)
+                    "refuse" -> queue.addLast(session.clarification(id) ?: if (profile == null)
                         "Lokalnie mogę sprawdzić podstawowe dane telefonu. Zapytaj na przykład o baterię."
                         else "Nie mogę tego bezpiecznie zrobić. Możesz zadać inne pytanie.")
                 }
@@ -293,7 +321,7 @@ internal class MilaConversation(
             microphone.speaking(null)
             drain(id)
         }
-        val selected = pendingVoice ?: if (profile?.externalVoice == true) MilaVoices.selected(context) else "local"
+        val selected = pendingVoice ?: if (!localResult && profile?.externalVoice == true) MilaVoices.selected(context) else "local"
         val clip = cue?.let { MilaVoices.clip(context,selected,it) }
         if (selected == "local" || (cue != null && clip == null)) {
             voice.say(text, 1f, ::audible, ::done)

@@ -91,11 +91,66 @@ class DeviceToolsChecks {
             }
         }
         val local = DeviceTools(context)
+        val diagnostics = PhoneDiagnostics(context)
         local.read("power").unavailable("unknown")
+        assertTrue(diagnostics.spoken("supply").contains("Nie udało"))
         status.putExtra(BatteryManager.EXTRA_PLUGGED, BatteryManager.BATTERY_PLUGGED_USB)
         assertEquals("usb", local.read("power").get("supply"))
+        assertTrue(diagnostics.spoken("supply").contains("Nie wiem"))
+        status.putExtra(BatteryManager.EXTRA_STATUS, BatteryManager.BATTERY_STATUS_CHARGING)
+        assertTrue(diagnostics.spoken("supply").contains("Bateria się ładuje"))
         status.putExtra(BatteryManager.EXTRA_PLUGGED, 0)
         assertEquals("battery", local.read("power").get("supply"))
+        assertTrue(diagnostics.spoken("supply").contains("zmienił"))
+        status.putExtra(BatteryManager.EXTRA_STATUS, BatteryManager.BATTERY_STATUS_DISCHARGING)
+        assertTrue(diagnostics.spoken("supply").contains("z baterii"))
+    }
+
+    @Test fun localSpeechReadsOnlyTheRequestedStateAndNeverExposesServiceErrors() {
+        val context = object : ContextWrapper(target) {
+            override fun getApplicationContext(): Context = this
+            override fun checkSelfPermission(permission: String): Int {
+                check(permission in setOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.ACCESS_NETWORK_STATE,
+                    Manifest.permission.ACCESS_WIFI_STATE))
+                return PackageManager.PERMISSION_DENIED
+            }
+            override fun getSystemService(name: String): Any = throw AssertionError("Unexpected system read")
+        }
+        val talk = PhoneDiagnostics(context)
+        for (field in listOf("wifi", "network", "internet"))
+            assertTrue(talk.spoken(field).contains("uprawnień"))
+        assertTrue(talk.spoken("microphone").contains("Nie mam zgody"))
+        assertThrows(IllegalArgumentException::class.java) { talk.spoken("apps") }
+    }
+
+    @Test fun diagnosticValuesMatchTheExistingAndroidReadings() {
+        val supply = tools.read("power")
+        assertEquals(supply.getString("supply"), tools.powerSupply().source)
+        assertEquals(supply.getBoolean("power_save"), tools.powerSaving())
+        val network = tools.read("network")
+        val current = tools.activeNetwork()
+        assertEquals(network.getString("transport"), current.transport)
+        assertEquals(network.getBoolean("validated"), current.validated)
+        assertEquals(network.getBoolean("airplane"), tools.airplaneMode())
+        val volume = tools.read("volume")
+        val ring = tools.ringVolume()
+        val media = tools.mediaVolume()
+        assertEquals(volume.getInt("ring"), ring.level.value)
+        assertEquals(volume.getInt("ring_max"), ring.level.maximum)
+        assertEquals(volume.getString("ringer"), ring.mode)
+        assertEquals(volume.getString("dnd"), ring.filter)
+        assertEquals(volume.getInt("media"), media.value)
+        assertEquals(volume.getInt("media_max"), media.maximum)
+        assertEquals(volume.getBoolean("media_muted"), media.muted)
+        assertEquals(tools.read("permissions").getBoolean("microphone"), tools.microphoneGranted())
+        assertEquals(!MilaVault.configured(target), tools.connectionMode() == ConnectionMode.LOCAL)
+        val talk = PhoneDiagnostics(target)
+        for (field in listOf("supply", "saver", "wifi", "network", "internet", "airplane",
+            "ring", "media", "bluetooth", "outputs", "microphone", "connection")) {
+            val spoken = talk.spoken(field)
+            assertTrue(field, spoken.length in 10..450 && spoken.endsWith('.'))
+            assertFalse(field, spoken.contains("://") || spoken.contains(target.packageName))
+        }
     }
 
     @Test fun defaultNetworkAndWifiSwitchAreSeparateWithoutAddressesOrIdentifiers() {
@@ -198,6 +253,10 @@ class DeviceToolsChecks {
         }
         val local = DeviceTools(context)
         local.read("volume").unavailable("denied")
+        val talk = PhoneDiagnostics(context)
+        assertTrue(talk.spoken("ring").contains("uprawnień"))
+        assertTrue(talk.spoken("media").contains("multimed", ignoreCase = true))
+        assertTrue(talk.spoken("internet").contains("Nie udało"))
         local.read("memory").unavailable("unsupported")
         local.read("network").unavailable("unknown")
         // PhoneTools has already removed the cause of the exception.

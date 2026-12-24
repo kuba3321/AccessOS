@@ -24,15 +24,22 @@ internal object MilaLanguage {
     private val definition = Regex("""(?:czym jest|co oznacza|co to(?: jest)?) (?:godzina|data|bateria|android|ładowanie)|ile godzin (?:ma|liczy|trwa) (?:doba|dzień|tydzień|rok)""")
     private val currentFact = Regex("""\b(?:która (?:już |teraz )?jest|ile mam|czy mam|czy jestem|jaki mam|jaki mamy czas|godzin|dzisiaj|dat[ęya]\b|bateri|akumulator|naładowan|ładowan|ładuje|ładowark|wersj|miejs[ct]|pamięci|model telefonu)""")
     fun needsRead(text: String): Boolean {
+        if (DiagnosticLanguage.related(text)) return true
         val q = text.lowercase().replace(punctuation, " ").trim()
         return !definition.matches(q) && (currentFact.containsMatchIn(q) || offline(q) != null)
     }
 
-    fun offline(text: String): String? =
-        request(text)?.let { PhoneScope.offline(it) }
+    fun offline(text: String): String? {
+        if (text.length !in 1..500) return null
+        if (DiagnosticLanguage.related(text)) return DiagnosticLanguage.field(text)
+        return request(text)?.let { PhoneScope.offline(it) }
+    }
 
-    fun permits(text: String, field: String): Boolean =
-        request(text)?.let { PhoneScope.permits(it, field) } == true
+    fun permits(text: String, field: String): Boolean {
+        if (text.length !in 1..500) return false
+        if (DiagnosticLanguage.related(text)) return DiagnosticLanguage.permits(text,field)
+        return request(text)?.let { PhoneScope.permits(it, field) } == true
+    }
 
     private fun request(text: String): String? {
         if (text.length !in 1..500) return null
@@ -66,11 +73,20 @@ internal object MilaLanguage {
         val q = text.replace("mojego telefonu", "tego telefonu")
             .replace(plural, "podaj ")
             .replace("trwa ładowanie", "jest ładowany")
+            .let { if ("bateria" in it || "telefon" in it) it.replace("w tej chwili", "teraz") else it }
+            .replace("dzisiejszą datę", "datę")
+            .replace("u siebie", "w telefonie")
+            .replace("powiesz mi", "powiedz mi")
+            .replace("przypomnij mi datę", "podaj datę")
+            .replace("dokładnie ", "")
+        if ("ile procent" in q && "zostało" in q && "w telefonie" in q && "bateri" !in q)
+            return q.replace("ile procent", "ile procent baterii")
         // A purpose for free space is admissible only for a quantity in
         // this phone's storage. No access to files, counts or photo data.
         if (!photoPurpose.containsMatchIn(q)) return q
         val local = q.replace("w pamięci telefonu", "w telefonie")
-        if ("w telefonie" !in local || "ile " !in local || "miejsca" !in local) return q
+        if ("w telefonie" !in local && "wolnego miejsca" !in local) return q
+        if ("ile " !in local || "miejsca" !in local) return q
         val amount = local.replaceFirst(photoPurpose, "").replace("  ", " ").trim()
         return if (PhoneScope.offline(amount) == "storage") amount else q
     }

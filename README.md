@@ -1,4 +1,12 @@
-# AccessOS 0.4.2 · Mila Live i samodzielny telefon
+# AccessOS 0.4.4 · Sprawdź telefon
+
+W prywatnym pilocie wybierz **Sprawdź telefon**, aby usłyszeć odpowiedź bez mikrofonu i internetu. Z włączonym mikrofonem możesz zapytać „Czemu nie mam internetu?”, „Nie słyszę dzwonka” albo „Czy ładowarka działa?”. Naciśnięcie środka ekranu przerywa odtwarzanie. Mila opisuje stan urządzenia. Ustawienia pozostają bez zmian.
+
+[Wyniki 0.4.4](dowody/0.4.4/README.md) · [Rozmowa i STOP w 0.4.3](dowody/0.4.3/README.md) · [Decyzje techniczne](docs/adr/0014-pilot.md) · [Serwer](docs/Backend042.md)
+
+Instalator prywatny ma pakiet `pl.accessos.pilot`. Do odczytów lokalnych wystarcza telefon. Połączenie z Qwenem wymaga późniejszego wdrożenia i powiązania wersji z konkretnym serwerem. W laboratorium mobilnym serwer zastępuje lokalna atrapa.
+
+## AccessOS 0.4.2 · Mila Live i samodzielny telefon
 
 **Prywatny pilot.** [Wyniki i zakres](dowody/0.4.2/README.md) · [Odsłuch głosów](dowody/0.4.2/Glosy.html) · [Architektura](docs/adr/0013-mila-live.md) · [Rozmowa](docs/Dialog042.md) · [Głos](docs/Voices042.md) · [Serwer](docs/Backend042.md)
 

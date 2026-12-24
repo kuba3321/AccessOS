@@ -18,7 +18,8 @@ def run():
     if qa.adb("reverse", "--list").strip():
         raise RuntimeError("Unexpected host connection")
     pkg = "pl.accessos"
-    if sys.argv[1:] == ["--pilot"]:
+    wifi = sys.argv[1:] == ["--pilot","--wifi"]
+    if wifi or sys.argv[1:] == ["--pilot"]:
         pkg = "pl.accessos.pilot"
     elif sys.argv[1:]:
         raise RuntimeError("Unknown argument")
@@ -47,7 +48,17 @@ def run():
         tap()
         at(13.6)
         screen("live")
-        packets = qa.timed_packets(10, [(0.23,"phonePower"), (6.6,"time")])
+        first = "phonePower"
+        if wifi:
+            # Previously recorded synthetic question, trimmed between clauses.
+            with wave.open(str(local / "v-input11.wav"),"rb") as src:
+                assert src.getparams()[:3] == (1,2,16000) and src.getnframes() == 90160
+                src.setpos(19200)
+                with wave.open(str(out / "wifi.wav"),"wb") as w:
+                    w.setparams((1,2,16000,0,"NONE",""))
+                    w.writeframes(src.readframes(21120))
+            first = str(out / "wifi")
+        packets = qa.timed_packets(10, [(0.23,first), (6.6,"time")])
         rpc = stub.injectAudio.future(packets, metadata=headers,timeout=22)
 
         at(17.4)

@@ -29,6 +29,16 @@ class SessionTest {
     }
     private val session = Session(mic, voice, {}, { signals.add(it) }, Conversation { LocalTime.of(9, 0) })
 
+    @Test fun stopDropsPendingDiagnosticEvenDuringNextRead() {
+        lateinit var stale: (String) -> Unit
+        session.diagnostic("Sieć") { stale = it }
+        assertEquals(Phase.THINKING, session.screen.phase)
+        session.stop()
+        session.diagnostic("Dźwięk") { done -> done("Dzwonek jest wyciszony.") }
+        stale("Stary wynik")
+        assertEquals(listOf("Dzwonek jest wyciszony."), readings)
+    }
+
     @Test fun readyMeansRealMicrophoneStarted() {
         session.start()
         assertEquals(listOf(Signal.PRESS), signals)

@@ -129,8 +129,7 @@ class MilaSetupActivity : Activity() {
                     return@runOnUiThread
                 }
                 if (client.checkOnly) {
-                    status.text = "Połączenie sprawdzone. Serwer jest w trybie kontroli. " +
-                        if (MilaVault.configured(this)) "Zachowano poprzednie połączenie." else "Nie zapisano kodu."
+                    status.setText(if (MilaVault.configured(this)) R.string.mila_check_unchanged else R.string.mila_check_empty)
                     return@runOnUiThread
                 }
                 LiveSetup.closeLive?.invoke()

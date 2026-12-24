@@ -81,13 +81,14 @@ internal class MilaSession {
         }
         return null
     }
+    fun clarification(id: Long): String? = if (current(id)) DiagnosticLanguage.clarify(question) else null
     fun command(id: Long) = if (current(id) && done) chosen else null
 
     fun played(id: Long): Boolean {
         if (!current(id) || !done) return false
         // Never put local tool values or rejected input in the next provider request.
         val answer = when (chosen?.type) {
-            "read" -> "[" + chosen!!.value + "]"
+            "read" -> chosen!!.value.takeUnless { it in diagnosticNames }?.let { "[$it]" }
             null -> parts.joinToString(" ")
             else -> null
         }

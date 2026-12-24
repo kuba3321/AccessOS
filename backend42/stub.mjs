@@ -12,6 +12,8 @@ async function* synthetic({ input, signal }) {
     await delay(40, null, { signal })
     throw new Error('test network failure')
   } else if (text === 'która godzina') yield { type: 'read', field: 'time' }
+  else if (text === 'czemu nie mam internetu') yield { type: 'read', field: 'internet' }
+  else if (text === 'nie słyszę dzwonka') yield { type: 'read', field: 'ring' }
   else if (text === 'ile mam baterii' || text === 'ile mam procent baterii') yield { type: 'read', field: 'battery' }
   else if (text === 'a czy się ładuje' && input.history.at(-1)?.answer === '[battery]') {
     yield { type: 'read', field: 'charging' }

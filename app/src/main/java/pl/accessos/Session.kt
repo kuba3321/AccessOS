@@ -169,6 +169,21 @@ class Session @JvmOverloads constructor(
         speak(Answer("Mikrofon dostępny", listOf("Mikrofon dostępny. Jeszcze nie słucham. $hint")), Screen(), hint)
     }
 
+    internal fun diagnostic(title: String, fetch: ((String) -> Unit) -> Unit) {
+        if (screen.active) return
+        begin()
+        val ticket = ++epoch
+        if (!preparing()) return
+        fun finish(result: String) {
+            if (ticket != epoch || !current()) return
+            ++epoch
+            removeDeadline()
+            speak(Answer(title,listOf(result)), Screen(),result)
+        }
+        disarm = deadline?.schedule(4_000L) { finish("Telefon nie odpowiedział na czas. Spróbuj ponownie.") }
+        if (ticket == epoch) fetch(::finish)
+    }
+
     fun command(text: String) {
         if (screen.active) return
         if (dialogue is LiveDialogue) return

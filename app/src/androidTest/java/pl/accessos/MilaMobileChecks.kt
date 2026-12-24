@@ -95,7 +95,9 @@ internal object MilaMobileChecks {
         check(runCatching { rescue.turn("Anuluj", emptyList(),listOf("local")) {} }.isFailure)
         check(sink.size()==0) { "STOP sent " + sink.size() + " bytes" }
         report.putString("stop_during_connect","PASS")
+        val transports = java.util.concurrent.atomic.AtomicInteger()
         fun client() = MilaClient(profile) { path ->
+            transports.incrementAndGet()
             URL("http://127.0.0.1:18792$path").openConnection() as HttpURLConnection
         }
         check(client().voices()==listOf("local"))
@@ -147,28 +149,38 @@ internal object MilaMobileChecks {
         } finally { test.runOnMainSync { listener.stop() } }
         val chain = CountDownLatch(1)
         var sampleStarts = 0
+        val wifi = java.io.File(ctx.filesDir,"wifi044.pcm").readBytes()
+        check(wifi.size == 51840)
+        // Listening restarts during the battery reply. Leave time to hear it.
+        val wifiPcm = ShortArray(16000 * 4 + wifi.size/2)
+        java.nio.ByteBuffer.wrap(wifi).order(java.nio.ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(wifiPcm,16000 * 4,wifi.size/2)
+        var wifiAnswers = 0
         var clips = 0
         val loop = object : MilaEar {
             override fun start(onReady: () -> Unit, onPartial: (String) -> Unit, onSpeech: () -> Unit,
                 onFinal: (String) -> Unit, onError: () -> Unit) {
-                val input = if (++sampleStarts == 1) pcm else ShortArray(16000)
+                val input = when (++sampleStarts) { 1 -> pcm; 2 -> wifiPcm; else -> ShortArray(16000) }
                 listener.startPcm(input,onReady,onPartial,onSpeech,onFinal,onError)
             }
             override fun speaking(text: String?) {
                 listener.speaking(text)
                 if (text?.startsWith("Bateria ma ") == true) clips++
+                if (text=="Wi-Fi jest wyłączone.") wifiAnswers++
             }
             override fun stop() = listener.stop()
         }
         lateinit var real: MilaConversation
         test.runOnMainSync {
-            real = MilaConversation(ctx,profile,{ if (sampleStarts==2 && it=="Słucham") chain.countDown() },
+            real = MilaConversation(ctx,profile,{ if (sampleStarts==3 && it=="Słucham") chain.countDown() },
                 { real.close(); chain.countDown() },loop,{ client() })
             real.start()
         }
         try {
             check(chain.await(24,TimeUnit.SECONDS))
-            check(real.metrics.completed==1 && clips==1 && sampleStarts==2)
+            check(real.metrics.completed==2 && clips==1 && sampleStarts==3 && wifiAnswers==1) {
+                "complete=${real.metrics.completed} interruptions=${real.metrics.interrupted} battery=$clips starts=$sampleStarts wifi=$wifiAnswers"
+            }
+            report.putString("wifi_pcm","PASS")
             report.putString("pcm_to_speech","PASS")
         } finally { test.runOnMainSync { real.close() } }
         // The trigger is text. The interruption travels through real Vosk, not a final-result callback.
@@ -328,6 +340,23 @@ internal object MilaMobileChecks {
             awaitState("koniec")
             check(ear.next==null && dialog.metrics.completed==0)
             report.putString("stalled","PASS")
+            begin()
+            awaitState("Słucham")
+            val beforeReads = transports.get()
+            for ((question,field) in listOf("Czemu nie mam internetu?" to "internet",
+                "Nie słyszę dzwonka" to "ring", "Czy ładowarka działa?" to "supply")) {
+                prompt(question)
+                awaitState("Odpowiadam")
+                awaitState("Słucham")
+                val expected = PhoneDiagnostics(ctx).spoken(field)
+                check(output.last() == expected) { "wrong source: $field" }
+                check(transports.get() == beforeReads)
+                report.putString("local_" + field,"PASS")
+            }
+            prompt("Mila stop")
+            awaitState("koniec")
+            check(dialog.metrics.completed==3)
+            report.putString("local_no_http","PASS")
         } finally { test.runOnMainSync { dialog.close() } }
     }
 }

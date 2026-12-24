@@ -53,9 +53,14 @@ def main():
                     raise RuntimeError("no Live window")
                 row["ui_observed_ms"]=int(1000*(time.monotonic()-start))
                 tap()
-                time.sleep(.5)
-                if "MilaFrontActivity" in shell("dumpsys","activity","top",pkg):
-                    raise RuntimeError("STOP failed")
+                until = time.monotonic()+3
+                while time.monotonic() < until:
+                    resumed = [l for l in shell("dumpsys","activity","activities").splitlines() if "topResumedActivity=" in l]
+                    closed = shell("logcat","--pid="+pid,"-d","-s","AccessLive:I").count("AccessLive: closed")
+                    if any(pkg+"/pl.accessos.MainActivity" in l for l in resumed) and closed>int(mode=="warm"):
+                        break
+                    time.sleep(.12)
+                else: raise RuntimeError("STOP did not release Live or resume home")
                 row["home"]=True
             finally:
                 row["elapsed"]=round(time.monotonic()-t,2)

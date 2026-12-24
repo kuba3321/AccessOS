@@ -11,13 +11,17 @@
     <string name="mila_role">Wywoływanie Mili jako asystenta systemowego</string>
     <string name="mila_title">Tu Mila</string>
     <string name="mila_hint">Dotknij środka ekranu. Po podwójnej wibracji zadaj pytanie.</string>
-    <string name="mila_offline">Podstawowe odczyty bez internetu</string>
+    <string name="mila_offline">Telefon i diagnostyka bez internetu</string>
     <string name="mila_cloud">Rozmowa z Qwenem po potwierdzeniu</string>
-    <string name="mila_example">„Ile mam procent baterii?”</string>
+    <string name="mila_example">„Dlaczego nie mam internetu?”</string>
     <string name="mila_voices">Głos Mili</string>
     <string name="mila_settings">Ustawienia i połączenie</string>
     <string name="mila_stop">Stop przerywa odtwarzanie</string>
     <string name="mila_empty"></string>
     <string name="mila_close">Dotknij środka ekranu, żeby zakończyć rozmowę.</string>
     <string name="mila_local_action">Rozmawiaj bez internetu</string>
+    <string name="mila_phone">Sprawdź telefon</string>
+    <string name="mila_example_label">Spróbuj powiedzieć</string>
+    <string name="mila_check_unchanged">Połączenie sprawdzone. Serwer jest w trybie kontroli. Zachowano poprzednie połączenie.</string>
+    <string name="mila_check_empty">Połączenie sprawdzone. Serwer jest w trybie kontroli. Nie zapisano kodu.</string>
 </resources>

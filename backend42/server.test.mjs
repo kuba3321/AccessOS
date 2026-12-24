@@ -335,6 +335,29 @@ test('read history must use a marker, rejects apparent device values before call
   }
 })
 
+test('diagnostic markers cross the boundary, actual states and annotated markers do not', async t => {
+  const received = []
+  const { post } = await server(t, { turn: async function* ({ input }) {
+    received.push(input.history.map(h => h.answer))
+    yield { type: 'refuse' }
+  } })
+  for (const [user, answer] of [['Czemu nie mam internetu?', 'Tak.'], ['Nie słyszę dzwonka', 'Poziom trzy.'],
+    ['Co słychać?', 'Internet działa.'], ['Co słychać?', 'Mila działa lokalnie.'],
+    ['Sprawdź.', '[wifi] 1'], ['Sprawdź.', '[bluetooth] słuchawki'], ['Sprawdź.', '[unknown]']]) {
+    assert.equal((await post({ ...turn, history: [{ user, answer }] })).status, 400, answer)
+  }
+  assert.deepEqual(received, [])
+  const markers = [
+    ['[supply]', '[saver]', '[wifi]', '[network]', '[internet]', '[airplane]'],
+    ['[ring]', '[media]', '[bluetooth]', '[outputs]', '[microphone]', '[connection]']
+  ]
+  for (const group of markers) {
+    const history = group.map(answer => ({ user: 'Sprawdź.', answer }))
+    assert.equal((await post({ ...turn, history })).status, 200)
+  }
+  assert.deepEqual(received, markers)
+})
+
 test('the speech budget includes Polish currency expansion before any provider call', async t => {
   const request = { ...speech, text: '123,45 zł.' }
   let calls = 0

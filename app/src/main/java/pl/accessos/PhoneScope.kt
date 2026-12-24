@@ -28,7 +28,7 @@ internal object PhoneScope {
 
     private val offlineWords = """ile mam ma czy jest teraz obecnie aktualnie mi bateria baterii procent
         zostało jeszcze w na mój jaki jaka jaką jakiś ten tego to model telefonu telefon telefonie
-        systemu wersję wersja android androida godzinę godzina która dzisiaj dziś datę data dzień
+        systemu którą wersję wersja android androida godzinę godzina która dzisiaj dziś datę data dzień
         tygodnia miejsca wolnego dla aplikacji podaj powiedz sprawdź proszę mila się ładuje ładowany""".split(Regex("\\s+")).toSet()
 
     fun offline(text: String): String? {

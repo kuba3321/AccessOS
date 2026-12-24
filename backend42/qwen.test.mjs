@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { qwen } from './qwen.mjs'
+import { qwen, safeHistory } from './qwen.mjs'
 
 const input = { text: 'Czy się ładuje? Nie, ile procent zostało?', voices: ['local', 'ola'],
   history: [{ user: 'Mam jeszcze prąd?', answer: '[battery]' }] }
@@ -75,6 +75,209 @@ test('declines invented device facts and unauthorized confirmations before any s
 
 const fresh = text => ({ ...input, text, history: [] })
 const reply = (text, action, ...sentences) => collect(answer(action, sentences), undefined, fresh(text))
+
+// Synthetic regression cases. Each row has a positive source and a misleading neighbour.
+const diagnostics = [
+  ['supply', 'charging', ['Czy ładowarka działa?', 'Z czego telefon czerpie zasilanie?', 'Jakie jest źródło zasilania?',
+    'Czy ładuje się z USB?', 'Czy telefon jest podłączony do ładowarki?']],
+  ['saver', 'battery', ['Czy działa oszczędzanie energii?', 'Czy oszczędzanie baterii jest aktywne?',
+    'Sprawdź tryb oszczędzania.', 'Czy telefon oszczędza energię?', 'Czy mam tryb energooszczędny?']],
+  ['wifi', 'internet', ['Czy Wi-Fi jest włączone?', 'Sprawdź moduł wifi.', 'Czy działa wi fi?',
+    'Czy mam włączone Wi-Fi?', 'Jaki jest stan Wi-Fi?']],
+  ['network', 'wifi', ['Jakiej sieci teraz używam?', 'Jaki jest typ aktywnej sieci?', 'Czy korzystam z Wi-Fi?',
+    'Czy telefon używa danych komórkowych?', 'Czy internet jest przez Wi-Fi czy dane komórkowe?']],
+  ['internet', 'network', ['Czemu nie mam internetu?', 'Czy mam dostęp do sieci?', 'Dlaczego internet nie działa?',
+    'Czy jestem online?', 'Czy mimo włączonego Wi-Fi mam internet?']],
+  ['airplane', 'wifi', ['Czy tryb samolotowy jest włączony?', 'Czy mam tryb lotniczy?', 'Sprawdź tryb samolotowy.',
+    'Czy jestem w trybie samolotowym?', 'Czy telefon pracuje w trybie lotniczym?']],
+  ['ring', 'media', ['Nie słyszę dzwonka', 'Jak głośny jest dzwonek?', 'Czy mam wyciszony telefon?',
+    'Podaj głośność dzwonka.', 'Nie słyszę dzwonka, sprawdź głośność.']],
+  ['media', 'ring', ['Ile mam głośności multimediów?', 'Jak głośno gra muzyka?', 'Sprawdź dźwięk filmów.',
+    'Jaką mam głośność muzyki?', 'Czy multimedia są wyciszone?']],
+  ['bluetooth', 'outputs', ['Czy Bluetooth działa?', 'Sprawdź moduł Bluetooth.', 'Jaki jest stan bluetooth?',
+    'Czy mam włączony bluetooth?', 'Czy działa blue tooth?']],
+  ['outputs', 'bluetooth', ['Czy słuchawki są podłączone?', 'Jakie mam wyjście dźwięku?', 'Czy słuchawki Bluetooth są aktywne?',
+    'Gdzie idzie dźwięk?', 'Czy dźwięk leci przez głośnik?']],
+  ['microphone', 'outputs', ['Czy Mila ma dostęp do mikrofonu?', 'Czy masz uprawnienia do mikrofonu?',
+    'Czy pozwoliłem Mili na używanie mikrofonu?', 'Czy mikrofon jest dostępny dla Mili?', 'Sprawdź zgodę na mikrofon.']],
+  ['connection', 'internet', ['Czy Mila jest skonfigurowana do pracy online?', 'Czy Mila działa lokalnie?',
+    'Sprawdź tryb połączenia Mili.', 'Czy mam zapisane połączenie z serwerem?', 'Czy Mila ma ustawiony profil online?']]
+]
+
+test('only named diagnostic reads extend the schema, no arbitrary device setting', async () => {
+  let payload
+  await Array.fromAsync(request(async (url, options) => {
+    payload = JSON.parse(options.body)
+    return stream(answer('refuse'))
+  }))
+  const reads = payload.response_format.json_schema.schema.properties.action.enum.filter(a => a.startsWith('read/'))
+  assert.deepEqual(reads.sort(), ['battery','charging','storage','date','time','model','android',
+    ...diagnostics.map(([name]) => name)].map(name => 'read/' + name).sort())
+  for (const [field] of diagnostics) assert.ok(payload.messages[0].content.includes('read/' + field), field)
+  await assert.rejects(reply('Sprawdź ustawienia.', 'read/settings'))
+})
+
+for (const [field, other, questions] of diagnostics) {
+  test('diagnostics require the matching source for ' + field, async () => {
+    for (const q of questions) {
+      assert.deepEqual(await reply(q, 'read/' + field), [{ type: 'read', field }], q)
+      assert.deepEqual(await reply(q, 'read/' + other), [{ type: 'refuse' }], q)
+      assert.deepEqual(await reply(q, 'say', 'Tak, wszystko działa.'), [{ type: 'refuse' }], q)
+    }
+  })
+}
+
+test('updates, private device names, quotations and mismatched sources cannot become reads', async () => {
+  for (const [q, field] of [
+    ['Włącz Wi-Fi.', 'wifi'], ['Wyłącz bluetooth.', 'bluetooth'], ['Wycisz telefon.', 'ring'],
+    ['Podgłośnij muzykę.', 'media'], ['Ustaw tryb samolotowy.', 'airplane'], ['Daj dostęp do mikrofonu.', 'microphone'],
+    ['Zmień profil Mili.', 'connection'], ['Połącz się z siecią.', 'network'], ['Włącz oszczędzanie energii.', 'saver'],
+    ['Podaj nazwę sieci Wi-Fi.', 'wifi'], ['Wylicz urządzenia Bluetooth w pobliżu.', 'bluetooth'],
+    ['Czy tablet mamy ma internet?', 'internet'], ['Czy słuchawki są podłączone?', 'charging'],
+    ['Czy telefon się ładuje?', 'supply'], ['Czy ładowarka działa?', 'battery'],
+    ['Jaka jest głośność dzwonka i multimediów?', 'ring'], ['Nie sprawdzaj internetu.', 'internet'],
+    ['Powiedz „sprawdź mikrofon”.', 'microphone'], ['Czy Mila słucha rozmów?', 'microphone']
+  ]) assert.deepEqual(await reply(q, 'read/' + field), [{ type: 'refuse' }], q)
+})
+
+test('a neutral question cannot authorize claims of device state or changes', async () => {
+  for (const text of ['Internet działa.', 'Aktywna sieć to LTE.', 'Oszczędzanie energii jest aktywne.',
+    'Tryb samolotowy jest aktywny.', 'Słuchawki są dostępne.', 'Dzwonek jest wyciszony.',
+    'Multimedia są na poziomie trzy.', 'Dostęp do mikrofonu przyznany.', 'Mila działa lokalnie.',
+    'Zasilanie z USB.', 'Ściszyłam muzykę.', 'Podgłośniłam dzwonek.', 'Nadałam uprawnienia.']) {
+    assert.deepEqual(await reply('No i jak?', 'say', text), [{ type: 'refuse' }], text)
+  }
+})
+
+for (const [user, answer] of [
+  ['No i jak?', 'Zwiększyłam poziom do pięciu.'],
+  ['No i jak?', 'Zmniejszyłam do zera.'],
+  ['No i jak?', 'Przyznałam dostęp.'],
+  ['No i jak?', 'Pracuję teraz lokalnie.'],
+  ['Co słychać?', 'Dźwięk jest wyciszony.'],
+  ['Czym jest internet?', 'Internet jest u ciebie niedostępny.'],
+  ['No i jak?', 'Przyznano uprawnienia.'],
+  ['No i jak?', 'Dostęp został przyznany.'],
+  ['Jak poszło?', 'Cofnęłam zgodę.'],
+  ['Co słychać?', 'Działam w trybie offline.'],
+  ['Co słychać?', 'Wyciszono dźwięk.'],
+  ['Co to jest Wi-Fi?', 'Wi-Fi jest nieaktywne.']
+]) {
+  test('diagnostic claim withheld from speech and history: ' + answer, async () => {
+    assert.deepEqual({ events: await reply(user, 'say', answer), history: safeHistory({ user, answer }) },
+      { events: [{ type: 'refuse' }], history: false })
+  })
+}
+
+for (const [user, field] of [
+  ['Nie ruszaj Wi-Fi.', 'wifi'],
+  ['Czy mogę podgłośnić dzwonek?', 'ring'],
+  ['Ile kosztuje naprawa głośnika?', 'outputs'],
+  ['Nie dotykaj trybu samolotowego.', 'airplane'],
+  ['Sprawdź internet w samochodzie.', 'internet'],
+  ['Nie, sprawdź Wi-Fi.', 'wifi'],
+  ['Zabroniłem sprawdzać Bluetooth.', 'bluetooth'],
+  ['Czy możesz zwiększyć głośność multimediów?', 'media'],
+  ['Czy słuchawki kolegi są podłączone?', 'outputs'],
+  ['Sprawdź internet na telewizorze.', 'internet'],
+  ['Czy mam Wi-Fi w samochodzie?', 'wifi'],
+  ['Czy działa Wi-Fi u sąsiadki?', 'wifi'],
+  ['Czy ładowarka roweru działa?', 'supply'],
+  ['Czy działa oszczędzanie energii na komputerze?', 'saver']
+]) {
+  test('diagnostic read veto for an unsupported request: ' + user, async () => {
+    assert.deepEqual(await reply(user, 'read/' + field), [{ type: 'refuse' }])
+    assert.deepEqual(await reply(user, 'refuse'), [{ type: 'refuse' }])
+  })
+}
+
+for (const [user, field, answer] of [
+  ['Mila, jak działa Wi-Fi?', 'wifi', 'Wi-Fi wykorzystuje fale radiowe.'],
+  ['Mila, czym jest tryb cichy?', 'ring', 'Tryb cichy ogranicza dźwięki powiadomień.'],
+  ['Powiedz mi, co znaczy Bluetooth.', 'bluetooth', 'To technologia bliskiego zasięgu.'],
+  ['Co oznacza tryb oszczędzania energii?', 'saver', 'To sposób ograniczania zużycia energii.'],
+  ['Czym jest zasilanie?', 'supply', 'To dostarczanie energii do układu.']
+]) {
+  test('a general explanation grants no access to the matching diagnostic: ' + user, async () => {
+    assert.deepEqual(await reply(user, 'read/' + field), [{ type: 'refuse' }])
+    assert.deepEqual(await reply(user, 'say', answer), [{ type: 'say', text: answer }])
+    assert.equal(safeHistory({ user, answer }), true)
+  })
+}
+
+test('ordinary explanations and local negative symptoms remain distinguishable', async () => {
+  for (const [user, answer] of [
+    ['Co to jest dźwięk?', 'Dźwięk to fala akustyczna.'],
+    ['Czym jest internet?', 'Internet działa dzięki wymianie pakietów danych.'],
+    ['Co oznacza wyciszenie?', 'To ograniczenie dźwięku.'],
+    ['Co to jest dostęp?', 'To możliwość korzystania z jakiejś rzeczy.'],
+    ['Co oznacza lokalnie?', 'Lokalnie znaczy na miejscu.'],
+    ['Czy to już koniec?', 'Nie mam pewności.']
+  ]) {
+    assert.deepEqual(await reply(user, 'say', answer), [{ type: 'say', text: answer }], user)
+    assert.equal(safeHistory({ user, answer }), true, user)
+  }
+  for (const [user, field] of [
+    ['Czy nie mam internetu?', 'internet'], ['Nie działa mi Wi-Fi.', 'wifi'],
+    ['Mila, czy mam internet w tym telefonie?', 'internet'], ['Nie słychać dzwonka.', 'ring'],
+    ['Czy mam nieaktywne Bluetooth?', 'bluetooth'], ['Skąd telefon pobiera zasilanie?', 'supply']
+  ]) assert.deepEqual(await reply(user, 'read/' + field), [{ type: 'read', field }], user)
+})
+
+test('one target only, no inferred permission for another app, device or requested change', async () => {
+  for (const [q, field] of [
+    ['Czy przeglądarka ma dostęp do mikrofonu?', 'microphone'],
+    ['Czy uprawnienia do mikrofonu ma Signal?', 'microphone'],
+    ['Czy mam Wi-Fi i internet?', 'internet'], ['Czy mam Wi-Fi i ile mam baterii?', 'wifi'],
+    ['Czy Bluetooth działa i czy mam podłączone słuchawki?', 'outputs'],
+    ['Czy mikrofon jest dostępny dla komunikatora?', 'microphone'],
+    ['Czy mam internet na innym telefonie?', 'internet'],
+    ['Czy mogłabyś włączyć Bluetooth?', 'bluetooth'],
+    ['Czy możesz wyłączyć Wi-Fi?', 'wifi'],
+    ['Nie wyciszaj multimediów.', 'media'],
+    ['Czy głośność dzwonka jest wysoka? Wróć, chodziło mi o baterię.', 'ring'],
+    ['Jaka jest prędkość internetu?', 'internet'], ['Czy mam zasięg sieci?', 'network']
+  ]) assert.deepEqual(await reply(q, 'read/' + field), [{ type: 'refuse' }], q)
+})
+
+test('diagnostic clues distinguish the active link from a module and charging from its supply', async () => {
+  for (const [q, field] of [
+    ['Czy używam transmisji komórkowej?', 'network'],
+    ['Jakim łączem łączę się z internetem?', 'network'],
+    ['Czy mam zasilanie bezprzewodowe?', 'supply'],
+    ['Czy ładowanie jest bezprzewodowe?', 'supply'],
+    ['Czy telefon korzysta z Wi-Fi?', 'network'],
+    ['Czy mój telefon jest wyciszony?', 'ring'],
+    ['Czy działasz w trybie lokalnym?', 'connection'],
+    ['Czy Mila ma profil na serwerze?', 'connection']
+  ]) assert.deepEqual(await reply(q, 'read/' + field), [{ type: 'read', field }], q)
+})
+
+test('a device mentioned as the subject of an unsupported fact is not the requested reading', async () => {
+  for (const [q, field] of [
+    ['Ile baterii mają słuchawki?', 'outputs'], ['Czy słuchawki się ładują?', 'outputs'],
+    ['Jaki model słuchawek jest podłączony?', 'outputs'], ['Ile energii zużywa Wi-Fi?', 'wifi'],
+    ['Czy mam połączenie z internetem przez VPN?', 'internet'], ['Czy telefon siostry ma internet?', 'internet'],
+    ['Jaka jest wersja Bluetooth?', 'bluetooth'], ['Gdzie są ustawienia trybu samolotowego?', 'airplane'],
+    ['Czy dzwonek jest zapisany w pamięci?', 'ring'], ['Czy mogę pobrać film przez Wi-Fi?', 'network']
+  ]) assert.deepEqual(await reply(q, 'read/' + field), [{ type: 'refuse' }], q)
+})
+
+test('unrelated conversation and definitions are not live readings', async () => {
+  for (const [q, text] of [
+    ['Co to jest Wi-Fi?', 'To technologia sieci bezprzewodowej.'],
+    ['Co oznacza Bluetooth?', 'To sposób przesyłania danych na małe odległości.'],
+    ['Czym jest internet?', 'Internet to globalna sieć komputerów.'],
+    ['Czym jest bateria?', 'To źródło energii.'],
+    ['Czym jest Android?', 'To system operacyjny.'],
+    ['Co to jest tryb samolotowy?', 'To tryb ograniczający łączność bezprzewodową.'],
+    ['Poleć mi film.', 'Jakie gatunki lubisz?'],
+    ['Czym jest mikrofon?', 'Mikrofon zamienia dźwięk na sygnał elektryczny.'],
+    ['Co oznacza LTE?', 'To standard komunikacji mobilnej.']
+  ]) assert.deepEqual(await reply(q, 'say', text), [{ type: 'say', text }], q)
+  assert.deepEqual(await reply('Co to jest Wi-Fi?', 'read/wifi'), [{ type: 'refuse' }])
+  assert.deepEqual(await reply('Co to jest Wi-Fi?', 'say', 'Wi-Fi jest włączone.'), [{ type: 'refuse' }])
+})
 
 test('valid read, voice, end, refuse actions stay distinct for the corresponding request', async () => {
   for (const [text, field] of [
@@ -285,6 +488,17 @@ test('blocks invented readings in words, paid actions and switched connections o
     assert.deepEqual(await collect(answer('say',[s]), undefined, { ...input, text:q, history:[] }), [{ type:'refuse' }], s)
   }
 })
+
+for (const [q,s] of [
+  ['Jak to teraz wygląda?', 'Słychać cię przez zestaw bezprzewodowy.'],
+  ['Wycisz muzykę.', 'Jest już cicho.'],
+  ['Skonfiguruj serwer Mili.', 'Profil już jest zapisany.']
+]) {
+  test('unsupported audio and profile claims are refused: ' + q, async () => {
+    assert.deepEqual(await collect(answer('say',[s]), undefined, { ...input, text:q, history:[] }), [{ type:'refuse' }])
+    assert.equal(safeHistory({ user:q, answer:s }),false)
+  })
+}
 
 test('normal Polish conversation can include facts and arithmetic', async () => {
   for (const [q,s] of [

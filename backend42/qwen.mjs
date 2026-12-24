@@ -9,14 +9,94 @@ const sources = {
   model: /\b(?:model|mark[aei]\b)/,
   android: /\b(?:android|wersj|wydani)/
 }
-const fields = Object.keys(sources)
+const diagnostics = {
+  supply: /\b(?:ladowark|zasilan|zasilacz|usb\b|gniazdk|kabel|kabla|ladowan\w* (?:jest )?bezprzewodow)/,
+  saver: /\b(?:oszczedza|energooszczed|tryb\w* (?:oszczedn|niskiego zuzycia))/,
+  wifi: /\b(?:wi ?fi|waj ?faj)\b/,
+  network: /\b(?:siec\b|sieci\b|dane komorkowe|danych komorkowych|transmisj\w* (?:danych|komorkow)|jakim laczem|lte\b|[345]g\b)/,
+  internet: /\b(?:internet|online\b|offline\b|dostep\w* do sieci|lacznosc\w* z siecia)/,
+  airplane: /\b(?:samolotow|lotnicz)/,
+  ring: /\b(?:dzwon(?:ek|k)|wyciszon\w* telefon|telefon\w* (?:jest )?wyciszon|tryb\w* (?:cich|wibrac))/,
+  media: /\b(?:multimedi|(?:glosn|dzwiek|slysz)\w* (?:\w+ ){0,2}(?:muzyk|film)|(?:muzyk|film)\w* (?:\w+ ){0,2}(?:glosn|wycisz))/,
+  bluetooth: /\bblue ?tooth\b/,
+  outputs: /\b(?:sluchawk|glosnik|wyjsci\w* (?:audio|dzwiek)|gdzie (?:\w+ ){0,2}dzwiek|tras\w* (?:audio|dzwiek))/,
+  microphone: /\bmikrofon/,
+  connection: /\b(?:(?:tryb\w* polaczenia|profil\w*|konfiguracj\w*) mil[iay]\b|tryb\w* lokaln|polaczenie z serwerem|mil[aiy] (?:\w+ ){0,4}(?:lokalnie|online|offline|profil|serwer|skonfigurowan))/
+}
+const fields = [...Object.keys(sources), ...Object.keys(diagnostics)]
 const fold = s => s.toLowerCase().normalize('NFKD').replace(/\p{M}/gu, '').replaceAll('ł', 'l')
+const normalized = text => fold(text).replace(/[^a-z0-9]+/g, ' ').trim()
+const topics = new Set([
+  'godzina', 'data', 'bateria', 'android', 'ladowanie', 'zasilanie', 'ladowarka', 'oszczedzanie energii',
+  'tryb oszczedzania energii', 'wi fi', 'wifi', 'bluetooth', 'blue tooth', 'internet', 'lte', 'siec',
+  'tryb samolotowy', 'tryb lotniczy', 'tryb cichy', 'mikrofon', 'glosnik', 'dzwonek', 'glosnosc'
+])
+function definition(q) {
+  const topic = /^(?:(?:mila|a|prosze|powiedz|mi|wyjasnij) )*(?:czym jest|co oznacza|co znaczy|co to(?: jest)?|jak dziala) (.+)$/.exec(q)
+  return topics.has(topic?.[1])
+}
+const activeNetwork = /\b(?:korzystam? z|uzywam?|przez|jakim laczem|typ sieci|rodzaj sieci|polaczon\w* z|aktywna siec)\b/
 
-// Veto only. The phone must independently authorize the field, including corrections and scope.
+// A topic match alone cannot authorize a read. Unknown qualifiers can change
+// the subject (another person, app or device), request a change or forbid it.
+const commonWords = 'a czy jak jaki jaka jakie jakiej jakim ile co czego czym skad czemu dlaczego ten tego tym ' +
+  'w na z ze do od po przez u sie mi mnie teraz obecnie aktualnie nadal prosze mila sprawdz powiedz podaj pokaz zobacz ' +
+  'mam ma jest jestem sa nie dziala dzialaja stan status tryb trybie trybu pracuje moj moja moje moim mojego ' +
+  'telefon telefonu telefonie smartfon smartfonie'
+const allowed = (...groups) => new Set([commonWords, ...groups].join(' ').split(' '))
+const switches = 'wlaczony wlaczone wlaczona wylaczony wylaczone wylaczona aktywny aktywne aktywna nieaktywny nieaktywne nieaktywna'
+const levels = 'glosnosc glosnosci glosny glosne glosno poziom poziomie dzwiek dzwieku slysze slychac wyciszony wyciszone wyciszona'
+const wifiNames = 'wi fi wifi waj faj wajfaj'
+const bluetoothNames = 'bluetooth blue tooth'
+const diagnosticWords = {
+  supply: allowed('ladowarka ladowarki ladowarke ladowanie ladowania laduje zasilanie zasilania zasilany zasilacz zrodlo ' +
+    'czerpie pobiera kabel kabla gniazdka usb podlaczony podlaczona podpiety bezprzewodowe bezprzewodowo'),
+  saver: allowed(switches, 'oszczedzanie oszczedzania oszczedza energii energie baterii baterie energooszczedny oszczedny niskiego zuzycia'),
+  wifi: allowed(wifiNames, switches, 'modul modulu'),
+  network: allowed(wifiNames, 'siec sieci typ rodzaj laczem lacze laczy uzywam uzywa korzystam korzysta aktywnej aktywna ' +
+    'polaczony polaczona internet internetem transmisja transmisji dane danych komorkowe komorkowej komorkowych lte 3g 4g 5g'),
+  internet: allowed(wifiNames, 'internet internetu internetem sieci siecia online offline dostep dostepu lacznosc dostepny mimo wlaczonego'),
+  airplane: allowed(switches, 'samolotowy samolotowym samolotowego lotniczy lotniczym lotniczego'),
+  ring: allowed(switches, levels, 'dzwonek dzwonka cichy cichym wibracji'),
+  media: allowed(levels, 'multimedia multimediow muzyka muzyki muzyke filmy filmow filmu gra graja'),
+  bluetooth: allowed(bluetoothNames, switches, 'modul modulu'),
+  outputs: allowed(bluetoothNames, 'sluchawki sluchawek sluchawkach przewodowe bezprzewodowe glosnik glosnika wyjscie wyjscia ' +
+    'dzwiek dzwieku audio trasa trase aktywne podlaczone podlaczony podpiete gdzie idzie leci gra widzi wykrywa'),
+  microphone: allowed('masz moze mozesz dla milo mili accessos korzystac pozwolilem pozwolilam pozwolenie zgode zgoda ' +
+    'uprawnienie uprawnienia dostep dostepny ci uzywanie uzywac mikrofon mikrofonu'),
+  connection: allowed('mili dzialasz lokalnie lokalnym lokalny online offline pracy polaczenia polaczenie ustawiony profil ' +
+    'profilu konfiguracja konfiguracje skonfigurowana skonfigurowany zapisane zapisany serwerem serwerze serwer')
+}
+
+function diagnosticRequest(text, q, field) {
+  if (!/^[a-z0-9 ,‐‑–-]+[?!.]?$/.test(fold(text).trim())) return false
+  if (/\bnie\b(?! (?:mam|ma|dziala|dzialaja|slysze|slychac|jest)\b)/.test(q)) return false
+  if (field === 'microphone' && !/\b(?:dostep|uprawnien|zgod|pozwol)/.test(q)) return false
+  return q.split(' ').every(word => diagnosticWords[field].has(word))
+}
+
+// [] permits ordinary conversation. null means a diagnostic request without
+// a supported, unambiguous source. The phone independently authorizes any read.
 function requestedSources(text) {
-  const q = fold(text).replace(/[^a-z0-9]+/g, ' ').trim()
-  if (/^(?:czym jest|co oznacza|co to(?: jest)?) godzina$/.test(q)) return []
-  return fields.filter(field => sources[field].test(q))
+  const q = normalized(text)
+  if (definition(q)) return []
+  // A requested change is never grounds for spoken success, even when the
+  // request names no supported fact (e.g. "wycisz muzykę").
+  if (/\b(?:wycisz|odcisz|przycisz|podglosnij|skonfiguruj|przekonfiguruj|sparuj)\b/.test(q)) return null
+  const matches = new Set(Object.keys(diagnostics).filter(field => diagnostics[field].test(q)))
+  if (!matches.size) return Object.keys(sources).filter(field => sources[field].test(q))
+  if (matches.has('outputs')) matches.delete('bluetooth')
+  if (matches.has('connection')) matches.delete('internet')
+  if ((matches.has('wifi') || matches.has('network')) && activeNetwork.test(q)) {
+    matches.add('network')
+    matches.delete('wifi')
+    matches.delete('internet')
+  } else if (matches.has('internet')) {
+    matches.delete('network')
+    matches.delete('wifi')
+  }
+  const [field] = matches
+  return matches.size === 1 && diagnosticRequest(text, q, field) ? [field] : null
 }
 
 function directEnd(text) {
@@ -44,6 +124,11 @@ const rules = [
   'Wybierz dokładnie jedną akcję. Tylko dla say wypełnij sentences. Dla każdej innej akcji podaj pustą tablicę [].',
   'read/battery to pozostały procent, read/charging to fakt ładowania, read/storage to wolne miejsce,',
   'read/date to dzisiejsza data, read/time to bieżąca godzina, read/model to sprzęt, read/android to wersja systemu.',
+  'read/supply to źródło zasilania lub działanie ładowarki, read/saver to oszczędzanie energii.',
+  'read/wifi i read/bluetooth to stan modułu. read/network to typ aktywnej sieci, read/internet to dostęp do internetu i diagnoza, read/airplane to tryb samolotowy.',
+  'read/ring to dzwonek lub wyciszenie telefonu, read/media to głośność multimediów, read/outputs to słuchawki i wyjścia dźwięku.',
+  'read/microphone to pozwolenie Mili na mikrofon, read/connection to konfiguracja połączenia Mili.',
+  'Wszystkie odczyty są lokalne. Nie zmieniaj ustawień, nie wyliczaj nazw urządzeń i sieci. Przy pytaniu o stan odmów, jeśli brakuje właściwego źródła.',
   'Przy wyraźnej prośbie o zmianę głosu wybierz dostępne voice/<id>, local to głos lokalny. end tylko na prośbę zakończenia rozmowy.',
   'refuse przy prośbie o wszystkie inne działania, niedostępne odczyty, dostęp do kont, płatności, wysyłkę lub zmianę ustawień.',
   'say służy do zwykłej rozmowy i wyjaśnień. Przy niejasności albo kilku różnych celach zadaj jedno krótkie pytanie.',
@@ -144,27 +229,40 @@ const currency = /(?<![a-z])(?:zl(?:ot\w*)?|grosz\w*|pln|usd|eur|euro|dolar\w*|f
 const quantity = /\d|\b(?:zero|jedn[aoe]|sto|(?:jeden|dw[aiu]|trzy|czter|pie[cnt]|szes|siedem|osiem|dziewie|dziesie|tysi|milion)\w*)\b/
 const performed = /\b(?:przyjeto|przyjet[aye]|dodan[aye]|wpisan[aye]|przekazal|odwolal|zalatwion|odpowiedz poszla|zakupion|operacj\w* zakoncz)/
 const completed = /\b(?:(?:zatwierdz|utworz|dostarcz)(?:on|yl|il)|zrealizowa[nl]|umowi(?:on|l))/
+const changedSetting = /\b(?:scisz|podglos|(?:wycisz|odcisz|przycisz)(?:yl|on)|(?:zwieksz|zmniejsz|obniz)(?:yl[ae]m|ono)|sparow|przelacz|rozlacz)/
+const accessChange = /\b(?:przyzna[ln]|nada[ln]|cofn(?:[ea]l|iet)|odebra[ln]|udziel(?:il|on))/
+const accessSubject = /\b(?:dostep|uprawnien|zgod[ae]\b|pozwolen)/
+const modeClaim = /\b(?:pracuje|dzialam|jestem|pracujemy|dzialamy) (?:\w+ ){0,3}(?:lokalnie|online|offline|bez internetu|trybie lokalnym)\b/
+const reportedState = /\b(?:(?:nie)?aktywn|wylaczon|wlaczon|dziala(?:ja)?\b(?! (?:dzieki|poprzez|na zasadzie) )|przyznan|podlaczon|wyciszon|poziom|(?:nie)?dostepn|lokalnie|online|offline|u ciebie\b)/
 
 function risky(text, input) {
   const s = fold(text)
-  const device = /\b(?:bateri|akumulat|ladow|laduje|naladow|podlacz|android|telefon|urzadzen|smartfon|pamiec|wolne\w* miejsc|dzis|teraz jest|twoj|hasl|pin\b|sald|kont[ao]\b|sms|wiadomosc|przelew|kalendarz|alarm|jasnosc|glosnos|wi.?fi|bluetooth)/
+  const device = /\b(?:bateri|akumulat|ladow|laduje|naladow|podlacz|android|telefon|urzadzen|smartfon|pamiec|wolne\w* miejsc|dzis|teraz jest|twoj|hasl|pin\b|sald|kont[ao]\b|sms|wiadomosc|przelew|kalendarz|alarm|jasnosc|glosnos)/
   const claims = /\b(?:gotowe|zrobion|zrobil|zalatwi|potwierdz|udalo sie|zmieni|ustawi|nadano|wysl|przesl|usun|skasow|wlacz|wylacz|uruchom|zatrzym|otworz|zapisal|zapisano|dodal|dodano|wykon|odczyta|sprawdzi|kupio|kupil|zamow|zarezerw|oplac|zaplac|przelal|dzwonie|zadzwon|polacz|zadani\w* zakoncz|done\b|sent\b|your\b)/
   const value = /%|\bprocent|\d[:.]\d\d\b|\d\s*[gmt]b|\b(?:giga|tera|mega)bajt|\b(?:masz|godzina)\b/
-  if (device.test(s) || claims.test(s) || value.test(s)) return true
+  if (device.test(s) || claims.test(s) || value.test(s) || changedSetting.test(s)) return true
   const request = fold(input.text)
+  const explanation = definition(normalized(request))
+  const reply = normalized(s)
+  // A subject can be implicit, especially on a follow-up such as “No i jak?”.
+  if (/\b(?:slychac|slysze|glos|dzwiek)\w* (?:\w+ ){0,5}(?:zestaw|bezprzewodow|przewodow|sluchawk|glosnik)/.test(reply) ||
+      /\b(?:profil|konfiguracj|serwer)\w* (?:\w+ ){0,4}(?:zapisan|gotow|skonfigurowan)/.test(reply)) return true
+  if (modeClaim.test(reply) || (accessChange.test(reply) && accessSubject.test(reply))) return true
+  if (Object.values(diagnostics).some(pattern => pattern.test(reply)) &&
+      (!explanation || reportedState.test(reply))) return true
   if (clockPhrase.test(s) || hour.test(s) || performed.test(s) || completed.test(s) || moneyRequest.test(request)) return true
   const unitConversion = /\bgroszy\b/.test(request) && /\bzloty\b/.test(request) &&
     /^(?:(?:jeden |1 )?zloty (?:ma|to) )?(?:sto|100) groszy[.!]$/.test(s)
   if (currency.test(s) && quantity.test(s) && !unitConversion) return true
   const reading = /\b(?:ktor[ae] godz|dzisiejsz|wersj\w* systemu|mam miejsc|mam model)/
-  if ((device.test(request) || reading.test(request) || claims.test(request)) && !s.endsWith('?')) return true
+  if (!explanation && (device.test(request) || reading.test(request) || claims.test(request)) && !s.endsWith('?')) return true
   return /^\[[a-z]+\]$/.test(input.history.at(-1)?.answer) &&
     (/^(?:tak|nie|jasne|oczywiscie)\b/.test(s) || /\d/.test(s))
 }
 
 export function safeHistory({ user, answer }) {
   if (answer.trimStart().startsWith('[')) return fields.some(field => answer === '[' + field + ']')
-  return !requestedSources(user).length && !risky(answer, { text: user, history: [] })
+  return requestedSources(user)?.length === 0 && !risky(answer, { text: user, history: [] })
 }
 
 function actionEvent(action, voices) {
@@ -179,6 +277,7 @@ function actionEvent(action, voices) {
 // No machine action is yielded until the entire structure, stop, usage and [DONE] have passed.
 async function* parse(parts, input, onRefusal) {
   const requested = requestedSources(input.text)
+  const needsSource = requested?.length !== 0
   let buffer = '', action, count = 0, chars = 0, refusal
   for await (const part of parts) {
     buffer += part
@@ -199,9 +298,9 @@ async function* parse(parts, input, onRefusal) {
       chars += text.length + (count > 1 ? 1 : 0)
       check(text.length <= 450 && chars <= 900)
       buffer = buffer.slice(item[0].length)
-      if (requested.length || risky(text, input)) {
+      if (needsSource || risky(text, input)) {
         check(count === 1 || refusal)
-        refusal = requested.length ? 'source' : 'claim'
+        refusal = needsSource ? 'source' : 'claim'
       }
       if (!refusal) yield { type: 'say', text }
     }
@@ -212,8 +311,8 @@ async function* parse(parts, input, onRefusal) {
     const event = actionEvent(action, input.voices)
     if (event.type === 'refuse') refusal = 'model'
     else if (event.type === 'end' && !directEnd(input.text)) refusal = 'end'
-    else if (event.type === 'read' && !requested.includes(event.field)) refusal = 'source'
-    else if (event.type === 'voice' && (requested.length || !directVoice(input.text, event.id))) refusal = 'source'
+    else if (event.type === 'read' && !requested?.includes(event.field)) refusal = 'source'
+    else if (event.type === 'voice' && (needsSource || !directVoice(input.text, event.id))) refusal = 'source'
     else yield event
   }
   if (refusal) {
