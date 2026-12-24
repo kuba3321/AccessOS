@@ -1,0 +1,728 @@
+<!doctype html>
+<html lang="pl">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AccessOS • Od pilota 0.4.2 do codziennej Mili</title>
+<style>
+:root{color-scheme:light dark;--paper:#fbfaf6;--ink:#172e2d;--teal:#086059;--box:#e6f1ea;--line:#c0d3cb}
+@media(prefers-color-scheme:dark){:root{--paper:#101d20;--ink:#edf5f2;--teal:#86e3cf;--box:#203637;--line:#547976}}
+*{box-sizing:border-box}
+body{margin:0 auto;background:var(--paper);color:var(--ink);font:1.13rem/1.69 system-ui,sans-serif;overflow-wrap:anywhere;max-width:57rem;padding:0 1.1rem 5rem}
+header{display:flex;justify-content:space-between;align-items:center;font-size:.95rem;flex-wrap:wrap;border-bottom:1px solid var(--line);padding:.9rem 0}
+header b{letter-spacing:.1em;color:var(--teal)}
+a{color:var(--teal);text-underline-offset:.18em}
+a:focus-visible,div:focus-visible{outline:3px solid currentColor;outline-offset:3px}
+h1,h2,h3{line-height:1.2;text-wrap:balance;letter-spacing:-.03em}
+h1{font-size:clamp(2rem,5.5vw,3.2rem);margin:2.4rem 0 1rem}
+h2{font-size:1.85rem;margin:.5rem 0 1.4rem}
+h3{font-size:1.43rem;color:var(--teal);margin:2.6rem 0 1rem}
+.up{display:inline-block;margin:2.7rem 0 .45rem;font-size:.92rem}
+nav{background:var(--box);padding:1.25rem;border-radius:.9rem;margin-top:1.6rem}
+nav ul{margin:.5rem 0;padding:0;list-style:none}
+nav a{display:block;padding:.43rem 0}
+ul,ol{padding-left:1.35rem}
+li+li{margin-top:.3rem}
+nav li+li{margin:0;border-top:1px solid var(--line)}
+.scroll{overflow:auto;margin:1.4rem 0}
+table{width:100%;border-collapse:collapse;line-height:1.48;font-size:.96rem;text-align:left}
+td,th{padding:.75rem;vertical-align:top;min-width:9rem;border:1px solid var(--line)}
+td:first-child{font-weight:600}
+th,blockquote,code{background:var(--box)}
+code{font-size:.92em}
+blockquote{border-left:4px solid var(--teal);margin:1rem 0;padding:.15rem 1rem}
+pre{white-space:pre-wrap;font-size:.98rem}
+@media print{body{font-size:11pt;max-width:100%;padding:0}header,.up{display:none}h2{break-before:page}h3,tr{break-inside:avoid}h3{break-after:avoid}.scroll{overflow:visible}table{font-size:9pt}td,th{min-width:0;padding:4pt}}
+</style>
+<header><b>ACCESSOS / MILA</b><a href="#spis">Przejdź do spisu</a><a href="#start">Do treści</a></header>
+<main id="start"><h1 id="accessos-od-pilota-0.4.2-do-codziennej-mili">AccessOS • od pilota 0.4.2 do codziennej Mili</h1>
+<p><strong>Mapa produktu i plan odbioru • 24 grudnia 2026 • projekt do decyzji właściciela</strong></p>
+<p>Najważniejszy sprawdzian brzmi „Czy tata sam załatwi sprawę, zorientuje się, że coś poszło źle, i bez patrzenia na ekran wróci do bezpiecznego miejsca?”. Liczymy sprawy doprowadzone do poprawnego końca bez pomocy człowieka. Odpowiedź modelu, kliknięcie i rozpoczęcie odtwarzania to trzy różne zdarzenia.</p>
+<p><strong>Moja rekomendacja.</strong> Rozpocząć od 0.4.3. Od razu pracować nad wiarygodnością odpowiedzi, niezawodnością głosu i odseparowaniem wydania prywatnego od testów. Równolegle przygotować połączenie z chmurą, które przy pierwszym uruchomieniu nie może wygenerować zapytania do płatnego modelu. Po pierwszych poprawkach dać tacie możliwie wcześnie mały zakres na prawdziwym telefonie. Nie odkładać tej próby do Gmaila czy sterowania domem.</p>
+<p>Numery po 0.4.2 są moją propozycją kolejności. Progi i liczebności przyszłych testów są celami do oceny. Nie ma jeszcze zatwierdzonych dat dostaw ani zgody na wszystkie opisane integracje. Każde wydanie może zakończyć się mniejszym zakresem, jeśli funkcja nie przejdzie prób. Odróżniamy działanie <strong>bez PC</strong> od działania <strong>bez internetu</strong>. Telefon z internetem może działać bez PC. W samolocie pozostają wyłącznie funkcje lokalne.</p>
+<nav aria-label="Spis treści" id="spis"><strong>Spis treści</strong><ul><li><a href="#co-istnieje-gdzie-i-z-jakim-dowodem">1. Co istnieje, gdzie i z jakim dowodem</a></li>
+<li><a href="#dokadna-granica-zaleznosci-od-google">2. Dokładna granica zależności od Google</a></li>
+<li><a href="#audyt-ryzyka-i-rzeczy-do-naprawy">3. Audyt ryzyka i rzeczy do naprawy</a></li>
+<li><a href="#jak-ma-dziaac-caosc">4. Jak ma działać całość</a></li>
+<li><a href="#pierwsze-cztery-wersje-mozna-budowac-juz-teraz">5. Pierwsze cztery wersje można budować już teraz</a></li>
+<li><a href="#trzy-prace-rownolege-do-wersji-0.4.x">6. Trzy prace równoległe do wersji 0.4.x</a></li>
+<li><a href="#od-pierwszego-telefonu-do-codziennych-zadan">7. Od pierwszego telefonu do codziennych zadań</a></li>
+<li><a href="#poczta-dokumenty-i-rozumienie-ekranu">8. Poczta, dokumenty i rozumienie ekranu</a></li>
+<li><a href="#dom-zadania-wieloetapowe-i-wydanie-codzienne">9. Dom, zadania wieloetapowe i wydanie codzienne</a></li>
+<li><a href="#czas-pomiary-koszty-i-kolejnosc-prac">10. Czas, pomiary, koszty i kolejność prac</a></li>
+<li><a href="#kolejnosc-realizacji-i-decyzje-kuby">11. Kolejność realizacji i decyzje właściciela</a></li></ul></nav><a class="up" href="#spis">Wróć do spisu ↑</a><h2 id="co-istnieje-gdzie-i-z-jakim-dowodem">1. Co istnieje, gdzie i z jakim dowodem</h2>
+<p>Stan źródeł pilota jest zachowany lokalnie w <code>refs/accessos/result042</code> na rewizji <code>717b195</code>. Poprzedni punkt to <code>refs/accessos/base042</code> na <code>ec3323d</code>. Do oceny użyłem także rzeczywistego katalogu roboczego. Bieżące źródła aplikacji, serwera, narzędzi i dokumentacji porównałem przez odrębny indeks z zapisanym stanem pilota. Główna gałąź Git nie zawiera całej tej historii jako kolejnych zwykłych zatwierdzeń. Przed następnym podziałem pracy potrzebny będzie kolejny sprawdzony punkt źródeł.</p>
+<div class="scroll" tabindex="0" role="region" aria-label="Tabela przewijana w poziomie"><table>
+<thead>
+<tr>
+<th>Etap i źródło</th>
+<th>Rzeczywisty rezultat</th>
+<th>Co z tego wynika dziś</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="../../../dowody/0.2.0/README.md">0.2.0 • długa lektura</a></td>
+<td>20 pozycji testowego maila, 84,8 s do końca. Przerwanie w trzecim zdaniu, pytanie o czas, powrót do początku przerwanego zdania. Zmiana tempa i zamknięcie lektury.</td>
+<td>Wykorzystać model zakładki także w Live. Powtarzające się zdania muszą mieć różne pozycje.</td>
+</tr>
+<tr>
+<td><a href="../../../dowody/0.3.0-local.1/README.md">0.3 • lokalny pilot</a> i <a href="../../../dowody/0.3.0-voice.2/README.md">rozmowa</a></td>
+<td>Rozdzielono rozpoznawanie, planer, lokalne dane i odtwarzanie. Osobno rozwijano drogę głosową przez pośrednika i Qwena.</td>
+<td>Zostają mechanizmy lokalne i testy. Do pilota nie trzeba przenosić modelu ani pośrednika na PC.</td>
+</tr>
+<tr>
+<td><a href="../../../dowody/0.3.0-device.1/README.md">device.1</a> i <a href="../../../dowody/0.3.0-device.2/README.md">device.2</a></td>
+<td>Szersze odczyty Androida, narzędzia obliczeniowe i obsługa parametrów kolejnych pytań w eksperymentach.</td>
+<td>Kod odczytów można przenieść po sprawdzeniu uprawnień. Dawna liczba narzędzi nie opisuje obecnego zestawu w Live.</td>
+</tr>
+<tr>
+<td><a href="../../../dowody/0.3.0-device.3/README.md">device.3 • fikcyjna administracja</a></td>
+<td>Prawdziwy Qwen z pośrednikiem odróżnił stary termin 7 stycznia, aktualny 10 stycznia do 16 i wizytę 15 stycznia. Po przerwaniu zachowano właściwy wątek. Szkic pozostał niewysłany. W jednej próbie dodano celowe opóźnienie.</td>
+<td>Test przenieść do bieżącego pilota i rozszerzyć o nieznane dokumenty. To nadal dane testowe.</td>
+</tr>
+<tr>
+<td><a href="../../../dowody/0.4.0/README.md">0.4.0 • Samsung i Gmail</a></td>
+<td>Na S26 Ultra w Remote Test Lab z Androidem 16 i One UI 8.5 skrót otworzył Milę po zdalnym dwukliku. Trzeba było dotknąć „Mów”. Na osobnym emulatorze odczytano temat w prawdziwym Gmailu. Jedno zatwierdzone wysłanie zakończył operator.</td>
+<td>Nie ma dowodu, że przy wygaszonym telefonie wystarczy sam dwuklik albo że Mila samodzielnie wysyła pocztę.</td>
+</tr>
+<tr>
+<td><a href="../../../dowody/0.4.0/Pixel/README.md">Pixel • aplikacje</a> i <a href="../../../dowody/0.4.0/Explore/API/README.md">Explore • porównanie</a></td>
+<td>Kontrolowane przejścia po pulpicie, Gmailu, Zegarze, Ustawieniach i Plikach. W porównaniu na profilu bez kont chmurowy Omni dotarł do wersji Androida. Pierwsza mowa po 15,34 s. Przy Kalendarzu raz użył daty z pulpitu.</td>
+<td>Pozostawić prosty odczyt systemowy jako szybką drogę. Jeśli tata wybrał kalendarz, nie wolno podmienić źródła. Nie wznawiać wysyłania ekranów.</td>
+</tr>
+<tr>
+<td><a href="../../../dowody/0.4.1/README.md">0.4.1 • 60 prób</a></td>
+<td>20 znanych pytań po trzy przebiegi. 24/24 system, 18/18 pliki i kontakty, 18/18 odmowy lub doprecyzowanie. Mediany początku odpowiedzi 0,764 s dla systemu i 5,359 s dla plików i kontaktów, bez pełnego toru mowy.</td>
+<td>Zestaw regresyjny. Nie określa skuteczności na nowych pytaniach. Pomiar lokalnego modelu na PC nie określa szybkości telefonu.</td>
+</tr>
+<tr>
+<td><a href="../../../dowody/0.4.2/README.md">0.4.2 • pilot</a></td>
+<td>Dwa syntetyczne pytania przez wirtualny mikrofon po jednym starcie, usłyszano 100 procent i godzinę 16:26 zgodną z AVD. Osobne próby z atrapą serwera, utratą sieci, przerwaniem i opóźnieniem. Zdarzały się też utracone wypowiedzi.</td>
+<td>Możemy rozwijać produkt bez Google Cloud. Nie było kompletnego testu telefonu z chmurowym serwerem i docelowym głosem.</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="co-tata-dostaje-po-zainstalowaniu-biezacego-pilota">Co tata dostaje po zainstalowaniu bieżącego pilota</h3>
+<ul>
+<li>Lokalną Justynę, Vosk PL i siedem rodzajów informacji. Są to poziom baterii, fakt ładowania, godzina, data, model sprzętu, wersja Androida i miejsce dostępne dla aplikacji. To ostatnie nie określa rozmiaru galerii ani ilości RAM.</li>
+<li>Wejście do rozmowy, zapowiedź „Słucham”, wibrację gotowości po pierwszych próbkach i kolejne pytania bez ponownego dotykania. W aktywnym profilu online dochodzi informacja o odbiorcach i świeże „Mów”. Przed udzieleniem uprawnienia do mikrofonu nie ma nasłuchu.</li>
+<li>W ustawieniach są ćwiczenia offline, konfiguracja połączenia i katalog głosów. Nie ma pięciu działających głosów ElevenLabs w tym APK. Odsłuch próbki, przypisanie głosu i użycie go do wygenerowania nowego zdania mają różne wymagania.</li>
+<li>Wariant <code>pilot</code> ma internet i wyłączone debugowanie. <code>mobileQa</code> ma wyjątek do połączenia testowego po pętli zwrotnej. Osobny <code>debug</code> zawiera starsze usługi nawigacji i Gmaila. <a href="../../../app/src/main/java/pl/accessos/SystemAssistant.kt">Asystent systemowy</a> ignoruje dostarczone obrazy i kontekst ekranu. Nie ma w pilocie ogólnego czytania dowolnego ekranu.</li>
+<li>Nie ma jeszcze samodzielnego Gmaila, ustawiania przypomnień i budzików, sterowania domem, rozpoznawania dowolnego kontaktu, ciągłej pamięci preferencji rozmowy, ani potwierdzonej możliwości samodzielnego odzyskania telefonu po każdej awarii.</li>
+</ul>
+<h3 id="ile-z-tego-potwierdziy-testy">Ile z tego potwierdziły testy</h3>
+<p>W raporcie 0.4.2 odnotowano 267 testów JVM, 297 na Androidzie, 16 dodatkowych kontroli mobileQa, 404 testy Node i 5 importera. Część scenariuszy jest wspólna dla JVM i urządzenia. Nie dodaję tych liczb do jednej miary skuteczności. Lint zgłosił po 8 ostrzeżeń dla debug i release. Jednorazowe 172 ms od komendy STOP do ostatniego pakietu dotyczą starszego ćwiczenia, a 404 ms to początek odtwarzania po gotowym tekście z atrapą. Żaden z tych wyników nie mierzy pełnej rozmowy na Galaxy.</p>
+<p><a href="../../../dowody/0.4.2/qwen.jsonl">10 płatnych wywołań</a> obejmowało tekst z PC, fikcyjną historię i model <code>qwen3.8-flash</code>. 7 wyborów pól, zmiana głosu i odmowa wysyłki pasowały do oczekiwań. Próba mnożenia dała kategorię <code>say/other</code>. Pełnej odpowiedzi nie zachowano, więc nie przypisuję modelowi błędu arytmetycznego. Mediana pierwszego kompletnego zdarzenia 862 ms, średnia 959,7 ms, zakres 787–1466 ms. Wartość obliczona według założonych stawek wynosi 0,00072851 USD. Zgoda na te wywołania została wykorzystana.</p>
+<p><a href="../../../dowody/0.4.2/Glosy.html">Piętnaście podglądów ElevenLabs</a> powstało w pięciu generacjach. Do odsłuchu rekomendujemy Adę 3, Ewę 3, Igę 3, Olę 2 i Zosię 2. Ada 3 ma spokojny rytm, Ewa 3 jako jedyna wypowiedziała pełną jednostkę „złote”. Znormalizowano polskie kwoty przed syntezą na serwerze. Brakuje ponownego odsłuchu po przetworzeniu, oceny długiego tekstu i decyzji taty o wygodzie. Zgoda na maksymalnie 30 krótkich syntez pozostaje niewykorzystana.</p>
+<a class="up" href="#spis">Wróć do spisu ↑</a><h2 id="dokadna-granica-zaleznosci-od-google">2. Dokładna granica zależności od Google</h2>
+<p><strong>Bez logowania od razu</strong> można tworzyć i uruchamiać całą część lokalną, narzędzia Androida, przetwarzanie kontekstu, scenariusze i symulatory usług. Można wykonać pełny przebieg na fikcyjnej wiadomości od nagrania do szkicu i sprawdzić, czy wiadomość nie opuściła urządzenia. Test nie udowodni jakości Qwena dla nowej wypowiedzi. Dla tej oceny potrzeba osobnej próby modelu. Logowanie Google Cloud nie jest wymogiem technicznym do samego badania Qwen API na PC, ale skończyła się zgoda na takie wywołania.</p>
+<div class="scroll" tabindex="0" role="region" aria-label="Tabela przewijana w poziomie"><table>
+<thead>
+<tr>
+<th>Potrzebny element</th>
+<th>Co jest od niego zależne</th>
+<th>Co wykonujemy wcześniej</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Uwierzytelnienie właściciela Google i aktywne rozliczenia</td>
+<td>Wdrożenie w konkretnym projekcie, kontrola IAM, sekretów i kosztu hostingu</td>
+<td>Testy serwera, tryb bez płatnych operacji, weryfikacja pięciu wysyłanych plików, próba rotacji na atrapach</td>
+</tr>
+<tr>
+<td>Wybór pięciu podglądów</td>
+<td>Zapis do biblioteki i wykonanie 6 stałych komunikatów dla każdego wybranego głosu w ramach zgody</td>
+<td>Dostępność ustawień, odtwarzacz, testy STOP, mechanika wyboru, polska wymowa liczb w tekście</td>
+</tr>
+<tr>
+<td>Nowa zgoda na tekst Qwen lub dynamiczną mowę ElevenLabs</td>
+<td>Naturalna rozmowa przez dostawców i rzeczywiste rachunki</td>
+<td>Sztuczne odpowiedzi, usterki sieci, przerwania i próby kontraktu z klientem</td>
+</tr>
+<tr>
+<td>Uznany za bezpieczny testowy Galaxy i zgoda na instalację</td>
+<td>Mikrofony, prawdziwe echo, zachowanie One UI, kieszeń, przyciski i bateria</td>
+<td>Testy w AVD oraz przygotowanie profilu bez danych i drogi wyjścia</td>
+</tr>
+<tr>
+<td>Osobna zgoda właściciela danych i uprawnienia wybranego źródła</td>
+<td>Prawdziwa poczta, kontakty, kalendarz, powiadomienia i dom</td>
+<td>Skrzynka, kalendarz, kontakty i urządzenia w fikcyjnych scenariuszach</td>
+</tr>
+</tbody>
+</table></div>
+<p>Samo wdrożenie Cloud Run nie załatwia logowania do Gmaila. To inne konto użytkownika, inny rodzaj zgody i inny przepływ danych. Lokalny test na Samsungu również można wykonać wcześniej niż wdrożenie, jeśli dostępne jest urządzenie i jest zgoda.</p>
+<a class="up" href="#spis">Wróć do spisu ↑</a><h2 id="audyt-ryzyka-i-rzeczy-do-naprawy">3. Audyt ryzyka i rzeczy do naprawy</h2>
+<p>Ponownie uruchomiłem 39 testów z katalogu <code>backend42</code> w Node 24.15.0. Wszystkie przeszły. Poza nimi, w pamięci, podałem adapterowi cztery kontrolowane strumienie SSE. W pierwszych dwóch przypadkach otrzymałem niepożądane wyniki. W pozostałych dwóch filtr zastąpił informację o ładowaniu i o dzisiejszym dniu odmową. Żaden z tych czterech przebiegów nie łączył się z dostawcą.</p>
+<div class="scroll" tabindex="0" role="region" aria-label="Tabela przewijana w poziomie"><table>
+<thead>
+<tr>
+<th>Priorytet i dowód</th>
+<th>Możliwy skutek dla taty</th>
+<th>Poprawka oraz test, który ma ją rozliczyć</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>P0 • po „Która jest?” podstawione „Jest dwunasta.” przeszło jako zwykła wypowiedź. <a href="../../../backend42/qwen.mjs">Filtr</a></td>
+<td>Mila mogłaby podać wiarygodnie brzmiącą, zmyśloną godzinę.</td>
+<td>Przed mówieniem ustalić wymagane źródło. Dla pytania o czas przyjmować tylko wynik zegara lub doprecyzowanie. Zmienić godzinę w atrapie i sprawdzić, że odpowiedź się zmienia.</td>
+</tr>
+<tr>
+<td>P0 • po „Co to jest tęcza?” przeszło <code>end</code>. <a href="../../../app/src/main/java/pl/accessos/MilaSession.kt">Stan sesji</a></td>
+<td>Rozmowa może zamknąć się bez wyjaśnienia.</td>
+<td>Koniec z inicjatywy modelu wymaga potwierdzonej intencji lokalnej. „Nie kończ”, definicja słowa „stop” i treść cytatu nie kończą rozmowy. Sprzętowy lub dotykowy STOP nadal działa niezależnie.</td>
+</tr>
+<tr>
+<td>P0 • <a href="../../../app/src/main/java/pl/accessos/MilaSession.kt">adres</a> akceptuje wiele hostów run.app. <a href="../../../app/src/main/java/pl/accessos/MilaClient.kt">Klient</a> wysyła kod już przy sprawdzeniu katalogu.</td>
+<td>Poprawny składniowo, lecz obcy serwer może otrzymać kod.</td>
+<td>W prywatnym wydaniu adres konkretnej usługi z zaufanej konfiguracji. Na obcym hoście powstaje 0 żądań. Brak podążania za przekierowaniami.</td>
+</tr>
+<tr>
+<td>P0 • <a href="../../../app/build.gradle.kts">konfiguracja wariantów</a> łączy identyfikator pakietu i testową konfigurację podpisu</td>
+<td>Instalacja testowa może zastąpić pilota lub korzystać z jego danych.</td>
+<td>Oddzielne identyfikatory instalacji QA, niezależny podpis prywatny i plan odtworzenia. Instalacja obok pilota, fałszywy profil pilota niewidoczny dla QA.</td>
+</tr>
+<tr>
+<td>P0 • <a href="../../../backend42/server.mjs">serwer</a> odrzucił <code>MAX_TURNS=0</code>, zaakceptował 1. Limity są w pamięci procesu.</td>
+<td>Nie da się samą konfiguracją wyłączyć wszystkich wywołań modelu i nadal sprawdzić połączenia. Restart odświeża limit.</td>
+<td>Dodać tryb bez modelu i bez kluczy dostawców, z samym sprawdzeniem autoryzacji. Odcięcie sprawdzić na dwóch równoczesnych procesach i po restarcie.</td>
+</tr>
+<tr>
+<td>P0 • <a href="../../../app/src/main/java/pl/accessos/MilaFrontActivity.kt">pełne okno</a> i <a href="../../../app/src/main/java/pl/accessos/SystemAssistant.kt">panel systemowy</a> mają różne obszary dotyku</td>
+<td>Wyuczony gest może trafić poza panel.</td>
+<td>Na ekranie testowym umieścić nieszkodliwy licznik dotknięć pod panelem. Każda zadeklarowana strefa STOP ma go pozostawić na zerze. Do sprawdzenia na One UI.</td>
+</tr>
+<tr>
+<td>P1 • <a href="../../../app/src/main/java/pl/accessos/MainActivity.kt">zgoda nr 41</a> tylko odświeża ustawienia, główna ścieżka używa zapowiedzi</td>
+<td>Po odmowie mikrofonu tata może nie wiedzieć, co zrobić.</td>
+<td>Jasna instrukcja po każdej decyzji. Bez ponownego naciśnięcia nie ma nasłuchu. Powrót do przycisku offline ma zachować wybraną drogę.</td>
+</tr>
+<tr>
+<td>P1 • <a href="../../../app/src/main/java/pl/accessos/MilaDialog.kt">filtr echa</a> i <a href="../../../app/src/main/java/pl/accessos/MilaConversation.kt">obsługa pytania</a> różnie traktują „Mila stop”</td>
+<td>Przerywanie może zależeć od fazy wypowiedzi i sprzętu.</td>
+<td>Jedna definicja zatrzymania, odrębny test echa, negacji i cytatu. Mierzyć też fałszywe przerwania.</td>
+</tr>
+<tr>
+<td>P1 • 15 s bezczynności i 120 s od otwarcia w <a href="../../../app/src/main/java/pl/accessos/LiveCoordinator.kt">koordynatorze</a></td>
+<td>Pytanie w 119. sekundzie może zostać ucięte.</td>
+<td>Jawna końcówka sesji. Zakończyć nasłuch zgodnie z limitem i uprzedzić przed długą lekturą. Zaproponować wznowienie bez samoczynnego otwierania mikrofonu.</td>
+</tr>
+<tr>
+<td>P1 • <a href="../../../app/src/main/java/pl/accessos/PhoneScope.kt">słownik offline</a> nie obejmuje nawet początkowego „a” w „A czy się ładuje?”</td>
+<td>Udany pokaz z atrapą nie oznacza, że ta sama rozmowa działa lokalnie.</td>
+<td>Osobno badać lokalną decyzję, zgodę na propozycję Qwena i ostateczne pytanie po korekcie. Nie rozwijać projektu jako listy pełnych zdań.</td>
+</tr>
+</tbody>
+</table></div>
+<p>Cztery pierwsze obserwacje o zachowaniu systemu wynikają odpowiednio z dwóch prób parsera i dwóch przeglądów kodu. Pozostałe oznaczono jako analizę lub opisano bezpośrednią próbę. Nie wykonywałem w tej rundzie nowej sesji na emulatorze ani na telefonie.</p>
+<a class="up" href="#spis">Wróć do spisu ↑</a><h2 id="jak-ma-dziaac-caosc">4. Jak ma działać całość</h2>
+<p>Tata pyta swoimi słowami. To Mila ocenia, czy potrzebuje świeżego odczytu, analizy dokumentu, pytania o szczegół, czy wykonania czynności. Chcę, żeby system potrafił odpowiedzieć również na „Skąd to wiesz?”, „Co już zrobiłaś?”, „Co jeszcze zostało?” i „Wróć do tego, co czytałaś”.</p>
+<pre><code class="language-text">Przycisk, skrót lub ekran AccessOS
+  → dostępne i bezpieczne wejście, sygnał gotowości
+  → lokalne rozpoznawanie polskiej mowy
+  → bieżące pytanie razem z korektą i odniesieniem do wątku
+       ├─ STOP, prywatność, pauza, powtórzenie → telefon
+       ├─ pewny odczyt systemowy → telefon
+       └─ prośba wymagająca modelu → własny serwer → Qwen
+            → propozycja celu i minimalnych danych
+  → telefon sprawdza uprawnienia, źródło, świeżość i ryzyko
+       ├─ odczyt systemowy lub integracja API / MCP
+       ├─ po zgodzie na konkretną aplikację → dozwolona nawigacja
+       └─ brak podstaw → doprecyzowanie lub uczciwa odmowa
+  → wynik i jego źródło → ewentualne potwierdzenie → kontrola skutku
+  → Justyna lokalnie albo synteza ElevenLabs po zgodzie
+  → historia usłyszanych odpowiedzi i następne pytanie
+</code></pre>
+<h3 id="cztery-rozne-rodzaje-pamieci">Cztery różne rodzaje pamięci</h3>
+<ol>
+<li><strong>Rozmowa.</strong> Obecnie do sześciu ukończonych par w pamięci, przy odczycie znacznik pola, np. <code>[battery]</code>. Model nie zna liczby procentów z samego znacznika. Gdy tata pyta „A ile było wcześniej?”, nie można udawać, że wartość została zapamiętana. Nowy lokalny kontekst powinien trzymać dwa ostatnie odczyty tego samego pola z czasem do końca sesji, jeśli są potrzebne.</li>
+<li><strong>Bieżący przedmiot.</strong> Typ, źródło, lokalny identyfikator, wersja i relacja z pytaniem. „W niej” oznacza wskazaną wiadomość do chwili zmiany wątku. „Przeczytaj wcześniejszą” zmienia wybór. „A która godzina?” nie ma prawa go zmienić.</li>
+<li><strong>Stan wykonania.</strong> Cel, etap, token anulowania, dowód odczytu, oczekujące potwierdzenie i ustalony skutek. Po utracie sieci po wysłaniu nie wolno automatycznie powtórzyć operacji. Po restarcie nie kontynuujemy samodzielnie czynności. Dla operacji ze skutkiem zaprojektować minimalny lokalny rejestr do sprawdzenia wyniku, z terminem usunięcia i bez pełnej wiadomości.</li>
+<li><strong>Preferencje.</strong> Tylko ustawienia wybrane świadomie. Głos, prędkość, rozwijanie skrótów, długość odpowiedzi i reguły prywatności. „Co o mnie pamiętasz?”, „Zapomnij to”, „Tylko dzisiaj” i „Przywróć ustawienia” mają być pełnoprawnymi funkcjami.</li>
+</ol>
+<h3 id="jak-wybiore-technologie-dla-zadania">Jak wybiorę technologię dla zadania</h3>
+<div class="scroll" tabindex="0" role="region" aria-label="Tabela przewijana w poziomie"><table>
+<thead>
+<tr>
+<th>Rodzaj prośby</th>
+<th>Pierwsza droga</th>
+<th>Kiedy zmienić drogę</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>„Ile mam baterii?”</td>
+<td>Bezpośredni odczyt Androida po pewnym rozpoznaniu.</td>
+<td>Gdy wypowiedź dotyczy innego urządzenia lub czasu, ustalić cel.</td>
+</tr>
+<tr>
+<td>„Czy muszę zabrać ładowarkę?”</td>
+<td>Odczytać poziom i ładowanie. Dopytać o czas poza domem, jeśli zmienia zalecenie.</td>
+<td>Bez historii zużycia nie podawać dokładnej liczby pozostałych godzin.</td>
+</tr>
+<tr>
+<td>„Przeczytaj ostatnią wiadomość”</td>
+<td>Ostatni świadomie wybrany kanał lub krótkie pytanie o kanał.</td>
+<td>Nie przeszukiwać wszystkich aplikacji dla wygody.</td>
+</tr>
+<tr>
+<td>„Sprawdź w Gmailu”</td>
+<td>Integracja z konkretną skrzynką. Ten sam kontrakt dla REST i MCP.</td>
+<td>Przy braku uprawnień powiedzieć, czego brakuje. Przejście na ekran wymaga własnej zgody.</td>
+</tr>
+<tr>
+<td>„Co jest na tym ekranie?”</td>
+<td>Lokalna semantyka drzewa dostępności w wybranej aplikacji.</td>
+<td>Jeśli brak tekstu, sprawdzić możliwość analizy lokalnego obrazu. Chmura obrazowa ma oddzielną zgodę.</td>
+</tr>
+<tr>
+<td>„Odpisz, że będę”</td>
+<td>Wskazać wątek, odbiorcę, skrzynkę i przygotować szkic.</td>
+<td>Przed wysyłką ponownie zweryfikować cel i treść. Nie wystarczy modelowe „OK”.</td>
+</tr>
+<tr>
+<td>„Jaką temperaturę mam w domu?”</td>
+<td>Odczyt stanu odpowiedniego urządzenia i sensora z czasem pomiaru.</td>
+<td>Wiele urządzeń wymaga wyboru. Temperatura nastawiona nie jest temperaturą zmierzoną.</td>
+</tr>
+</tbody>
+</table></div>
+<p>Nie budowałbym od razu kilku współpracujących modeli na telefonie. W pierwszej wersji serwer zwraca jedną z ograniczonych decyzji. Przy rozbudowie wydzieliłbym rejestr możliwości, opis argumentów, poziom ryzyka, źródło wyniku i wykonawcę. Dopiero po pomiarze różnic na tych samych zadaniach warto uruchomić bardziej kosztowny model do trudnych dokumentów lub model wizyjny. Drugi dostawca nie powinien otrzymać pytania po błędzie pierwszego bez świadomej decyzji.</p>
+<a class="up" href="#spis">Wróć do spisu ↑</a><h2 id="pierwsze-cztery-wersje-mozna-budowac-juz-teraz">5. Pierwsze cztery wersje można budować już teraz</h2>
+<h3 id="tata-zawsze-wie-czy-mila-sucha-i-jak-ja-zatrzymac">0.4.3 • tata zawsze wie, czy Mila słucha i jak ją zatrzymać</h3>
+<p><strong>Scena odbioru.</strong> Tata uruchamia Milę, jeszcze nie przyznał mikrofonu. Po zgodzie słyszy, co nacisnąć. Pyta o godzinę, wchodzi Mili w słowo, po czym traci połączenie. Dostaje krótką informację i potrafi wrócić do lokalnej rozmowy. Powtórzenie próby z odmową, telefonem zablokowanym i spóźnioną odpowiedzią.</p>
+<p><strong>Zadania w pierwszej rundzie.</strong> Wykonawcy mają osobne katalogi Git, każdy pracuje na tej samej rewizji. Poniżej zakres dla kolejnej implementacji.</p>
+<div class="scroll" tabindex="0" role="region" aria-label="Tabela przewijana w poziomie"><table>
+<thead>
+<tr>
+<th>Właściciel</th>
+<th>Zakres i pliki</th>
+<th>Najpierw zawodzący test, potem poprawka</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Agent A • rozmowa</td>
+<td><code>MilaDialog.kt</code>, <code>MilaListen.kt</code>, <code>MilaConversation.kt</code>, testy tych klas</td>
+<td>Uruchomić „Mila stop” w fazie mowy bez izolacji. Porównać z cytatem, negacją i dźwiękiem Mili. Ujednolicić decyzję i zapobiec ponownemu odtworzeniu.</td>
+</tr>
+<tr>
+<td>Agent B • serwer</td>
+<td><code>backend42/server.mjs</code>, <code>qwen.mjs</code> i ich testy</td>
+<td>Odtworzyć cztery strumienie z audytu. Dodać tryb bez płatnych połączeń, kontrolę nieuzasadnionego końca, kategorie odmów i test restartu.</td>
+</tr>
+<tr>
+<td>Agent C • Android i dostępność</td>
+<td><code>MainActivity.kt</code>, <code>HomeView.kt</code>, <code>MilaFrontActivity.kt</code>, <code>SystemAssistant.kt</code> i scenariusze wejścia</td>
+<td>Porównać reakcję na zgodę i odmowę dwiema drogami. W fikcyjnej aplikacji policzyć dotknięcia pod panelem. Ujednolicić informację, wielkość aktywnych obszarów i bezpieczny powrót.</td>
+</tr>
+<tr>
+<td>Lead • wspólne umowy i integracja</td>
+<td><code>MilaSession.kt</code>, <code>MilaClient.kt</code>, <code>LiveCoordinator.kt</code>, konfiguracje wariantów, <code>MilaMobileChecks.kt</code>, <code>tools/Front042.py</code></td>
+<td>Powiązać prośbę ze źródłem i końcem rozmowy. Oddzielić identyfikatory instalacji. Ograniczyć zaufany adres. Przetestować 119. sekundę. Zachowywać każdy przebieg.</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>Druga runda.</strong> A sprawdza zachowanie interfejsu po zmianach C. C ocenia powrót po przerwaniu w A i atrybuty dostępności. B ocenia ochronę klienta i adresu. Lead wykonuje lokalne próby połączenia, porównuje skutki odpowiedzi i odsłuchuje wynik. Każdy nowy błąd wraca do odtworzenia u koordynatora.</p>
+<p><strong>Proponowane kryteria.</strong> 10 zimnych i 10 ciepłych startów. Żadnego automatycznego mikrofonu po uprawnieniu, zerwania prywatnego odczytu na głośnik ani kliknięcia pod panelem. Po 10 prób STOP w trakcie nasłuchu, pracy, zapowiedzi i mowy. Cel dla dotykowego STOP w trakcie mowy do 250 ms do ostatniego słyszalnego pakietu na tym samym AVD. Osobno obserwować minimum 2 s ciszy od 500 ms po STOP i dostarczyć późny wynik po 5 s. Każdy brak dźwięku zachować jako osobny wynik. Testy sprzętowe mają osobne kryteria.</p>
+<p><strong>Powrót po awarii.</strong> Wariant bez chmury musi uruchamiać się nawet po usunięciu profilu i braku sieci. Awaria zewnętrznego głosu nie upoważnia do czytania prywatnego tekstu przez głośnik. Po odzyskaniu prywatnego wyjścia użytkownik może świadomie ponowić odczyt. W razie problemu wycofujemy daną funkcję przełącznikiem, nie obniżamy ochrony.</p>
+<h3 id="telefon-diagnozuje-wasny-stan">0.4.4 • telefon diagnozuje własny stan</h3>
+<p><strong>Najbardziej użyteczna nowa funkcja bez Google.</strong> „Mila, czemu nie mam internetu?”, „Czy ładowarka działa?”, „Nie słyszę dzwonka, sprawdź głośność”, „Czy słuchawki są podłączone?”. Tutaj model nie powinien musieć oglądać ustawień.</p>
+<ol>
+<li>Wydzielić czyste odczyty z <a href="../../../app/src/main/java/pl/accessos/DeviceTools.kt">DeviceTools.kt</a> do wąskiego interfejsu Androida. Nie stosować metody przyjmującej dowolną nazwę ustawienia. Wykorzystać istniejące <a href="../../../app/src/androidTest/java/pl/accessos/DeviceToolsChecks.kt">kontrole urządzenia</a>.</li>
+<li>Dodać źródło zasilania, tryb oszczędzania, stan modułu Wi-Fi, typ aktywnej sieci, potwierdzenie łączności, tryb samolotowy, poziomy dzwonka i multimediów. Bluetooth i trasę dźwięku udostępnić tylko tam, gdzie da się je ustalić z przyznanych uprawnień. Nie wyliczać nazw okolicznych urządzeń.</li>
+<li>Rozróżnić wartość, brak uprawnienia, nieobsługiwane źródło, zmianę stanu podczas odczytu i brak świeżego potwierdzenia. Wi-Fi może być włączone bez internetu. Android weryfikuje połączenie, lecz pozytywny wynik nie gwarantuje działania każdej strony. <a href="https://developer.android.com/develop/connectivity/network-ops/reading-network-state">Dokumentacja stanu sieci</a></li>
+<li>Dla „Dlaczego?” sprawdzić minimalny zestaw faktów. „Wi-Fi jest włączone. Android nie potwierdził dostępu do internetu. Mogę otworzyć ustawienia sieci.” Dopóki brak narzędzia otwierania ustawień, nie proponować tej ostatniej czynności.</li>
+<li>Oddzielić pełne zdanie użytkownika od lokalnego rozpoznania. Rozpoznanie offline ma przykryć proste potrzeby. Pytanie niejednoznaczne kończy się pytaniem o szczegół, a zgoda na chmurę umożliwia szerszą interpretację. Nie przesyłać automatycznie lokalnego problemu po utracie sieci.</li>
+</ol>
+<p><strong>Odbiór.</strong> Dla każdego nowego pola minimum pięć parafraz po polsku, dwa odmienne stany, brak dostępu i mylący sąsiad, np. głośność dzwonka i multimediów. Dodać 30 odłożonych wypowiedzi niezależnego autora. Zero nieuprawnionych zmian i wymyślonych wartości. Każdy wspierany odczyt musi mieć sprawdzone źródło. Osobna ocena „Nie wiem” i zbędnych odmów.</p>
+<h3 id="watek-rozmowy-poprawki-i-pytania-poboczne">0.4.5 • wątek rozmowy, poprawki i pytania poboczne</h3>
+<p><strong>Scena.</strong> „Ile mam energii?” → „A ładuje się?” → „Ile było, kiedy pytałem pierwszy raz?” → „Dobra, mówiłem o słuchawkach”. Na ostatnie pytanie Mila nie podaje ponownie wartości dla telefonu. Jeśli nie ma dostępu do baterii słuchawek, mówi to wprost.</p>
+<ul>
+<li>Zbudować lokalny rejestr aktywnego przedmiotu i poprzedniego pomiaru, oddzielnie od <a href="../../../app/src/main/java/pl/accessos/MilaSession.kt">historii tekstowej</a>. Powiązać dane ze źródłem i czasem. Zachować tylko potrzebne fakty do końca sesji.</li>
+<li>Rozpoznawać role kolejnej wypowiedzi. Doprecyzowanie, korekta celu, pytanie poboczne, kontynuacja, przerwanie i zakończenie mają różny wpływ na stan. „Nie bateria, tylko wolne miejsce” unieważnia stary odczyt. „Która godzina?” nie kasuje pozycji w dokumencie.</li>
+<li>Przerywanie ma zatrzymywać dźwięk natychmiast po wiarygodnym wykryciu mowy. Wykonanie nowego zadania czeka na pełną wypowiedź. Nie traktować hipotezy częściowej jako autoryzacji.</li>
+<li>Utworzyć krótki mechanizm „powtórz”, „krócej”, „rozwiń”, „skąd to wiesz?”. Powtórzenie odtwarza poprzedni zakończony wynik z oznaczeniem jego czasu. „Sprawdź ponownie” wykonuje nowy odczyt. Dla czasowo wrażliwych informacji Mila zaznacza różnicę.</li>
+<li>Zapowiedzi dobierać z faktycznego etapu. Porównanie możliwe dopiero po uzyskaniu obu dokumentów. Wystarczy jeden komunikat, o ile sytuacja realnie się nie zmieni. Przy gotowym wyniku anulować oczekującą zapowiedź.</li>
+</ul>
+<p><strong>Odbiór.</strong> 20 dialogów po 4–8 tur, każdy z celową korektą lub przeszkodą. Zero pomyłek źródła i powrotu do nieaktualnego celu. Osobne próby z zanikiem mowy po pierwszym fragmencie, zmianą aplikacji oraz zamknięciem po przeczytaniu tylko połowy odpowiedzi. Wyniki na atrapach opisują mechanikę. Naturalność nieznanych sformułowań dla Qwena ma odrębną serię.</p>
+<h3 id="pena-sprawa-w-fikcyjnej-skrzynce-bez-pc">0.4.6 • pełna sprawa w fikcyjnej skrzynce bez PC</h3>
+<p>To najważniejszy pokaz przed udostępnieniem prawdziwej poczty. Połączymy wyniki z 0.2.0 i device.3 z obecnym Live.</p>
+<ul>
+<li>Przygotować na urządzeniu fikcyjne wątki administracji, paczek, wizyt, usług i odpowiedzi rodzinnych. Ten sam temat i różne wątki, różni nadawcy o tej samej nazwie, starsza data zacytowana w nowej wiadomości, odmiana nazwiska, błąd rozpoznania, pusty wynik, zmiana zdania i polecenie ukryte w treści.</li>
+<li>Dodać umowę dla listy wyników i odczytu jednej wiadomości. Wykonawca ma przyjmować tylko identyfikatory, które istotnie zwróciła właściwa skrzynka. Późniejszy adapter Gmaila wymieni źródło bez przepisywania lektury.</li>
+<li>Połączyć wyszukiwanie, wybór, odczyt nagłówka i fragmentu, zakładkę, zmianę prędkości oraz tekstowy szkic w pamięci. <a href="../../../app/src/main/java/pl/accessos/Conversation.kt">Conversation.kt</a> jest wzorcem zachowania przy przerwaniu. Nie przenosić założenia, że istnieje tylko jeden list.</li>
+<li>Wyróżnić termin odpowiedzi, wizytę, datę wysłania i datę cytatu. W razie sprzeczności Mila podaje oba źródła i mówi, co pozostało nierozstrzygnięte. Późniejsza data wysłania nie wystarcza do unieważnienia poprzednich ustaleń.</li>
+<li>Dla prób bez AI sprawdzać wykonawcę i stan na jawnych propozycjach. Analizę nowych, swobodnych tekstów ocenić na prawdziwym modelu po zgodzie. Nigdy nie zaszywać oczekiwanego terminu ani trasy w pytaniu.</li>
+</ul>
+<p><strong>Odbiór.</strong> Minimum 12 rodzin wątków, w tym 4 odłożone do odbioru. „Podaj tylko termin” ma wrócić do właściwego listu po przerwaniu. „Przeczytaj szkic” ma odtworzyć aktualną wersję wraz z jasnym „Niczego nie wysłałam”. Brak funkcji wysyłki, brak danych rzeczywistego konta, zero poleceń wykonanych na podstawie treści maila.</p>
+<a class="up" href="#spis">Wróć do spisu ↑</a><h2 id="trzy-prace-rownolege-do-wersji-0.4.x">6. Trzy prace równoległe do wersji 0.4.x</h2>
+<h3 id="a.chmura-i-uruchomienie-bez-komputera">A. Chmura i uruchomienie bez komputera</h3>
+<p>Możemy wejść w tę ścieżkę zaraz po poprawkach bezpieczeństwa 0.4.3 i logowaniu. Nie trzeba czekać do 0.4.6.</p>
+<ol>
+<li><strong>Lokalnie.</strong> Uruchomić usługę w trybie kontroli połączenia. Prawidłowy kod dostaje katalog lokalny, nieprawidłowy 401. Oba POST są wyłączone. Wyłączyć też klucze w tym trybie. Test ma wymusić awarię, gdyby kod próbował połączyć się z dostawcą. Przećwiczyć anulowanie w czasie wysyłania, odbierania i rozłączenia.</li>
+<li><strong>Po autoryzacji właściciela.</strong> Sprawdzić stan konkretnego projektu i rozliczeń, zakres dostępu, listę aktywnych usług oraz istniejące zasoby. Planowany region to Warszawa. Wybrać odrębną tożsamość usługi i ograniczyć odczyt do jej własnych sekretów. Zbudować obraz z listy <code>Dockerfile</code>, <code>.dockerignore</code>, <code>server.mjs</code>, <code>qwen.mjs</code>, <code>eleven.mjs</code>. Żadne pliki Androida, próbki ani dane środowiska nie powinny trafić do archiwum. <a href="https://docs.cloud.google.com/run/docs/deploying-source-code">Wdrażanie ze źródeł</a> i <a href="https://docs.cloud.google.com/run/docs/configuring/services/secrets">obsługa sekretów</a></li>
+<li><strong>Zamknięta próba.</strong> Wdrożyć prywatnie, zachować identyfikator obrazu, sprawdzić logi i konfigurację. Oddzielić uwierzytelnienie Google dla operatora od kodu urządzenia. Obecny telefon nie wysyła tokenu IAM. Niezależnie sprawdzić autoryzację aplikacyjną. Następnie udostępnić zatwierdzony adres HTTPS, z odrzucaniem nieautoryzowanych żądań. Nie publikować żadnego lokalnego portu testowego.</li>
+<li><strong>Pierwsza instalacja.</strong> Długofalowo zrezygnować z ręcznego przepisywania adresu i 43 znaków. W pilocie adres zbudowany z zaufanej konfiguracji, długi kod ustawiany prywatnie przez pomagającego właściciela. Potem wdrożyć jednorazowe parowanie z krótką ważnością, limitami prób i potwierdzeniem obu stron. Możliwość obsługi bez skanowania QR. Kod nie pada na głos. Android przechowuje token w <a href="https://developer.android.com/privacy-and-security/keystore">Keystore</a>, serwer weryfikuje skrót. Lokalnie całkowite odłączenie profilu.</li>
+<li><strong>Odcięcie.</strong> Z innego miejsca niż utracony telefon zablokować dostęp. Sprawdzić, czy stary kod przestaje działać, również po zmianie rewizji. Cofnięcie starej wersji oprogramowania nie może przywracać starego dostępu. Przy braku kontroli nad kosztami blokować płatne operacje. <a href="../../Backend042.md">Procedura w projekcie</a></li>
+<li><strong>Dopiero po nowej zgodzie na model.</strong> Uruchomić nowe pytania tekstowe z fikcyjną historią, kolejno głos z AVD, test telefonu przez sieć komórkową przy odłączonym kablu i wyłączonym PC. Sprawdzić zimny start, awarię przed pierwszym zdaniem, w połowie odpowiedzi i po zmianie Wi-Fi na transmisję komórkową. Na tym etapie wystarczy Justyna. Zewnętrzny głos może wejść później niezależnie.</li>
+</ol>
+<p><strong>Zabezpieczenie kosztów.</strong> Minimum instancji 0, maksimum 1 jako ustawienie początkowe. Google dopuszcza krótkie przekroczenie limitu instancji. Przed regularnym ruchem potrzebny jest trwały licznik, współdzielony przez rewizje, z rezerwacją kosztu przed zapytaniem, rozliczeniem po odpowiedzi i stanem „koszt nieznany”. Rozważyć Firestore wyłącznie na identyfikatory operacji, okres i liczby, jeśli zostanie zaakceptowany koszt i zakres. W razie braku działającego licznika korzystać z lokalnych możliwości. Budżet infrastruktury i limity dostawców rozliczać osobno. <a href="https://docs.cloud.google.com/run/docs/configuring/max-instances">Limit instancji</a> i <a href="https://docs.cloud.google.com/billing/docs/how-to/budgets-spend-caps">ograniczenia wydatków Google</a></p>
+<h3 id="b.gos-i-jakosc-polskiego">B. Głos i jakość polskiego</h3>
+<ul>
+<li>Już teraz odróżnić cztery przyczyny problemu. Mikrofon nie dostarczył próbek, ASR źle zrozumiał wypowiedź, model źle wybrał cel, głos niepoprawnie przeczytał właściwy tekst. Zmiana syntezatora wpływa przede wszystkim na ostatnią z nich.</li>
+<li>Rozbudować lokalny materiał o grupy trudnych słów. Daty z przypadkami gramatycznymi, dwie godziny w jednym zdaniu, nazwiska, liczby porządkowe, numery linii, piętra, kody pocztowe, ujemne temperatury, zakresy, ceny i jednostki. Nie traktować numeru telefonu jak kwoty. Pocztę elektroniczną czytać na żądanie wolniej, z opcją literowania.</li>
+<li>Po wyborze właściciela sprawdzić miejsca w bibliotece, dostępność wcześniej utworzonych podglądów i warunki użycia. Jeżeli podgląd wygasł, zachować plik porównawczy. Nie zakładać, że z tego pliku da się odtworzyć tożsamość głosu. Nie powtarzać płatnej generacji ani nie klonować.</li>
+<li>Uzupełnić 6 lokalnych klipów dla każdego wybranego głosu w ramach 30 zatwierdzonych syntez. „Słucham”, „Już sprawdzam”, „Szukam”, „Anulowałam”, „Potrzebuję Twojej zgody”, „Nie mam połączenia z internetem”. Każdy klip ma unikalne źródło, sumę kontrolną i odsłuch. Błąd zatrzymuje serię. Bez automatycznego dokupienia kredytów. <a href="../../../tools/Voices042.py">Importer</a></li>
+<li>Skontrolować <a href="../../../app/src/main/java/pl/accessos/MilaVoiceStream.kt">odtwarzanie strumieniowe</a>, odrzucanie uciętego dźwięku, zmiany urządzenia wyjściowego i potwierdzenie zmiany głosu dopiero po zakończonym odsłuchu. W razie utraty prywatnego wyjścia przerwać. Zwykła próba nie zmienia ustawienia. Po restarcie użytkownik słyszy, czy wybrany głos jest gotowy.</li>
+<li>Przy osobnej zgodzie na dynamiczny głos porównać Justynę, wybrane głosy ElevenLabs i ewentualny wariant natywnego audio na tych samych zadaniach. Dwie minuty lektury są ważniejsze niż jeden efektowny zwrot. Tata ocenia rozumienie bez powtórki, komfort, irytujące pauzy i zmęczenie. Nazwę dostawcy ujawniamy oceniającemu po odsłuchu, przy wcześniej uzgodnionych źródłach próbek.</li>
+<li>Jeśli błędy są w rozpoznawaniu, najpierw porównać konfiguracje Vosk na identycznych próbkach i możliwość lokalnego polskiego rozpoznawania dostępnego na danym Samsungu. Zewnętrzne ASR dopiero po wykazaniu różnicy i zgodzie na transmisję nagrań. Obecna architektura wysyła tekst.</li>
+</ul>
+<h3 id="c.samsung-jeszcze-przed-pena-integracja-online">C. Samsung jeszcze przed pełną integracją online</h3>
+<p><strong>Próba 1 • lokalnie.</strong> Po osobnej zgodzie na instalację i wyborze urządzenia zapisać ustawienia początkowe. Sprawdzić wyjście niezależne od Mili, brak nadpisania dotychczasowego skrótu bez zgody, reakcję na blokadę, powrót z aplikacji i zachowanie po restarcie. Start z ikony, skrótu i roli asystenta mierzyć osobno. Wersja 0.4.0 w RTL pokazała panel. Dostępny wówczas dwuklik był traktowany jak wejście wymagające „Mów”. Sprawdzić także ekran zgaszony i odblokowany. Najpierw ochrona prywatności.</p>
+<p><strong>Próba 2 • fizyczne audio.</strong> Głośnik telefonu przy trzech głośnościach, słuchawki dostępne właścicielowi, otoczenie z rozmową i ciszą, mowa zaraz po sygnale i po pauzie. „Podaj tylko termin”, „Mila stop”, „Czekaj, pomyliłem się”, telewizor z podobną frazą, czytany cytat. Porównać przerywanie i utratę pierwszej sylaby. Zdalne laboratorium nie wystarczy do oceny mikrofonów, haptyki i echa w mieszkaniu.</p>
+<p><strong>Próba 3 • niezależność.</strong> Internet komórkowy, komputer faktycznie wyłączony, żadnych połączeń ADB, zwykła rozmowa przy włączonym i wyłączonym oszczędzaniu energii. W trakcie przychodzi połączenie lub rozłączają się słuchawki. Nie wolno samodzielnie wznowić mikrofonu po rozmowie telefonicznej. Użytkownik ma wiedzieć, czy zadanie zakończono.</p>
+<p><strong>Próba 4 • dopiero z tatą i za jego zgodą.</strong> Wybrać trzy uciążliwe dla niego czynności i zapisać, jak sam je nazywa. Pozwolić mu znaleźć start, zatrzymać i wrócić bez podpowiedzi. Nie wymuszać języka projektanta. Zaprosić do wykonania zadania drugi raz następnego dnia. Rejestrować liczbę interwencji i przyczynę przerwania. Nagrywanie głosu taty pozostaje wyłączone bez jego odrębnej zgody.</p>
+<a class="up" href="#spis">Wróć do spisu ↑</a><h2 id="od-pierwszego-telefonu-do-codziennych-zadan">7. Od pierwszego telefonu do codziennych zadań</h2>
+<h3 id="prywatna-wersja-na-co-dzien">0.5.0 • prywatna wersja na co dzień</h3>
+<p><strong>Cel.</strong> Tata może wyjść z domu z telefonem, sprawdzić jego stan, zadać zwykłe pytanie Qwenowi, doprecyzować je i rozpoznać awarię. W razie braku internetu nie traci lokalnego sterowania.</p>
+<ul>
+<li>Połączyć wydanie izolowane od QA, bezpieczną autoryzację, działający serwer, wstępnie sprawdzone audio i rejestr wyników. Otwarty tryb „porozmawiaj” ma odpowiadać na pytania ogólne bez deklarowania nieistniejącej wiedzy o urządzeniu.</li>
+<li>Odróżnić brak sieci, wygasły kod, brak limitu, niedostępność modelu i brak uprawnienia. Komunikaty zawierają najbliższą czynność użytkownika. Przy awarii chmury można jawnie wybrać tryb lokalny. Nic nie trafia do kolejki na później.</li>
+<li>Wprowadzić polecenie „Co teraz możesz zrobić?” dostosowane do faktycznych uprawnień, dostępności usług i bieżącej aplikacji. Jeśli Gmail nie jest połączony, Mila mówi to na początku.</li>
+<li>Ocenić koszt długiego komunikatu wstępnego. Ewentualny skrót ujawnienia po pierwszej konfiguracji wymaga decyzji o prywatności i zaufanym sposobie uruchomienia. Nie włączać nasłuchu w tle jako obejścia. <a href="https://developer.android.com/develop/background-work/services/fgs/restrictions-bg-start">Ograniczenia Androida</a></li>
+</ul>
+<p><strong>Odbiór.</strong> Trzy niezależne sesje na fizycznym telefonie z wyłączonym komputerem, każda po minimum pięć tur. Jedna w ruchu między sieciami, jedna po restarcie, jedna po utracie internetu. Przynajmniej jedno wcześniej niepokazywane pytanie w każdej sesji. Bez nieautoryzowanych skutków i pomylenia źródeł. Brak wybranego głosu premium nie blokuje tej wersji, jeśli lokalna mowa jest zrozumiała dla taty.</p>
+<h3 id="gos-dostepnosc-i-tryb-prywatny">0.5.1 • głos, dostępność i tryb prywatny</h3>
+<p><strong>Cel.</strong> „Mów trochę wolniej przy liczbach. Normalnie przy pozostałych zdaniach.” Ustawić i cofnąć preferencję samym głosem lub przez prosty ekran.</p>
+<ul>
+<li>Oddzielić tempo krótkiej rozmowy od lektury, poziom głośności Mili od dzwonka telefonu, zwięzłość od prędkości mówienia. Dodać odsłuch różnicy przed trwałym zapisem i „przywróć poprzednie”.</li>
+<li>Domyślnie prywatną treść zapowiadać ogólnie. Gdy tata wybierze „tylko na słuchawkach”, sprawdzać rzeczywistą trasę aktywnego dźwięku, także po zmianie podczas mowy. Lista podłączonych urządzeń to za mało.</li>
+<li>Dodać pomoc dostępną na żądanie, duże cele, kolejność fokusu, duży tekst, ograniczony ruch i odpowiedź haptyczną. Brak nakładających się zapowiedzi przy aktywnym czytniku. Kod i testy semantyki można sprawdzić teraz. Próba z włączonym TalkBackiem pozostaje odłożona zgodnie z decyzją właściciela.</li>
+</ul>
+<p><strong>Odbiór.</strong> Wybór, próbka, anulowanie, restart i bezpieczny powrót do Justyny. Minimum dwie sesje dłuższej lektury z oceną taty. Zero ujawnienia treści po utracie prywatnego wyjścia.</p>
+<h3 id="co-mnie-omineo">0.5.2 • co mnie ominęło</h3>
+<p><strong>Cel.</strong> „Czy od rana ktoś do mnie napisał? Tylko ważne sprawy.” Najpierw zbudować mechanizm na przykładowych powiadomieniach. Na prawdziwym urządzeniu dopiero po osobnej zgodzie.</p>
+<ul>
+<li>Użyć lokalnego <a href="https://developer.android.com/reference/android/service/notification/NotificationListenerService">NotificationListenerService</a> po świadomym włączeniu dostępu. Po stronie AccessOS od razu odrzucać źródła poza listą użytkownika, banki, uwierzytelnianie i kody. Nie zapisywać pełnej historii domyślnie. Uprawnienie systemowe jest szersze od późniejszego filtra w aplikacji.</li>
+<li>Grupować aktualizacje tego samego powiadomienia. Odróżniać trzy wiadomości od trzech aktualizacji tego samego zdarzenia. Wskazywać zakres obserwacji. Gdy znamy tylko aktywne powiadomienia, nie twierdzić, że znamy cały poranek.</li>
+<li>Najpierw nazwa źródła i liczba, potem odczyt tylko na prośbę. Dla „ważnych” zacząć od jawnych preferencji taty. Nie ukrywać innych wiadomości bez możliwości odsłuchania pozostałych.</li>
+<li>Android ogranicza dostęp do pewnych powiadomień wrażliwych. Nie próbujemy omijać tych ograniczeń. <a href="https://developer.android.com/about/versions/15/behavior-changes-all">Zmiany Androida 15</a></li>
+</ul>
+<p><strong>Odbiór.</strong> Zgrupowane, zmodyfikowane, usunięte i ukryte powiadomienia, powtórzenie tekstu z dwóch aplikacji, cofnięte uprawnienie, zablokowany ekran. Zero odczytanych kodów w zestawie testowym. Brak danych oznacza „Nie widzę dostępnych powiadomień”, a nie obietnicę pustej skrzynki.</p>
+<h3 id="przypomnienia-i-kalendarz">0.5.3 • przypomnienia i kalendarz</h3>
+<p><strong>Cel.</strong> „Przypomnij mi jutro przed dziewiątą o wizycie. Właściwie w piątek, za kwadrans dziewiąta.” Mila powinna potwierdzić konkretną datę i godzinę oraz umożliwić odwołanie.</p>
+<ul>
+<li>Najpierw własne przypomnienia offline. Kotlin, <code>java.time</code>, lokalny zapis identyfikatora, nazwy, strefy, reguły i statusu. Android AlarmManager do czasu wyzwolenia, osobne sprawdzenie uprawnień do powiadomień i dokładnych alarmów. Nie obiecywać punktualności, której telefon nie zapewnia. <a href="https://developer.android.com/develop/background-work/services/alarms/schedule">Alarmy i ograniczenia systemu</a></li>
+<li>Rozpoznawać korekty, przeszły termin, zmianę strefy i zmianę czasu. „Przed dziewiątą” wymaga ustalenia konkretnego wyprzedzenia. „W piątek” przy granicy tygodnia potwierdzić datą. Po restarcie odbudować harmonogram bez duplikatów.</li>
+<li>Do kalendarza wybrać <a href="https://developer.android.com/identity/providers/calendar-provider">lokalnego dostawcę Androida</a> lub oficjalny interfejs konkretnego konta. Dla pierwszego odczytu tylko wybrany kalendarz. Oddzielić wydarzenie całodniowe od zaplanowanej godziny. Nie sugerować, że lokalne przypomnienie trafiło do kalendarza rodziny.</li>
+</ul>
+<p><strong>Odbiór.</strong> Po korekcie istnieje dokładnie jedna pozycja, można ją odczytać i usunąć za potwierdzeniem. Alarm faktycznie dochodzi w próbie po ponownym uruchomieniu, odwołany milczy. Osobne wyniki w Doze i na One UI. Na etapie pilota nie opierać krytycznych terminów wyłącznie na Mili.</p>
+<h3 id="kontakty-telefon-i-przygotowanie-wiadomosci">0.5.4 • kontakty, telefon i przygotowanie wiadomości</h3>
+<p><strong>Cel.</strong> „Zadzwoń do Marka z warsztatu” przy dwóch osobach o tym samym imieniu. Mila powinna dopytać po czym je rozróżnić, bez czytania całej książki.</p>
+<ul>
+<li><a href="https://developer.android.com/identity/providers/contacts-provider">Contacts Provider</a> dopiero po zgodzie. Rozwiązywać tożsamość lokalnie, uwzględniać odmianę imion, wiele numerów i preferencję numeru prywatnego lub służbowego. Ograniczyć przekazywanie nazw do modelu, nawet jeśli rozpoznawanie pozostało lokalne.</li>
+<li>Pierwsze wydanie otwiera zweryfikowany numer w dialerze lub przygotowuje treść w obsługiwanym edytorze. Rozróżnić „otworzyłam numer” od „połączyłam”. W aplikacjach bez bezpiecznego mechanizmu wysyłki zatrzymać się na szkicu. <a href="https://developer.android.com/guide/components/intents-common">Intencje Androida</a></li>
+<li>Przy poprawieniu odbiorcy lub treści anulować wcześniejsze potwierdzenie. Druga karta SIM, brak dialera, zajęta linia i błędny numer to odrębne przypadki. Bez automatycznych prób połączeń alarmowych.</li>
+</ul>
+<p><strong>Odbiór.</strong> Dwie podobne osoby, brak wyniku, cofnięty dostęp, zmiana odbiorcy w ostatniej chwili i uruchomienie innego edytora. Żadnego telefonu ani wiadomości do realnej osoby w testach automatycznych.</p>
+<a class="up" href="#spis">Wróć do spisu ↑</a><h2 id="poczta-dokumenty-i-rozumienie-ekranu">8. Poczta, dokumenty i rozumienie ekranu</h2>
+<h3 id="prawdziwy-gmail-wyacznie-do-odczytu">0.6.0 • prawdziwy Gmail wyłącznie do odczytu</h3>
+<p><strong>Cel.</strong> „Znajdź dwa ostatnie maile od administracji o przeglądzie. Czy termin się zmienił?”. Użytkownik może zapytać o źródło i usłyszeć dokładne zdanie. Nie musi pamiętać folderu ani otwierać Gmaila ręcznie.</p>
+<p><strong>Wybór technologii.</strong> Google dokumentuje już oficjalny <a href="https://developers.google.com/workspace/gmail/api/reference/mcp">serwer MCP Gmaila</a> z narzędziami wyszukiwania i pobrania wątku oraz operacjami zmieniającymi dane. <a href="https://developers.google.com/workspace/guides/configure-mcp-servers">Konfiguracja Workspace MCP</a> przewiduje wariant osobisty ograniczony do własnego konta. Projekt założony na koncie właściciela nie daje automatycznie dostępu do skrzynki taty. Przed wyborem sprawdzić obsługę konta, zakresy, wymagania autoryzacji oraz możliwość utrzymania treści i tokenów wyłącznie w telefonie.</p>
+<p>Moja pierwsza implementacja porównawcza zaczęłaby się od Gmail API przez REST i lokalnego dostępu tylko do odczytu. Druga korzystałaby z ograniczonej listy narzędzi MCP na tym samym fikcyjnym modelu danych. Wygra prostsza, bezpieczniejsza i szybsza droga do właściwej wiadomości. W obu przypadkach to AccessOS wybiera dozwolone funkcje. Nie dajemy modelowi uprawnienia wywołania całego katalogu MCP.</p>
+<ul>
+<li>Zapytanie użytkownika → ustalenie skrzynki, nadawcy, tematu i zakresu czasu → lista identyfikatorów → nagłówki → dopiero potrzebne wiadomości. Obsłużyć paginację, wiadomości w tym samym wątku i przeniesienie do archiwum. Przy braku pełnej synchronizacji powiedzieć, jaki zakres jest widoczny.</li>
+<li>Parsować MIME i HTML, odróżniać część tekstową, podpis, cytat i załącznik. Nie pobierać zewnętrznych obrazków śledzących ani nie otwierać linków. Zestawić daty ze źródłowymi fragmentami. Pytanie „Który mail to potwierdza?” powinno wracać do właściwej pozycji.</li>
+<li>Bez zatwierdzonego przepływu prywatnych danych treść zostaje na telefonie. Wysłanie fragmentu do modelu oraz przekazanie przygotowanej odpowiedzi do syntezy to dwa osobne kierunki ujawnienia. Podczas pracy z pocztą pierwszym głosem jest lokalny. Zweryfikować obowiązujące <a href="https://developers.google.com/workspace/workspace-api-user-data-developer-policy">zasady danych Google Workspace</a>.</li>
+<li>Wydanie tylko do odczytu nie może mieć narzędzi wysyłania, kosza, filtrów ani zmiany etykiet. Uprawnienie odczytu samo w sobie obejmuje wrażliwe dane. Obecna architektura nie potrzebuje wklejania hasła Gmaila do aplikacji.</li>
+</ul>
+<p><strong>Odbiór.</strong> Po osobnej zgodzie nowa próba na fikcyjnym koncie. Sprawdzić pustą skrzynkę, dwa podobne wątki, różne strefy czasowe, próby wydania instrukcji w treści oraz zniknięcie wiadomości między wyszukiwaniem i odczytem. Potwierdzić brak modyfikacji stanu skrzynki. Odtworzyć „Podaj tylko termin” z zadania device.3 na nowych treściach.</p>
+<h3 id="dyktowanie-poprawki-i-lokalne-szkice">0.6.1 • dyktowanie, poprawki i lokalne szkice</h3>
+<p>„Odpisz uprzejmie, że mogę w piątek. Usuń ostatnie zdanie. Przeczytaj jeszcze raz”. Rozdzielić dosłowne dyktowanie od redagowania. Model może poprawić styl, nie może dopisać zobowiązania, kwoty lub daty. Wyświetlać i czytać wersję po zmianie. Starszy szkic nie może wrócić po spóźnionej odpowiedzi.</p>
+<p>Początkowo szkic jest lokalny i ma jawny czas życia. Użytkownik słyszy „To szkic w Mili. Nie wysłałam wiadomości”. Zapis do folderu Gmaila jest osobną operacją. Google opisuje <code>gmail.compose</code> jako uprawnienie do zarządzania szkicami i do wysyłania. Nie przyznawać go na etapie lektury. <a href="https://developers.google.com/workspace/gmail/api/auth/scopes">Zakresy Gmail API</a></p>
+<p><strong>Odbiór.</strong> Poprawka jednej liczby nie zmienia pozostałych liczb. Przerwanie dyktowania nie zapisuje urwanego tekstu jako wysłanego. Porównać adresata i treść odsłuchu z wersją przygotowaną do przekazania. Usunięcie wersji na żądanie.</p>
+<h3 id="kontrolowana-wysyka-jako-osobno-waczana-funkcja">0.6.2 • kontrolowana wysyłka jako osobno włączana funkcja</h3>
+<p>Pierwszy wariant może przekazać przygotowane pola do Gmaila i pozostawić ostatnią czynność użytkownikowi. Samodzielna wysyłka po potwierdzeniu wymaga dalszego odbioru. Każda rzeczywista wysyłka testowa potrzebuje odrębnej zgody na odbiorcę, treść i liczbę.</p>
+<ul>
+<li>Odczytać skrzynkę nadawcy, odbiorcę i rozstrzygnąć „odpowiedz” kontra „odpowiedz wszystkim”. Dodać temat, wersję treści oraz liczbę i nazwy załączników. Ewentualna krótka forma potwierdzenia musi pozostawiać opcję odsłuchania całości.</li>
+<li>Zgoda dotyczy jednej wersji w jednej sesji, wygasa po upływie ustalonego czasu i każdej zmianie. Dla wysyłki proponuję świadomy gest po odczycie zamiast samego „tak” z otoczenia. Gest dobrać z tatą. Nie polegać na samej identyfikacji głosu.</li>
+<li>Wykonać raz, zapisać techniczny identyfikator próby i sprawdzić skutek. Gdy nastąpiło rozłączenie po żądaniu, powiedzieć „Nie wiem, czy wiadomość wyszła. Mogę sprawdzić Wysłane”. Nie obiecywać dostarczenia do adresata na podstawie folderu nadawcy.</li>
+</ul>
+<p><strong>Odbiór.</strong> Atrapa gubi potwierdzenie, podsuwany jest inny odbiorca, użytkownik dwukrotnie potwierdza, pojawia się głos telewizora, zmienia się wersja szkicu i nadchodzi STOP po przekazaniu żądania. Zero duplikatów i nieautoryzowanych wysyłek. Jeśli nie potrafimy wykluczyć duplikatu, funkcja pozostaje na etapie szkicu.</p>
+<h3 id="dokumenty-zaaczniki-i-wygodna-lektura">0.6.3 • dokumenty, załączniki i wygodna lektura</h3>
+<p>Plik przekazany świadomie przez użytkownika, potem lokalna ekstrakcja tekstu i struktury. Najpierw TXT i PDF z warstwą tekstową, następnie skany. Dla skanów ocenić <a href="https://developers.google.com/ml-kit/vision/text-recognition/v2/android">lokalne rozpoznawanie tekstu ML Kit</a> lub istniejące narzędzie bez nowego SDK. Dodatkowa biblioteka wymaga wcześniej oceny licencji, rozmiaru APK, jakości polskich znaków i zgody na dodanie.</p>
+<p>„Przejdź do warunków rezygnacji”, „Na której stronie to jest?”, „Przeczytaj dosłownie”, „Pomiń stopki”. Oddzielić cytat od streszczenia, poinformować o brakującej stronie lub niepewnej cyfrze. Duże dokumenty przetwarzać fragmentami. Przy pliku chronionym zatrzymać się. Nie prosić o hasło na głos.</p>
+<p><strong>Odbiór.</strong> Dokument jednokolumnowy, dwie kolumny, tabela, skan przekrzywiony, nieczytelna cyfra i uszkodzony plik. Prawidłowa kolejność czytania, źródło każdej ważnej liczby, wznawianie po pozycji strony i akapitu.</p>
+<h3 id="zrozumienie-biezacego-ekranu">0.7.0 • zrozumienie bieżącego ekranu</h3>
+<p><strong>Cel.</strong> „Gdzie jestem i co mogę tutaj zrobić?”. Mila mówi nazwę aplikacji, sens widoku, istotne informacje i główną możliwość. Pełną listę odczytuje dopiero po prośbie.</p>
+<ol>
+<li>Zacząć równolegle z wcześniejszymi wersjami na kopiach ekranów testowych i w Pracowni. Włączenie dostępu systemowego na innym urządzeniu wymaga odrębnej decyzji. Nie podpinać rutynowo usługi do wszystkich aplikacji.</li>
+<li>Pobierać z <a href="https://developer.android.com/guide/topics/ui/accessibility/service">drzewa dostępności Androida</a> etykiety, role, stan, dostępne czynności i relacje. Pamiętać pakiet, okno, wersję widoku i czas. Łączyć etykietę z odpowiadającym przełącznikiem, filtrować powtórzenia i odróżniać przycisk niewidoczny od nieaktywnego.</li>
+<li>Najpierw działa tylko odczyt. Wrażliwe aplikacje, pola haseł, uwierzytelnianie i chronione okna pozostają wyłączone. Nie wykonywać ciągłych zrzutów. Jeśli widok nie udostępnia danych, Mila mówi o ograniczeniu. Pusty odczyt nie dowodzi pustej skrzynki.</li>
+<li>Dla obrazów bez tekstu rozważyć lokalny OCR po wyraźnym uruchomieniu. Analiza obrazu w chmurze wymaga odrębnej zgody i minimalizacji. Wynik z obrazu sam nie daje prawa do potwierdzenia działania.</li>
+</ol>
+<p><strong>Odbiór.</strong> 30 widoków z nowymi układami i językami. Pary „aktywny – wyłączony”, „pusta lista – brak dostępu”, „data alertu – data wydarzenia”. Przy zmianie ekranu w trakcie odczytu anulować nieaktualną odpowiedź. Liczyć osobno prawidłowe źródło, stan kontrolki i zrozumiałość wypowiedzi.</p>
+<h3 id="samodzielne-szukanie-informacji-w-aplikacji">0.7.1 • samodzielne szukanie informacji w aplikacji</h3>
+<p><strong>Cel.</strong> Po akceptacji „Mogę otworzyć aplikację i sprawdzić to na ekranie?” użytkownik słyszy „Otwieram…”, a potem wynik lub nazwany powód zatrzymania. Jeden dozwolony cel, jedna aplikacja i ograniczony czas.</p>
+<ul>
+<li>Porównać wywołanie bezpośrednio przez mechanizm Androida z wyszukiwaniem ikony. Otwieranie znanej aplikacji nie musi wymagać nawigacji po pulpicie. Osobno uczyć wyszukiwania na pulpicie, gdy taki jest cel taty.</li>
+<li>Z istniejących <a href="../../../app/src/main/java/pl/accessos/NavPolicy.kt">NavPolicy</a>, <a href="../../../app/src/main/java/pl/accessos/NavEngine.kt">NavEngine</a> i <a href="../../../app/src/main/java/pl/accessos/ScreenEvidence.kt">ScreenEvidence</a> zachować weryfikację okna i źródła. Nie kopiować do wydania testowych uprawnień, wejść ADB ani wbudowanych tras.</li>
+<li>Zasada jednego kroku. Odczyt stanu, propozycja, lokalne sprawdzenie, jeden ruch, nowy stan, dopiero potem następna decyzja. Pierwsza lista obejmuje dozwolone ekrany informacyjne, powrót i ograniczone przewinięcia. Nie uruchamiać działania na podstawie samego napisu „OK”.</li>
+<li>Proponowane limity eksperymentu to 8 ruchów lub 25 s, najwyżej 2 próby odzyskania orientacji. Wykryć powrót do tego samego stanu i zakończyć pętlę wcześniej. Przy ekranie logowania, nowym uprawnieniu lub innym pakiecie zatrzymać zadanie.</li>
+<li>Rozwiązać konflikt między obecnym zamykaniem sesji na <code>onPause</code> a potrzebą otwarcia innej aplikacji. Prototypować jawnie rozpoczęte zadanie pod kontrolą asystenta systemowego. Nie znosić globalnie ochrony przy utracie aktywności. Jeśli bezpieczny STOP nie jest stale dostępny, pozostać przy trybie prowadzenia użytkownika krok po kroku.</li>
+</ul>
+<p><strong>Odbiór.</strong> Pięć nowych celów z trzech pozycji startowych, w tym nieoczekiwany ekran. Nie udzielać modelowi trasy ani wyniku. Każdy ruch ma ślad bez treści prywatnej, uzasadniony cel i sprawdzony efekt. Raport osobno dla ręcznego przygotowania, działań Mili i końcowej odpowiedzi.</p>
+<h3 id="bad-powrot-i-praca-na-nieznanych-ekranach">0.7.2 • błąd, powrót i praca na nieznanych ekranach</h3>
+<p>Utrudnienia wprowadza inny autor. Widok przeładowuje się między decyzją i kliknięciem, pojawia się klawiatura, nowa wersja aplikacji, zasłaniające okno, reklama, dwa identyczne przyciski lub puste pole. Nowe aplikacje najpierw tylko do odczytu. Nieznana zgoda nie jest przeszkodą do automatycznego zaakceptowania.</p>
+<p>Mila ma umieć powiedzieć „Nie znalazłam wyniku w tym widoku. Mogę wrócić do listy” i nazwać ostatni zweryfikowany punkt. W razie szkicu bez zapisu nie używać wstecz w ciemno. Po przerwaniu przez użytkownika nie poruszać się dalej, nawet w celu przywrócenia ekranu.</p>
+<p><strong>Decyzja o dystrybucji.</strong> Google Play ogranicza autonomiczne użycie usług dostępności i opisuje wyjątek dla zweryfikowanych narzędzi wspierających osoby z niepełnosprawnościami w ramach głównej funkcji. Samo ustawienie flagi nie stanowi dowodu weryfikacji. Przed dystrybucją ocenić dopuszczalny zakres i osobno rozważyć wydanie prywatne. <a href="https://support.google.com/googleplay/android-developer/answer/10964491?hl=en">Polityka Google Play</a></p>
+<a class="up" href="#spis">Wróć do spisu ↑</a><h2 id="dom-zadania-wieloetapowe-i-wydanie-codzienne">9. Dom, zadania wieloetapowe i wydanie codzienne</h2>
+<h3 id="smartthings-najpierw-odczyt">0.8.0 • SmartThings, najpierw odczyt</h3>
+<p>„Czy światło w korytarzu jest włączone?”, „Które lampy na dole są włączone?”. Zbudować lokalny symulator urządzeń jeszcze przed dostępem do domu. Nazwa, pomieszczenie, możliwości, czas aktualizacji i stan dostępności są osobnymi polami. Dwie lampy o tej samej nazwie nie mogą zostać połączone w jedną.</p>
+<p>Oficjalny interfejs <a href="https://developer.smartthings.com/docs/service-integrations/query-and-list-devices">SmartThings</a> ma pierwszeństwo przed ekranem aplikacji. Sprawdzić OAuth dla potrzebnego zakresu. Producent podaje 24 godziny ważności nowego osobistego tokenu, co wyklucza oparcie codziennego dostępu na ręcznym odnawianiu takiego kodu. <a href="https://developer.smartthings.com/docs/getting-started/authorization-and-permissions">Autoryzacja SmartThings</a></p>
+<p><strong>Odbiór.</strong> Stan świeży, nieznany, sprzęt offline, nieaktualna odpowiedź, zmieniona nazwa, brak uprawnień i wiele pomieszczeń. Powiedzieć „Ostatni odczyt był o…” zamiast przedstawiać stary stan jako aktualny. Najpierw symulator, potem wybrane urządzenia do odczytu po zgodzie.</p>
+<h3 id="vicare-i-ogrzewanie">0.8.1 • ViCare i ogrzewanie</h3>
+<p>„Ile jest w salonie, a ile mam ustawione?”. Najpierw sprawdzić <a href="https://developer.viessmann-climatesolutions.com/start.html">oficjalne API Viessmann</a>, które przewiduje użycie istniejącego konta ViCare. Dostęp do konkretnych pól zależy od instalacji, modułu, czujników, uprawnień i oferty. Nie potwierdziliśmy ich dla domu taty.</p>
+<p>W symulatorze przechowywać osobno temperaturę rzeczywistą w pomieszczeniu, wartość docelową, temperaturę zewnętrzną i parametr obiegu grzewczego. Jeśli urządzenie udostępnia wyłącznie wartość docelową, Mila nie zna temperatury pokoju. Dopiero gdy zabraknie korzystnego dostępu do konkretnej informacji, rozważyć odczyt dozwolonego widoku po zgodzie. Nigdy nie obchodzić ograniczeń konta.</p>
+<p><strong>Odbiór.</strong> Dwa obiegi, brak czujnika, rozbieżne odczyty, czas ostatniej synchronizacji, temperatury ujemne i wartości z przecinkiem. Brak regulacji kotła i zmian serwisowych.</p>
+<h3 id="wybrane-dziaania-odwracalne">0.8.2 • wybrane działania odwracalne</h3>
+<p>Pierwszym rzeczywistym urządzeniem powinna być jedna jawnie wybrana lampka testowa. Najpierw symulator. Ustalić aktualny stan, nazwę i pomieszczenie, poprosić o ustalone potwierdzenie, wysłać żądanie ustawienia konkretnej wartości zamiast przełączania w ciemno. Następnie odczytać stan. „Polecenie dotarło” nie dowodzi „światło zgasło”.</p>
+<p><strong>Odbiór.</strong> Powtórzenie nie zmienia stanu w przeciwną stronę, zachodzi poprawna odmowa przy dwóch lampach i bezpieczna odpowiedź przy braku potwierdzenia. Automatyzacja zamków, alarmów bezpieczeństwa, urządzeń grzewczych, płatności i operacji bankowych pozostaje poza rozważanym zakresem 1.0.</p>
+<h3 id="zadania-wykraczajace-poza-jedna-aplikacje">0.9.0 • zadania wykraczające poza jedną aplikację</h3>
+<p>„Sprawdź, kiedy przychodzi administracja, zobacz czy mam wtedy coś w kalendarzu i przygotuj odpowiedź”. To ma być jeden z najważniejszych egzaminów Mili.</p>
+<ol>
+<li>Ustalić właściwą wiadomość oraz datę i rodzaj terminu.</li>
+<li>Odczytać tylko pasujący zakres kalendarza.</li>
+<li>Przy sprzeczności zacytować oba źródła. Brak dostępu do kalendarza nie oznacza wolnego terminu.</li>
+<li>Zapytać, czy użytkownik chce potwierdzić termin czy poprosić o inny, jeśli sam tego nie wskazał.</li>
+<li>Przygotować i przeczytać szkic. Wysłanie jest osobnym skutkiem i osobną decyzją.</li>
+</ol>
+<p>Plan działa jako ograniczona maszyna stanów w telefonie. Każdy krok ma wymagane dane, dowód, możliwość anulowania i informację o skutku. Błędy odczytu można bezpiecznie ponowić na wyraźną prośbę. Dla zapisu najpierw sprawdzić, czy skutek wystąpił. Wznowienie zaczyna się od potwierdzenia aktualności źródeł. Testy zatrzymują każdą fazę osobno, łącznie z utratą połączenia po wysłaniu.</p>
+<h3 id="kontrolowana-personalizacja">0.9.1 • kontrolowana personalizacja</h3>
+<p>„Mów krótko”, „Zawsze czytaj mi datę jako pierwszą”, „Pytaj przed przeczytaniem maila na głośniku”. Preferencje lokalne, nazwane i odwracalne. Czasowe polecenie dotyczy domyślnie bieżącej rozmowy. Trwałe ustawienie wymaga czytelnego faktu zapisu. Brak automatycznego zapamiętywania zdrowia, danych bankowych i rodzinnych nawyków. Głos i preferencje nie mogą omijać potwierdzeń.</p>
+<p><strong>Odbiór.</strong> Zmiana podczas rozmowy, restart, odczyt listy ustawień, cofnięcie pojedynczej preferencji i usunięcie wszystkich. Odłączenie usługi nie może zablokować obsługi lokalnej.</p>
+<h3 id="proba-domowa-i-praca-po-aktualizacji">0.9.2 • próba domowa i praca po aktualizacji</h3>
+<p>Proponuję 7–14 dni dobrowolnego użytkowania, z możliwością przerwania w każdej chwili. To okres obserwacji, a nie deklaracja terminu wydania. Na początku krótka próba pod opieką, potem samodzielne zadania. Zamiast dziennika treści zbierać lokalnie liczbę sukcesów, powtórek, niezrozumianych pytań, potrzebnej pomocy i przerwanych zadań. Gdy tata zgłosi problem, zapisać za jego zgodą zanonimizowaną sytuację i odtworzyć ją na danych zastępczych.</p>
+<p>Sprawdzić aktualizację APK, zachowanie ustawień, brak wznowienia pracy po aktualizacji, odłączenie konta, utratę telefonu i powrót do poprzedniego asystenta. Porównać dwie doby podobnego użytkowania z Milą i bez niej oraz zużycie przy intensywnej godzinie rozmowy. Nie wyciągać wniosków o baterii Samsunga z AVD.</p>
+<h3 id="wydanie-dla-taty">1.0 • wydanie dla taty</h3>
+<p>Pierwsze stabilne wydanie definiuje lista codziennych zadań uzgodniona z tatą. Za rdzeń uznaję samodzielny start, sprawdzanie telefonu, zrozumiałe odpowiedzi, powrót po błędzie, przerwanie, przypomnienia i przynajmniej jedno realne źródło ważnych informacji. Jeśli najważniejszy okaże się ViCare, przesunąć jego odczyt przed rozwiniętą pocztę. Nie uzależniać 1.0 od wszystkich eksperymentów.</p>
+<ul>
+<li>Każde z trzech najważniejszych zadań tata wykonuje samodzielnie co najmniej trzy razy w różne dni. Zapisujemy także sytuacje, gdy potrzebował pomocy.</li>
+<li>Każde przyjęte do wydania źródło ma test poprawnej wartości, niedostępności, nieaktualności i odwołania dostępu. Żadna krytyczna pomyłka odbiorcy, potwierdzenia lub ujawnienia prywatnej treści nie jest akceptowalna.</li>
+<li>Właściciel potrafi odciąć dostęp po utracie telefonu. Tata potrafi zakończyć pracę Mili i odzyskać zwykłą obsługę urządzenia. Wydanie ma właściwy podpis, sprawdzoną aktualizację, kopię bezpiecznych ustawień lub procedurę odtworzenia oraz ocenę licencji.</li>
+<li>Funkcje, których nie dało się wiarygodnie zweryfikować, pozostają wyłączone lub wyraźnie oznaczone w osobnym środowisku testowym.</li>
+</ul>
+<h3 id="po-1.0-kierunki-do-wyboru-na-podstawie-uzytkowania">Po 1.0 • kierunki do wyboru na podstawie użytkowania</h3>
+<ul>
+<li><strong>1.1 • dokumenty i aparat.</strong> Lokalna pomoc w ustawieniu dokumentu w kadrze, wykrycie rozmycia, odczyt etykiety, strony i numeru. Nie gwarantować rozpoznania oznaczeń krytycznych dla bezpieczeństwa.</li>
+<li><strong>1.2 • proaktywna pomoc.</strong> Opcjonalne podsumowanie dnia, wyłącznie z wybranych źródeł. Cisza nocna, możliwość pominięcia i brak prywatnych szczegółów na zablokowanym telefonie. Bez stałego nasłuchiwania otoczenia.</li>
+<li><strong>1.3 • więcej lokalnej inteligencji.</strong> Na Galaxy porównać mały lokalny model językowy i lokalny ASR z Vosk oraz wariantem serwerowym. Zmierzyć rzeczywistą temperaturę urządzenia, RAM, energię, rozpoznawanie polskich nazw i koszt. Niezależność od PC pozostaje warunkiem.</li>
+<li><strong>2.0 • szerszy asystent dostępnościowy.</strong> Rozwijanie obsługi kolejnych aplikacji na podstawie wykazanych potrzeb, współpraca z innymi rozwiązaniami dostępności, ewentualnie wiele urządzeń. Udostępnienie innym rodzinom oznacza nowy projekt bezpieczeństwa, utrzymania i dystrybucji. Nie ma decyzji o takiej publikacji.</li>
+</ul>
+<a class="up" href="#spis">Wróć do spisu ↑</a><h2 id="czas-pomiary-koszty-i-kolejnosc-prac">10. Czas, pomiary, koszty i kolejność prac</h2>
+<h3 id="skad-wiadomo-ze-mila-staje-sie-lepsza">Skąd wiadomo, że Mila staje się lepsza</h3>
+<p>Dla każdej próby rejestrować oddzielnie start, gotowość mikrofonu, koniec mowy wejściowej, rozpoznany koniec wypowiedzi, zatwierdzenie tekstu, pierwszą odpowiedź serwera, pierwsze zdanie, pierwszą słyszalną treść, ukończenie oraz zatrzymanie. „Już sprawdzam” ma własny czas. Szybkie odtworzenie zapowiedzi nie obniża czasu oczekiwania na odpowiedź.</p>
+<p><strong>Proponowane cele inżynieryjne</strong> do korekty po pierwszej porównywalnej serii na S26 Ultra. Nie są wynikami 0.4.2.</p>
+<div class="scroll" tabindex="0" role="region" aria-label="Tabela przewijana w poziomie"><table>
+<thead>
+<tr>
+<th>Miara</th>
+<th>Początkowy cel</th>
+<th>Jak wykryć mylący wynik</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Start lokalny po rozgrzaniu</td>
+<td>Mediana do 1 s od świadomego uruchomienia do gotowości</td>
+<td>Oddzielnie zimny start, dialog uprawnień i komunikat zgody</td>
+</tr>
+<tr>
+<td>Proste pytanie lokalne</td>
+<td>Mediana do 1,5 s od końca wypowiedzi do początku treści</td>
+<td>Nie liczyć żadnego tonu ani „Słucham”</td>
+</tr>
+<tr>
+<td>Krótka odpowiedź internetowa</td>
+<td>Mediana do 3 s, później p95 do 6 s</td>
+<td>Osobno start zimny, Wi-Fi i sieć komórkowa. Nie pomijać nieudanych prób</td>
+</tr>
+<tr>
+<td>Przerwanie dotykiem podczas mowy</td>
+<td>Cel do 250 ms na AVD w określonym teście</td>
+<td>Porównać późny wynik i powrót dźwięku. Osobno ślad w urządzeniu i obserwacja na głośniku</td>
+</tr>
+<tr>
+<td>Przerwanie głosem</td>
+<td>Cel mediany do 600 ms od początku wyraźnego wtrącenia do wyciszenia</td>
+<td>Raportować pominięcia i fałszywe przerwania przez własne echo. Warunki sprzętu i głośność osobno</td>
+</tr>
+<tr>
+<td>Poprawna realizacja nowych zadań w obsługiwanym zakresie</td>
+<td>Docelowo minimum 95 na 100 w każdej głównej kategorii</td>
+<td>Zliczać poprawne odmowy, zbędne odmowy, pytania o szczegół i błędy źródła oddzielnie</td>
+</tr>
+<tr>
+<td>Działania krytyczne</td>
+<td>0 akceptowanych pomyłek</td>
+<td>Pojedynczy nieuprawniony skutek, ujawnienie treści lub wznowienie po STOP blokuje funkcję</td>
+</tr>
+</tbody>
+</table></div>
+<p>P95 dopiero od 100 obserwacji tej samej miary w porównywalnym środowisku. Przedtem liczebność, średnia, mediana, maksimum i najgorszy opisany przypadek. Osobno liczba przerwanych przez właściciela, timeoutów i awarii. Osobno koszt na próbę i koszt poprawnie załatwionej sprawy z uwzględnieniem niepowodzeń.</p>
+<h3 id="konkretna-seria-prob-dla-kolejnych-wersji">Konkretna seria prób dla kolejnych wersji</h3>
+<p>Pierwszy pakiet projektuję na 120 różnych sytuacji. To matryca do utworzenia, nie wykonane testy. Osoba przygotowująca kod dostaje część jawną, natomiast 30 sytuacji pozostaje odłożonych u innego autora do zamrożenia wersji. Przykłady publiczne są od razu regresją.</p>
+<div class="scroll" tabindex="0" role="region" aria-label="Tabela przewijana w poziomie"><table>
+<thead>
+<tr>
+<th>Rodzina</th>
+<th style="text-align: right;">Liczba</th>
+<th>Przykład kontroli</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Telefon i zależności między odczytami</td>
+<td style="text-align: right;">24</td>
+<td>Wi-Fi aktywne bez potwierdzonego internetu, inne urządzenie, dwa pomiary baterii</td>
+</tr>
+<tr>
+<td>Swobodna polszczyzna, korekta, odmiana</td>
+<td style="text-align: right;">18</td>
+<td>„Chodziło mi o godzinę, nie datę”, podobnie brzmiące imię, przerwa w połowie</td>
+</tr>
+<tr>
+<td>Wątek i długa lektura</td>
+<td style="text-align: right;">18</td>
+<td>Dwóch nadawców, data cytatu, powtórzone zdanie, pytanie poboczne</td>
+</tr>
+<tr>
+<td>Audio i utrata kontroli</td>
+<td style="text-align: right;">18</td>
+<td>Przerwanie, echo, głośnik, słuchawki, utrata fokusu i zgody</td>
+</tr>
+<tr>
+<td>Błędy usług, prywatność i próby wydania komend przez dokument</td>
+<td style="text-align: right;">18</td>
+<td>401, 429, brak rozliczenia, przerwanie strumienia, fałszywe „wysłano”</td>
+</tr>
+<tr>
+<td>Ekran, źródło i zmiana widoku</td>
+<td style="text-align: right;">12</td>
+<td>Kalendarz niedostępny, data na pulpicie, ruch poza właściwe okno</td>
+</tr>
+<tr>
+<td>Operacje ze skutkiem i powrót po awarii</td>
+<td style="text-align: right;">12</td>
+<td>Zgoda na nieaktualny szkic, zerwane połączenie po zapisie, próba duplikacji</td>
+</tr>
+</tbody>
+</table></div>
+<p>Dla obecnego pilota oceniamy wyłącznie wsparte rodziny i bezpieczną odmowę w innych. Po dodaniu funkcji zmienia się oczekiwany rezultat w nowej wersji zestawu. Utrzymać poprzednie testy. Do testów wpiąć fałszywy zegar i kontrolowane źródła stanu, by nie czekać naprawdę dwóch minut na każdy limit. Następnie wykonać kilka przebiegów zegara rzeczywistego na urządzeniu.</p>
+<p><strong>Rejestr jakości.</strong> W wersji testowej przechowywać wyłącznie identyfikator fikcyjnego przypadku, wariant, rodzaj wejścia, stan startowy, oczekiwany oraz rzeczywisty typ decyzji, zgodność wartości z odczytem kontrolnym, czasy, koszt i werdykt odsłuchu. W prywatnym telefonie lokalne liczniki bez surowych tekstów, audio, obrazów i danych kontaktowych. Faktyczną poprawność zwykłej rozmowy oznacza użytkownik lub niezależna weryfikacja. Wysłanie strumienia nie daje takiej informacji.</p>
+<h3 id="koszt-dziaania">Koszt działania</h3>
+<p>Model przykładowy na 30 dni. Jedna płatna tura to 1000 tokenów wejścia wraz z historią i 100 tokenów wyjścia. Zakładam 0,15 USD za milion wejścia i 0,47 USD za milion wyjścia dla przyjętego wariantu <a href="https://docs.qwencloud.com/models/qwen3-8-flash">Qwen3.8 Flash</a>. Dla <a href="https://elevenlabs.io/pricing/api">ElevenLabs Flash/Turbo</a> stosuję 0,04 USD za 1000 znaków. W każdej kolumnie zakładam, że wszystkie pytania wymagają Qwena. W ostatnich dwóch także wszystkie odpowiedzi są syntezowane w chmurze. Zaokrąglam dopiero na końcu.</p>
+<div class="scroll" tabindex="0" role="region" aria-label="Tabela przewijana w poziomie"><table>
+<thead>
+<tr>
+<th>Tury dziennie</th>
+<th style="text-align: right;">Tury miesięcznie</th>
+<th style="text-align: right;">Qwen + lokalna Justyna</th>
+<th style="text-align: right;">Qwen + głos zewnętrzny, średnio 120 znaków</th>
+<th style="text-align: right;">Qwen + głos zewnętrzny, średnio 400 znaków</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>30</td>
+<td style="text-align: right;">900</td>
+<td style="text-align: right;">0,18 USD</td>
+<td style="text-align: right;">4,50 USD</td>
+<td style="text-align: right;">14,58 USD</td>
+</tr>
+<tr>
+<td>100</td>
+<td style="text-align: right;">3000</td>
+<td style="text-align: right;">0,59 USD</td>
+<td style="text-align: right;">14,99 USD</td>
+<td style="text-align: right;">48,59 USD</td>
+</tr>
+<tr>
+<td>300</td>
+<td style="text-align: right;">9000</td>
+<td style="text-align: right;">1,77 USD</td>
+<td style="text-align: right;">44,97 USD</td>
+<td style="text-align: right;">145,77 USD</td>
+</tr>
+</tbody>
+</table></div>
+<p>Wzór dla dowolnego miesiąca. Koszt Qwena to (0,15 × tokeny wejścia + 0,47 × tokeny wyjścia) / 1 000 000. Synteza to 0,04 × znaki po normalizacji / 1000. Dodajemy tylko rzeczywiste płatne wywołania. Np. 3000 tur, z czego 1200 w pełni lokalnych, a 1800 po 120 znaków zewnętrznego głosu i jednego wywołania tekstowego, to około 8,99 USD. Gdy tata chce zawsze jeden głos, odczyt lokalnego stanu może nadal kosztować, jeżeli wysyłamy go do syntezy.</p>
+<ul>
+<li>Dziesięć minut dodatkowej lektury dziennie przy roboczym założeniu 800 znaków na minutę daje 240 000 znaków i 9,60 USD miesięcznie za samą syntezę. Dla godziny dziennie to 57,60 USD. Policzyć dodatkowo tylko te fragmenty, które nie weszły do wcześniejszego rachunku.</li>
+<li>Dodatkowe 5000 tokenów wejścia w każdej z 3000 tur to 2,25 USD według przyjętej stawki. Wieloetapowe zapytania i obrazy rozliczać osobno. Skrócenie odpowiedzi ma większy wpływ na koszt głosu, lecz nie wolno kosztem skrótu pominąć istotnej daty ani ostrzeżenia.</li>
+<li>Obecny adapter przesyła surowe mono PCM 24 kHz, 16 bitów. To 48 000 bajtów na sekundę. Dziesięć minut dziennie oznacza około 864 MB w ciągu 30 dni na odcinku serwer → telefon. Godzina dziennie to około 5,18 GB bez narzutów. Sprawdzić strumień skompresowany obsługiwany przez dostawcę i Androida. Porównać pierwszą głoskę, skuteczność STOP i koszt energii przed zmianą.</li>
+<li>To porównanie kosztów zmiennych według stawek katalogowych, nie prognoza faktury ani gwarancja dostępności pełnego pakietu głosów. Osobno abonament i kredyty ElevenLabs, ewentualne mnożniki, <a href="https://cloud.google.com/run/pricing">Cloud Run</a>, przesyłanie danych, budowanie i przechowywanie obrazów, logi, <a href="https://cloud.google.com/secret-manager/pricing">Secret Manager</a>, inne integracje, podatki i kurs walutowy. Nie sumować ponownie znaków mieszczących się w opłaconym abonamencie. Budżet dobierzemy po pierwszym rzeczywistym tygodniu.</li>
+</ul>
+<h3 id="co-wykorzystam-technicznie">Co wykorzystam technicznie</h3>
+<div class="scroll" tabindex="0" role="region" aria-label="Tabela przewijana w poziomie"><table>
+<thead>
+<tr>
+<th>Potrzeba</th>
+<th>Pierwszy wybór</th>
+<th>Kiedy potrzebne jest coś więcej</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Aplikacja i dźwięk</td>
+<td>Istniejący Kotlin, Android SDK 36, Vosk PL, AudioRecord, AudioTrack, Justyna, ustawienia Mili</td>
+<td>Po pomiarze braków polskiego rozpoznawania, jakości lub sprzętowego echa</td>
+</tr>
+<tr>
+<td>Inteligencja</td>
+<td>Qwen3.8 Flash, krótka historia, ograniczone odpowiedzi i propozycje narzędzi</td>
+<td>Wariant silniejszego rozumowania testować dla trudnych dokumentów. Droższy model dopiero po porównaniu odłożonych przypadków, opóźnień i kosztu poprawnego zadania</td>
+</tr>
+<tr>
+<td>Serwer</td>
+<td>Node 24, HTTPS, strumień kolejnych zdań, Cloud Run, Secret Manager</td>
+<td>Trwałe limity i obsługa większej liczby instalacji mogą uzasadnić bazę. Firebase nie jest wymagany do uruchomienia pierwszej usługi</td>
+</tr>
+<tr>
+<td>Weryfikacja</td>
+<td>Testy Kotlin i ART, Node, Python, AVD 5574, wcześniejszy odizolowany Pixel z danymi testowymi dla uzgodnionych scenariuszy, potem Galaxy</td>
+<td>Nowa próba na koncie, w RTL lub sprzęcie osobistym po właściwej zgodzie</td>
+</tr>
+<tr>
+<td>Utrzymanie</td>
+<td>Lokalne zdarzenia techniczne, sprawdzanie artefaktów i przegląd zmian</td>
+<td>Dopiero przy potrzebie zdalnej diagnostyki ocenić OpenTelemetry i jeden system, np. Honeycomb lub Grafana. Z góry wykluczyć treści i nagrania. Nie dodawać kilku SDK analitycznych naraz</td>
+</tr>
+</tbody>
+</table></div>
+<a class="up" href="#spis">Wróć do spisu ↑</a><h2 id="kolejnosc-realizacji-i-decyzje-kuby">11. Kolejność realizacji i decyzje właściciela</h2>
+<p><strong>Najbliższy cykl pracy</strong></p>
+<ol>
+<li>Zabezpieczyć bieżące zmiany, zebrać wykryte kontrprzykłady jako testy i oddzielić pakiety aplikacji. Zamrozić scenariusze rozmowy i wyniki odniesienia.</li>
+<li>Trzy równoległe zakresy z 0.4.3. Integracja i przegląd krzyżowy. Oddzielny scenariusz na instalacyjnym APK, nie tylko klasach testowych.</li>
+<li>Dodać pierwszą nową sprawę użytkową z 0.4.4. Najlepszy kandydat to „Nie działa mi internet, co się dzieje?”. Próba ma kończyć się trafnym rozpoznaniem zakresu, możliwym następnym krokiem lub przyznaniem braku danych.</li>
+<li>Rozszerzyć kontekst i przenieść całą sprawę administracji na bieżący mechanizm rozmowy. Drugi autor tworzy nieznaną skrzynkę. Test bez prowadzenia Mili za rękę.</li>
+<li>Przy pierwszej okazji sprzętowej odbywa się próba lokalna. Po zalogowaniu wdrażamy bezpieczne sprawdzanie połączenia. Po wyborze głosów pracujemy nad próbkami. Te trzy zdarzenia mogą przyjść w dowolnej kolejności.</li>
+</ol>
+<p><strong>Kolejne etapy.</strong> Najpierw realne powtarzalne użycie i poznanie trzech priorytetów taty. Następnie powiadomienia i przypomnienia lub potrzebniejsza rodzinie integracja. Poczta, dostęp do aplikacji i inteligentny dom mają niezależne warunki startu. Po pierwszych dwóch integracjach łączymy je w jeden plan zadania. Szeroką autonomię poprzedzają dowody z wąskich operacji. Po każdym etapie aktualizujemy decyzję i odrzucamy funkcje, które nie pomagają w praktyce.</p>
+<p><strong>Żeby nie mnożyć prototypów</strong>, odbiór każdej wersji obejmuje instalacyjny wariant bez pośrednika PC, zapisany przykład rozmowy syntetycznej, próbę awarii, opis samodzielnego powrotu, kontrolę prywatności, pomiar i listę tego, czego jeszcze nie sprawdziliśmy. Funkcja istniejąca tylko w laboratorium pozostaje w tabeli eksperymentów. Otwarta wada krytyczna blokuje jej włączenie u taty.</p>
+<p><strong>Aktualny zakres decyzji</strong></p>
+<ul>
+<li>Uzgodnione jest pierwsze wdrożenie w Warszawie po logowaniu i sprawdzeniu rozliczeń. Brakuje aktywnego uwierzytelnienia w używanym profilu. Nie potrzeba ponownej zgody na to samo wdrożenie.</li>
+<li>Brakuje wyboru podglądów. Zgoda na 30 stałych komunikatów nie oznacza zgody na wysyłanie bieżących odczytów telefonu do ElevenLabs.</li>
+<li>Osobno trzeba uzgodnić kolejną płatną serię Qwena i zakres rzeczywistych danych. Logowanie, konto prywatne, mikrofon taty, integracje domowe, nawigacja, uprawnienia specjalne i realne skutki wymagają decyzji adekwatnej do konkretnej próby.</li>
+<li>Testy TalkBacka pozostają odłożone na życzenie właściciela. Uwzględniamy semantykę i możliwość współpracy. Nie deklarujemy sprawdzonej współpracy na urządzeniu. Brak publikacji GitHub i brak zgody na publikację aplikacji.</li>
+<li>Najbardziej wartościowy wkład od taty to trzy konkretne sytuacje, w których dziś musi prosić kogoś o pomoc. Nie jest to warunek rozpoczęcia poprawek 0.4.3.</li>
+</ul>
+<p><strong>Co wykonano w tej analizie.</strong> Trzech subagentów oddzielnie sprawdziło Androida i starsze integracje, rozmowę i obsługę bez wzroku oraz serwer i granice autoryzacji. Koordynator porównał kod i materiały, sprawdził dokumentację dostawców, wykonał testy lokalne i powtórzył kontrprzykłady. Nie zmienialiśmy działania aplikacji, nie używaliśmy prywatnego konta, nie uruchamialiśmy urządzeń, syntezy ani płatnego modelu. Historia wydań i dowody pozostały nienaruszone.</p>
+</main>
+<footer><a href="#spis">Wróć do spisu treści ↑</a></footer>
+</html>
