@@ -59,10 +59,10 @@ internal fun firstSignal(pcm: ShortArray): Int =
 // A public demo may begin on a speaker. Keep the first known route across
 // all clips in a turn, including synthesis gaps without an AudioTrack.
 internal class TurnRoute {
-    private var expected: Set<Int>? = null
+    @Volatile private var expected: Set<Int>? = null
     val established get() = expected != null
 
-    fun changed(outputs: Set<Int>): Boolean {
+    @Synchronized fun changed(outputs: Set<Int>): Boolean {
         val previous = expected
         if (previous != null) return previous != outputs
         if (outputs.isNotEmpty()) expected = outputs

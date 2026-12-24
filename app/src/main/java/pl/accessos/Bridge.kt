@@ -33,7 +33,9 @@ internal class Bridge private constructor(
 
     companion object {
         fun paired(context: Context): Dialogue? {
-            if (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE == 0) return null
+            if (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE == 0 ||
+                context.checkSelfPermission(android.Manifest.permission.INTERNET) == android.content.pm.PackageManager.PERMISSION_GRANTED)
+                return null
             val file = File(context.filesDir, "accessos.pair")
             if (!file.isFile) return null
             val pairing = runCatching {

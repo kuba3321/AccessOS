@@ -9,8 +9,8 @@ android {
         applicationId = "pl.accessos"
         minSdk = 28
         targetSdk = 36
-        versionCode = 12
-        versionName = "0.4.1"
+        versionCode = 13
+        versionName = "0.4.2"
         manifestPlaceholders["gmailQaEnabled"] = (project.findProperty("gmailQa") == "true").toString()
         val explore = project.findProperty("exploreQa") == "true"
         manifestPlaceholders["exploreQaEnabled"] = explore.toString()
@@ -19,6 +19,27 @@ android {
         testInstrumentationRunner = "pl.accessos.PilotChecks"
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }
+    // Separate no-provider test build, with the same assistant entry points as release.
+    buildTypes {
+        create("pilot") {
+            initWith(getByName("release"))
+            // Private installable pilot only. Never distribute with the local QA signature.
+            isDebuggable = false
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += "release"
+        }
+        create("mobileQa") {
+            initWith(getByName("release"))
+            isDebuggable = true
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += "release"
+        }
+    }
+    sourceSets["pilot"].manifest.srcFile("src/release/AndroidManifest.xml")
+    sourceSets["pilot"].kotlin.directories.add(file("src/release/java").path)
+    sourceSets["mobileQa"].kotlin.directories.add(file("src/release/java").path)
+    if (project.findProperty("testMobile") == "true") testBuildType = "mobileQa"
+    sourceSets["main"].assets.directories.add(rootProject.file(".local/voices042/assets").path)
     sourceSets["main"].assets.directories.add(rootProject.file(".local/models").path)
     // The identical deterministic suites also run on ART inside the isolated test APK.
     sourceSets["androidTest"].kotlin.directories.add(file("src/test/java").path)

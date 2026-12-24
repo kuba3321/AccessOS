@@ -137,14 +137,14 @@ private class AssistantWindow(service: Context) : VoiceInteractionSession(servic
     private var destroyed = false
     private val lock = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            if (intent.action == Intent.ACTION_SCREEN_OFF) dismiss()
+            if (intent.action == Intent.ACTION_SCREEN_OFF || intent.action == android.media.AudioManager.ACTION_AUDIO_BECOMING_NOISY) dismiss()
         }
     }
 
     override fun onCreate() {
         super.onCreate()
         setDisabledShowContext(NO_CONTEXT)
-        val filter = IntentFilter(Intent.ACTION_SCREEN_OFF)
+        val filter = IntentFilter(Intent.ACTION_SCREEN_OFF).apply { addAction(android.media.AudioManager.ACTION_AUDIO_BECOMING_NOISY) }
         if (Build.VERSION.SDK_INT >= 33) context.registerReceiver(lock, filter, Context.RECEIVER_NOT_EXPORTED)
         else context.registerReceiver(lock, filter)
     }

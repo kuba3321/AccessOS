@@ -11,10 +11,12 @@ import org.junit.runner.JUnitCore
 // Installed only on the QA emulator. No debug intents or test commands in the app.
 class PilotChecks : Instrumentation() {
     private lateinit var suites: List<String>
+    private var mobile = false
     private var screenLab: String? = null
 
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
+        mobile = arguments?.getString("mobile") == "yes"
         screenLab = arguments?.getString("screenLab")
         suites = arguments?.getString("suites").orEmpty().split(',')
         start()
@@ -23,6 +25,12 @@ class PilotChecks : Instrumentation() {
     override fun onStart() {
         val report = Bundle()
         val ok = runCatching {
+            if (mobile) {
+                check(targetContext.checkSelfPermission(android.Manifest.permission.INTERNET) ==
+                    PackageManager.PERMISSION_GRANTED)
+                MilaMobileChecks.run(this, report)
+                return@runCatching
+            }
             check(targetContext.checkSelfPermission(android.Manifest.permission.INTERNET) ==
                 PackageManager.PERMISSION_DENIED)
             screenLab?.let {

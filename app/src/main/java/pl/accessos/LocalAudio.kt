@@ -44,53 +44,50 @@ class PolishMic(private val context: Context) : Microphone {
     // AudioRecord.stop must not wait behind native speech recognition.
     private val stopper = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
-    private var current: Capture? = null
+    internal val calls = MilaCallbacks(stopper, { main.post(it) }, { main.removeCallbacksAndMessages(null) })
     private val model by lazy {
         LibVosk.setLogLevel(LogLevel.WARNINGS)
         Model(context.unpack("listen").path)
     }
 
-    override fun cancel() {
-        current?.cancel()
-        current = null
-        main.removeCallbacksAndMessages(null)
-    }
+    // Load only the offline decoder. No AudioRecord or listening permission needed.
+    internal fun prepareModel() { worker.execute { runCatching { model } } }
+
+    override fun cancel() = calls.cancel()
 
     override fun listen(ready: () -> Unit, result: (Heard) -> Unit) = listenInput(null, ready, result)
 
+    internal fun decode(request: Capture, onError: () -> Unit, work: (Recognizer) -> Unit) {
+        worker.execute {
+            if (request.cancelled) return@execute
+            runCatching {
+                Recognizer(model, RATE.toFloat()).use {
+                    if (!request.cancelled) work(it)
+                }
+            }.onFailure { calls.dispatch(request, true, onError) }
+        }
+    }
+
     internal fun listenInput(pcm: ShortArray?, ready: () -> Unit, result: (Heard) -> Unit) {
-        cancel()
-        val request = Capture(stopper)
-        current = request
+        val request = calls.begin()
         main.postDelayed({
-            if (current === request) {
+            if (calls.current(request)) {
                 cancel()
                 result(Heard.Unavailable)
             }
         }, 16_000)
-        worker.execute {
-            if (request.cancelled) return@execute
-            val heard = runCatching {
-                Recognizer(model, RATE.toFloat()).use { recognizer ->
-                    var cursor = 0
-                    if (pcm == null) capture(request, recognizer, ready)
-                    else recognize(request, recognizer, ready) { data, offset ->
-                        val read = minOf(data.size - offset, pcm.size - cursor)
-                        if (read == 0) return@recognize null
-                        Thread.sleep(read * 1000L / RATE)
-                        pcm.copyInto(data, offset, cursor, cursor + read)
-                        cursor += read
-                        read
-                    }
-                }
-            }.getOrElse { Heard.Unavailable }
-            if (request.cancelled) return@execute
-            main.post {
-                if (current !== request) return@post
-                current = null
-                main.removeCallbacksAndMessages(null)
-                result(heard)
+        decode(request, { result(Heard.Unavailable) }) { recognizer ->
+            var cursor = 0
+            val heard = if (pcm == null) capture(request, recognizer, ready)
+            else recognize(request, recognizer, ready) { data, offset ->
+                val read = minOf(data.size - offset, pcm.size - cursor)
+                if (read == 0) return@recognize null
+                Thread.sleep(read * 1000L / RATE)
+                pcm.copyInto(data, offset, cursor, cursor + read)
+                cursor += read
+                read
             }
+            calls.dispatch(request, true) { result(heard) }
         }
     }
 
@@ -139,7 +136,7 @@ class PolishMic(private val context: Context) : Microphone {
                 }
                 if (!started) {
                     started = true
-                    main.post { if (current === request) ready() }
+                    calls.dispatch(request, action = ready)
                 }
                 count += read
                 if (count < chunk.size) continue
@@ -181,6 +178,7 @@ class PolishVoice(private val context: Context) : Voice {
     private val audioManager by lazy { context.getSystemService(AudioManager::class.java) }
     private var deviceListener: AudioDeviceCallback? = null
     private var turnRoute = TurnRoute()
+    internal val currentRoute get() = turnRoute
     var onRouteLost: (() -> Unit)? = null
     private val engine by lazy {
         val base = context.unpack("voice")
@@ -199,6 +197,9 @@ class PolishVoice(private val context: Context) : Voice {
         stopClip()
         endTurn()
     }
+
+    // User interrupted a reply. Keep the original route through the next turn.
+    internal fun interruptClip() = stopClip()
 
     // Prepare the five fixed prompts on the same offline worker as the local
     // welcome. Never invoke synthesis from a running task or an audio callback.

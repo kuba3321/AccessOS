@@ -1,0 +1,108 @@
+package pl.accessos
+
+internal object MilaEndpoint {
+    // The operator enters an exact Cloud Run origin and a single, revocable device credential.
+    private val run = Regex("""https://[a-z0-9][a-z0-9-]{0,62}(?:\.[a-z0-9][a-z0-9-]{0,62}){0,3}\.run\.app""")
+    fun valid(origin: String) = run.matches(origin)
+}
+
+internal class MilaFrame(val type: String, val value: String = "")
+internal class MilaExchange(val user: String, val answer: String)
+
+/** Owned by one foreground window. All operations run on the main looper. */
+internal class MilaSession {
+    private val turns = mutableListOf<MilaExchange>()
+    val history get() = turns.toList()
+    private var epoch = 0L
+    private var closed = false
+    private var question = ""
+    private var chosen: MilaFrame? = null
+    private val parts = mutableListOf<String>()
+    private var done = false
+
+    fun current(id: Long) = !closed && id == epoch && question.isNotEmpty()
+    fun begin(text: String): Long {
+        check(!closed)
+        require(text.isNotBlank() && text.length <= 500)
+        interrupt()
+        question = text
+        return epoch
+    }
+    fun interrupt() {
+        epoch++
+        question = ""
+        chosen = null
+        parts.clear()
+        done = false
+    }
+    fun close() {
+        closed = true
+        interrupt()
+        turns.clear()
+    }
+
+    // Only speech fragments can be presented before a complete, validated response.
+    fun event(id: Long, frame: MilaFrame, voices: List<String>): String? {
+        if (!current(id)) return null
+        require(!done)
+        when (frame.type) {
+            "done" -> {
+                require(chosen != null || parts.isNotEmpty())
+                done = true
+            }
+            "say" -> {
+                val text = frame.value
+                require(chosen == null && text.isNotBlank() && text.length <= 450 &&
+                    !text.any(Char::isISOControl) && parts.size < 4)
+                require(parts.sumOf { it.length + 1 } + text.length <= 900)
+                parts += text
+                return text
+            }
+            else -> {
+                require(chosen == null && parts.isEmpty())
+                when (frame.type) {
+                    "voice" -> require(frame.value in voices && voiceRequest(question) == frame.value)
+                    "read" -> require(permits(question, frame.value))
+                    "end", "refuse" -> require(frame.value.isEmpty())
+                    else -> throw IllegalArgumentException()
+                }
+                chosen = frame
+            }
+        }
+        return null
+    }
+    fun command(id: Long) = if (current(id) && done) chosen else null
+
+    fun played(id: Long): Boolean {
+        if (!current(id) || !done) return false
+        // Never put local tool values or rejected input in the next provider request.
+        val answer = when (chosen?.type) {
+            "read" -> "[" + chosen!!.value + "]"
+            null -> parts.joinToString(" ")
+            else -> null
+        }
+        if (answer != null) {
+            if (turns.size == 6) turns.removeAt(0)
+            turns.add(MilaExchange(question, answer))
+        }
+        interrupt()
+        return true
+    }
+
+    companion object {
+        fun permits(question: String, field: String) = MilaLanguage.permits(question,field)
+
+        private val names = mapOf("ada" to "ada", "adę" to "ada", "ady" to "ada",
+            "ewa" to "ewa", "ewę" to "ewa", "ewy" to "ewa", "iga" to "iga", "igę" to "iga",
+            "igi" to "iga", "ola" to "ola", "olę" to "ola", "oli" to "ola", "zosia" to "zosia",
+            "zosię" to "zosia", "zosi" to "zosia", "lokalny" to "local", "justynę" to "local", "justyny" to "local")
+        fun voiceRequest(question: String): String? {
+            // Do not turn a quoted phrase, question or numbered variant into a command.
+            if (!Regex("""[\p{L} ,]+[.!]?""").matches(question.trim())) return null
+            val q = question.lowercase().replace(Regex("""[^\p{L}]+"""), " ").trim()
+            val request = """(?:(?:proszę )?(?:zmień|wybierz|ustaw|przełącz) (?:mi )?(?:swój )?głos (?:mili )?(?:na )?|(?:nie zmieniaj tempa )?(?:(?:poproszę|proszę) o|chcę) głos )"""
+            val m = Regex("""(?:mila )?$request(\p{L}+)(?: proszę)?""").matchEntire(q)
+            return names[m?.groupValues?.last()]
+        }
+    }
+}

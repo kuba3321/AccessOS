@@ -19,7 +19,9 @@ internal class LivePlanner(private val key: String, private val goal: String) {
 
     companion object {
         fun pairing(context: Context): String? {
-            if (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE == 0) return null
+            if (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE == 0 ||
+                context.checkSelfPermission(android.Manifest.permission.INTERNET) == android.content.pm.PackageManager.PERMISSION_GRANTED)
+                return null
             return runCatching {
                 val file = File(context.filesDir, "assistant.pair")
                 if (file.length() !in 64..68) null else file.readText().trim().takeIf {

@@ -13,18 +13,22 @@ import android.os.SystemClock
 
 private const val PCM = AudioFormat.ENCODING_PCM_16BIT
 
-internal class DuplexRecorder : DuplexInput {
+internal class DuplexRecorder : MilaInput {
     private val recorder = create()
     private var echo: AudioEffect? = null
     private var noise: AudioEffect? = null
+    override val isolated: Boolean
+        get() = runCatching { echo?.enabled == true }.getOrDefault(false)
 
     @SuppressLint("MissingPermission") // The activity requests RECORD_AUDIO before starting the session.
     private fun create(): AudioRecord {
         val mono = AudioFormat.CHANNEL_IN_MONO
         val minimum = AudioRecord.getMinBufferSize(INPUT_RATE, mono, PCM)
         check(minimum > 0)
-        return AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, INPUT_RATE, mono, PCM,
-            maxOf(minimum, INPUT_RATE * 2 / 5))
+        val source = if (AcousticEchoCanceler.isAvailable()) MediaRecorder.AudioSource.VOICE_COMMUNICATION
+            else MediaRecorder.AudioSource.VOICE_RECOGNITION
+        return AudioRecord(source, INPUT_RATE, mono, PCM,
+            maxOf(minimum, INPUT_RATE))
     }
 
     override fun start() {
@@ -53,8 +57,12 @@ internal class DuplexRecorder : DuplexInput {
         return count
     }
 
-    override fun close() {
+    override fun halt() {
         runCatching { recorder.stop() }
+    }
+
+    override fun close() {
+        halt()
         runCatching { echo?.release() }
         runCatching { noise?.release() }
         recorder.release()

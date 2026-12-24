@@ -3,6 +3,7 @@ package pl.accessos
 import android.Manifest.permission.RECORD_AUDIO
 import android.app.AlertDialog
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Canvas
@@ -47,6 +48,8 @@ class HomeView @JvmOverloads constructor(
     private fun text(value: String, size: Int, color: Int = Ice.white, strong: Boolean = false) =
         context.type(value, size, color, strong)
 
+    internal val mobile = source == null && context is MainActivity && context !is PracticeActivity &&
+        context.checkSelfPermission(android.Manifest.permission.INTERNET) == PackageManager.PERMISSION_GRANTED
     private val screenWidth = resources.configuration.screenWidthDp
     private val screenHeight = resources.configuration.screenHeightDp
     private val lowLandscape = screenWidth > screenHeight && screenHeight < 540
@@ -69,6 +72,7 @@ class HomeView @JvmOverloads constructor(
     private val talk = VoiceAction(context, false)
     private val stop = VoiceAction(context, true).apply { visibility = GONE }
     private val settings = Button(context)
+    private val offline = Button(context)
     private val help = text("", 15, Ice.quiet)
     private val example = text("", 18, Ice.white, true)
     private val mode = Button(context)
@@ -116,6 +120,7 @@ class HomeView @JvmOverloads constructor(
         heading.addView(upper, LayoutParams(-1, -2))
         lower.isFillViewport = true
         lower.addView(column, LayoutParams(-1, -2))
+        if (mobile) talk.filterTouchesWhenObscured = true
         talk.setOnClickListener { if (!previous.active) onPress() }
         stop.setOnClickListener { if (previous.active) onPress() }
         home.setPadding(0, dp(4), 0, dp(4))
@@ -165,12 +170,51 @@ class HomeView @JvmOverloads constructor(
             visibility = GONE
         }
         column.addView(settings, layout())
+        if (source == null && !mobile) column.addView(shortcut().apply {
+            setText(R.string.mila_launch)
+            setOnClickListener {
+                if (!previous.active) {
+                    if (!SystemAssistant.isSelected(context) || !LiveSetup.enabled(context) ||
+                        context.checkSelfPermission(RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) open(Page.SETUP)
+                    else context.startActivity(Intent(context, AssistantShortcut::class.java).setAction(Intent.ACTION_MAIN))
+                }
+            }
+        }, layout())
         column.addView(help, layout())
         column.addView(progress, layout(-1, dp(12)).apply { setMargins(dp(24), 0, dp(24), 0) })
         example.setPadding(0, dp(5), 0, dp(8))
         column.addView(example, layout())
         if (lowLandscape) column.gap(4) else column.gap(8, 1f)
         when {
+            mobile -> {
+                offline.apply {
+                    setText(R.string.mila_local_action)
+                    isAllCaps = false
+                    setTextColor(Ice.white)
+                    textSize = 17f
+                    background = context.touch()
+                    minimumHeight = dp(52)
+                    filterTouchesWhenObscured = true
+                    setOnClickListener {
+                        if (!previous.active) {
+                            if (context.checkSelfPermission(RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
+                                LiveSetup.permission(context)
+                            else context.startActivity(Intent(context,MilaFrontActivity::class.java).putExtra("localOnly",true))
+                        }
+                    }
+                }
+                column.addView(offline,layout())
+                column.gap(8)
+                column.addView(shortcut().apply {
+                    setText(R.string.mila_voices)
+                    setOnClickListener { if (!previous.active) context.startActivity(Intent(context,MilaVoiceActivity::class.java)) }
+                },layout())
+                column.gap(8)
+                column.addView(shortcut().apply {
+                    setText(R.string.mila_settings)
+                    setOnClickListener { if (!previous.active) open(Page.SETUP) }
+                },layout())
+            }
             source == null -> buildShortcuts(onCommand)
             !source.realtime -> buildDialogue(onCommand, onReset)
             source.deviceMode -> column.addView(ScreenLab.panel(context), layout())
@@ -191,7 +235,7 @@ class HomeView @JvmOverloads constructor(
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
         }, layout(0, -2, 1f))
-        addView(text("●  " + (source?.label ?: "Offline"), 13,
+        addView(text(if (mobile) "Mila Live" else "●  " + (source?.label ?: "Offline"), 13,
             if (source?.isCloud == true) Ice.warm else Ice.frost, true).apply {
             setPadding(dp(4), 0, dp(6), 0)
             maxLines = 2
@@ -208,6 +252,7 @@ class HomeView @JvmOverloads constructor(
     }
 
     internal fun refreshSetup() {
+        if (mobile && page == Page.HOME) render(previous)
         if (page != Page.SETUP) return
         live.isChecked = LiveSetup.enabled(context)
         microphone.text = if (context.checkSelfPermission(RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
@@ -271,10 +316,13 @@ class HomeView @JvmOverloads constructor(
     }
 
     private fun buildSettings() {
-        val disclosure = "Po wywołaniu asystenta włączy się mikrofon. Telefon prześle rozpoznany tekst i dozwolone etykiety z fikcyjnej aplikacji na sparowany komputer. Bez chmury. Usługa dostępności wymaga osobnej zgody."
+        val lab = !mobile && context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
+        val disclosure = "Mila słucha kolejnych pytań do końca rozmowy. Stop natychmiast wyłącza mikrofon. " +
+            "Bez serwera dostępne są podstawowe informacje z telefonu. Przed rozmową online usłyszysz, kto otrzyma tekst." +
+            if (lab) " W trybie testowym po sparowaniu tekst i etykiety z Pracowni mogą trafić na komputer." else ""
         options.gap(24)
         live.apply {
-            text = "AccessOS Live"
+            setText(if (mobile) R.string.mila_role else R.string.mila_option)
             textSize = 20f
             typeface = Ice.medium
             setTextColor(Ice.white)
@@ -319,9 +367,12 @@ class HomeView @JvmOverloads constructor(
         }
         options.addView(live, layout())
         note(disclosure)
+        setting("Głos Mili") { context.startActivity(Intent(context, MilaVoiceActivity::class.java)) }
+        if (context.checkSelfPermission(android.Manifest.permission.INTERNET) == PackageManager.PERMISSION_GRANTED)
+            setting("Połączenie Mili") { context.startActivity(Intent(context, MilaSetupActivity::class.java)) }
         section("Uprawnienia")
         setting("Domyślny asystent") { LiveSetup.requestRole(context) }
-        setting("Usługa dostępności") { LiveSetup.accessibility(context) }
+        if (lab && !mobile) setting("Usługa dostępności") { LiveSetup.accessibility(context) }
         setting("Mikrofon") { LiveSetup.permission(context) }
         microphone.gravity = Gravity.START
         options.addView(microphone, layout())
@@ -329,6 +380,9 @@ class HomeView @JvmOverloads constructor(
         if (source?.realtime == true) {
             section("Sposób mówienia")
             buildPreferences(options, true)
+        }
+        if (mobile) setting("Ćwiczenia offline z przykładowym mailem") {
+            context.startActivity(Intent(context,PracticeActivity::class.java))
         }
         section("Dla dewelopera")
         setting("Diagnostyka") { open(Page.INFO) }
@@ -522,6 +576,17 @@ class HomeView @JvmOverloads constructor(
         talk.visibility = if (state.active) GONE else VISIBLE
         settings.visibility = if (state.settings) VISIBLE else GONE
         progress.visibility = GONE
+        if (mobile) {
+            offline.visibility = if (MilaVault.configured(context) && !state.active) VISIBLE else GONE
+            if (state.phase == Phase.IDLE && !state.settings) {
+                title.setText(R.string.mila_title)
+                detail.setText(R.string.mila_hint)
+            }
+            help.setText(if (state.active) R.string.mila_stop else if (MilaVault.configured(context))
+                R.string.mila_cloud else R.string.mila_offline)
+            example.setText(if (state.active) R.string.mila_empty else R.string.mila_example)
+            return
+        }
         if (source?.realtime == true) {
             for ((_, button) in preferences) {
                 button.isEnabled = !state.active

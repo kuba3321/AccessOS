@@ -1,4 +1,10 @@
-# AccessOS 0.4.1 • Mila Live
+# AccessOS 0.4.2 · Mila Live i samodzielny telefon
+
+**Prywatny pilot.** [Wyniki i zakres](dowody/0.4.2/README.md) · [Odsłuch głosów](dowody/0.4.2/Glosy.html) · [Architektura](docs/adr/0013-mila-live.md) · [Rozmowa](docs/Dialog042.md) · [Głos](docs/Voices042.md) · [Serwer](docs/Backend042.md)
+
+Wersja pilot uruchamia rozmowę bez pośrednika na PC. Bez profilu korzysta z lokalnej mowy i wybranych odczytów telefonu. W ustawieniach są profil połączenia, głos i ćwiczenia offline. Do pytań otwartych potrzebny jest jeszcze działający serwer. Zwykły debug zachowuje wcześniejsze laboratorium.
+
+## AccessOS 0.4.1 • Mila Live
 
 [Odbiór 0.4.1 i nagrania](dowody/0.4.1/README.md) · [Wyniki 60 prób](dowody/0.4.1/wyniki.html) · [Źródła odpowiedzi](docs/adr/0012-odpowiedz.md)
 

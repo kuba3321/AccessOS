@@ -82,6 +82,13 @@ class Session @JvmOverloads constructor(
         render(screen)
     }
 
+    internal fun welcomeMobile() {
+        if (screen.active) return
+        begin()
+        speak(Answer("Mila Live",listOf("Tu Mila. Dotknij środka ekranu, żeby rozpocząć rozmowę. Stop wyłącza mikrofon.")),
+            Screen(), "Naciśnij ponownie, żeby przerwać.")
+    }
+
     fun welcome() {
         if (screen.active) return
         begin()

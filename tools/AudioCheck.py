@@ -46,6 +46,37 @@ def send(stub, headers, name):
     stub.injectAudio(stream, metadata=headers, timeout=6)
 
 
+def timed_packets(duration, prompts):
+    # Supply 20 ms frames only during active capture. Avoid overwrite on slow emulators.
+    data = bytearray(int(duration * 32000))
+    for offset, name in prompts:
+        with wave.open(str(local / (name + ".wav")), "rb") as wav:
+            assert wav.getparams()[:3] == (1, 2, 16000)
+            raw = wav.readframes(wav.getnframes())
+            pos = int(offset * 16000) * 2
+            assert 0 <= pos <= len(data) - len(raw)
+            data[pos:pos + len(raw)] = raw
+    fmt = pb.AudioFormat(samplingRate=16000, channels=0, format=1, mode=0)
+    import ctypes
+    timer = ctypes.windll.winmm
+    precise = timer.timeBeginPeriod(1) == 0
+    deadline = time.monotonic()
+    largest_gap = 0
+    previous = deadline
+    try:
+        for pos in range(0, len(data), 640):
+            now = time.monotonic()
+            largest_gap = max(largest_gap, now - previous)
+            previous = now
+            yield pb.AudioPacket(format=fmt, audio=bytes(data[pos:pos+640]))
+            deadline = max(deadline + .020, time.monotonic())
+            time.sleep(max(0, deadline - time.monotonic()))
+    finally:
+        if precise:
+            timer.timeEndPeriod(1)
+    print("Maximum input frame gap (ms)", round(1000 * largest_gap))
+
+
 def capture(stub, headers, events, duration):
     fmt = pb.AudioFormat(samplingRate=16000, channels=0, format=1)
     try:
@@ -90,7 +121,7 @@ def run():
     at(0.3)
     tap()
     at(2.6)  # Cold Vosk initialization on the test PC.
-    send(stub, headers, "read")
+    stub.injectAudio(timed_packets(3, [(0.25, "read")]), metadata=headers, timeout=6)
     at(8.3)
     stop = time.monotonic()
     tap()
@@ -98,15 +129,15 @@ def run():
     before = adb("shell", "date", "+%H:%M").decode().strip()
     tap()
     at(12.4)
-    send(stub, headers, "time")
+    stub.injectAudio(timed_packets(2.48, [(0.25, "time")]), metadata=headers, timeout=6)
     worker.join()
     after = adb("shell", "date", "+%H:%M").decode().strip()
     titles = screen_text()
-    assert before in titles or after in titles, "Clock answer missing"
     with wave.open(str(local / "audio-check.wav"), "wb") as out:
         out.setparams((1, 2, 16000, 0, "NONE", ""))
         for _, packet in events:
             out.writeframesraw(packet)
+    assert before in titles or after in titles, "Clock answer missing"
     audible = [t-stop for t, packet in events if packet and max(map(abs, array.array("h", packet))) > 60]
     assert any(-0.4 < t < 0 for t in audible), "No speech during STOP. Check test timing."
     assert not any(0.5 < t < 3 for t in audible), "Audio persisted or resumed after STOP"

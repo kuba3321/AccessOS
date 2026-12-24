@@ -23,5 +23,23 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <service android:name=".SystemAssistant" android:permission="android.permission.BIND_VOICE_INTERACTION" android:exported="true">
+            <intent-filter><action android:name="android.service.voice.VoiceInteractionService"/></intent-filter>
+            <meta-data android:name="android.voice_interaction" android:resource="@xml/system_assistant"/>
+        </service>
+        <service android:name=".AssistantSessions" android:permission="android.permission.BIND_VOICE_INTERACTION" android:exported="true"/>
+        <service android:name=".AssistantRecognition" android:exported="false">
+            <intent-filter><action android:name="android.speech.RecognitionService"/></intent-filter>
+        </service>
+        <activity android:name=".AssistantShortcut" android:exported="true" android:excludeFromRecents="true"
+            android:label="Mila Live" android:taskAffinity=""
+            android:noHistory="true" android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter><action android:name="android.intent.action.ASSIST"/><category android:name="android.intent.category.DEFAULT"/></intent-filter>
+            <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+        </activity>
+        <activity android:name=".PracticeActivity" android:exported="false"/>
+        <activity android:name=".MilaFrontActivity" android:exported="false" android:excludeFromRecents="true"/>
+        <activity android:name=".MilaSetupActivity" android:exported="false"/>
+        <activity android:name=".MilaVoiceActivity" android:exported="false"/>
     </application>
 </manifest>

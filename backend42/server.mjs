@@ -1,0 +1,228 @@
+import { createHash, timingSafeEqual } from 'node:crypto'
+import { once } from 'node:events'
+import { createServer } from 'node:http'
+import { speechText } from './eleven.mjs'
+import { qwen, safeHistory } from './qwen.mjs'
+
+const ids = ['local', 'ada', 'ewa', 'iga', 'ola', 'zosia']
+const sha256 = s => createHash('sha256').update(s).digest()
+const allowed = (value, limit) => typeof value === 'string' && value.trim() !== '' &&
+  value.length <= limit && value.isWellFormed() && !/[\p{Cc}\p{Cf}]/u.test(value)
+const shape = (obj, keys) => obj && typeof obj === 'object' && !Array.isArray(obj) &&
+  Object.keys(obj).length === keys.length && keys.every(k => Object.hasOwn(obj,k))
+
+export function settings(env) {
+  const maxTurns = Number(env.MAX_TURNS)
+  const maxSpeechChars = Number(env.MAX_SPEECH_CHARS)
+  const hash = env.DEVICE_TOKEN_SHA256
+  if (!/^[a-f0-9]{64}$/.test(hash) || hash === sha256('A'.repeat(43)).toString('hex') ||
+      !allowed(env.QWEN_API_KEY, 512) || env.QWEN_SCOPE !== 'international' ||
+      !Number.isSafeInteger(maxTurns) || maxTurns < 1 ||
+      !Number.isSafeInteger(maxSpeechChars) || maxSpeechChars < 0) throw Error('Invalid configuration')
+  return { maxTurns, maxSpeechChars, hash: Buffer.from(hash, 'hex'), apiKey: env.QWEN_API_KEY }
+}
+
+function authenticated(req, hash) {
+  const raw = req.headersDistinct.authorization
+  if (raw?.length !== 1 || !/^Bearer [\w-]{43}$/.test(raw[0])) return false
+  const token = raw[0].slice(7)
+  return Buffer.from(token, 'base64url').toString('base64url') === token && timingSafeEqual(hash, sha256(token))
+}
+
+function valid(input, route, available) {
+  if (route === 'speech') return shape(input, ['text','voice']) && allowed(input.text,450) &&
+    input.voice !== 'local' && available.includes(input.voice)
+  return shape(input, ['text','history','voices']) && allowed(input.text,500) &&
+    Array.isArray(input.history) && input.history.length <= 6 &&
+    input.history.every(h => shape(h, ['user','answer']) && allowed(h.user,500) && allowed(h.answer,900) && safeHistory(h)) &&
+    Array.isArray(input.voices) && input.voices.length <= ids.length &&
+    input.voices.every(v => ids.includes(v)) && new Set(input.voices).size === input.voices.length &&
+    input.voices.some(v => available.includes(v))
+}
+
+class InvalidInput extends Error {
+  constructor(status) { super(); this.status = status }
+}
+
+async function parseBody(req) {
+  if (!/^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(req.headers['content-type']) ||
+      req.headers['content-encoding']) throw new InvalidInput(400)
+  const chunks = []
+  let length = 0
+  for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+    length += chunk.length
+    if (length > 65536) throw new InvalidInput(413)
+    chunks.push(chunk)
+  }
+  try {
+    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks)))
+  } catch { throw new InvalidInput(400) }
+}
+
+// Time from request arrival to first response packet for successfully completed streams.
+export function statistics() {
+  const window = { turn: [], speech: [] }
+  return (route, outcome, ms) => {
+    const samples = window[route]
+    if (outcome === 'ok' && Number.isFinite(ms)) {
+      samples.push(ms)
+      if (samples.length > 512) samples.shift()
+    }
+    const result = { samples: samples.length }
+    if (samples.length >= 100) {
+      result.p95Ms = samples.toSorted((a, b) => a - b)[Math.ceil(samples.length * 0.95) - 1]
+    }
+    return result
+  }
+}
+
+// One device per deployment. These allowances are process-local, not a durable spending cap.
+function limits(maxTurns, maxSpeechChars) {
+  const active = new Set()
+  const recent = { turn: [], speech: [] }
+  return {
+    take(route, chars) {
+      const now = performance.now()
+      const starts = recent[route]
+      while (starts.length && starts[0] <= now - 60_000) starts.shift()
+      if (active.has(route) || starts.length >= (route === 'turn' ? 12 : 48)) return false
+      if (route === 'turn') {
+        if (maxTurns < 1) return false
+        maxTurns--
+      } else {
+        if (maxSpeechChars < chars) return false
+        maxSpeechChars -= chars
+      }
+      active.add(route)
+      starts.push(now)
+      return true
+    },
+    release(route) { active.delete(route) }
+  }
+}
+
+async function sendTurn(turn, options, send) {
+  let count = 0, selection = null
+  for await (const event of turn(options)) {
+    if (selection || ++count > 4) throw Error()
+    if (event.type === 'say') await send(JSON.stringify(event) + '\n')
+    else if (count === 1) selection = event
+    else throw Error()
+  }
+  if (!count) throw Error()
+  if (selection) await send(JSON.stringify(selection) + '\n')
+  await send('{"type":"done"}\n')
+}
+
+async function sendSpeech(speech, options, send) {
+  const source = await speech(options)
+  let size = 0
+  for await (const chunk of source) {
+    if (!(chunk instanceof Uint8Array)) throw Error()
+    size += chunk.length
+    if (size > 60 * 24000 * 2) throw Error()
+    if (chunk.length) await send(chunk)
+  }
+  if (!size || size % 2 !== 0) throw Error()
+}
+
+async function eleven(options) {
+  return (await import('./eleven.mjs')).eleven(options)
+}
+
+export function makeServer({ hash, apiKey, maxTurns, maxSpeechChars, voices, turn = qwen, speech = eleven,
+  turnMs = 20_000, speechMs = 30_000, log = entry => console.log(JSON.stringify(entry)) }) {
+  const available = ['local', ...voices.filter(v => maxSpeechChars && v !== 'local' && ids.includes(v))]
+  const slots = limits(maxTurns, maxSpeechChars)
+  const record = statistics()
+  return createServer({ headersTimeout: 8000, requestTimeout: 10_000 }, async (req, res) => {
+    const start = performance.now()
+    res.setHeader('Cache-Control', 'no-store')
+    res.setHeader('X-Content-Type-Options', 'nosniff')
+    function fail(status) {
+      if (res.destroyed || res.writableEnded) return
+      if (res.headersSent) return res.destroy()
+      res.writeHead(status, { 'Content-Length': '0', Connection: 'close' })
+      res.end()
+    }
+    if (!authenticated(req, hash)) return fail(401)
+    if (req.method === 'GET' && req.url === '/v1/voices') {
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      return res.end(JSON.stringify({ voices: available }))
+    }
+    if (req.method !== 'POST' || !['/v1/turn','/v1/speech'].includes(req.url)) return fail(404)
+    const route = req.url.slice(4)
+    const isTurn = route === 'turn'
+    const controller = new AbortController()
+    const { signal } = controller
+    let acquired = false, firstMs, outcome = 'error'
+    const info = isTurn ? { usd: null } : { reportedChars: null }
+    const deadline = setTimeout(() => {
+      outcome = 'timeout'
+      controller.abort()
+      fail(504)
+    }, isTurn ? turnMs : speechMs)
+    res.once('close', () => {
+      if (!res.writableFinished && !signal.aborted) {
+        outcome = 'cancel'
+        controller.abort()
+      }
+    })
+    async function send(data) {
+      signal.throwIfAborted()
+      if (!res.headersSent) {
+        firstMs = Math.round(performance.now() - start)
+        res.writeHead(200, { 'Content-Type': isTurn ? 'application/x-ndjson; charset=utf-8' : 'audio/pcm' })
+      }
+      if (!res.write(data)) await once(res, 'drain', { signal })
+    }
+    try {
+      const input = await parseBody(req)
+      signal.throwIfAborted()
+      if (!valid(input, route, available)) return fail(400)
+      if (!isTurn) {
+        input.text = speechText(input.text)
+        if (!allowed(input.text, 450)) return fail(400)
+      }
+      if (!slots.take(route, input.text.length)) return fail(429)
+      acquired = true
+      if (isTurn) {
+        input.voices = input.voices.filter(v => available.includes(v))
+        await sendTurn(turn, { input, signal, apiKey,
+          onUsage: ({ usd, input, output }) => Object.assign(info, { usd, input, output })
+        }, send)
+      } else {
+        info.requestedChars = input.text.length
+        await sendSpeech(speech, { ...input, signal,
+          onUsage: ({ characters }) => { info.reportedChars = characters }
+        }, send)
+      }
+      signal.throwIfAborted()
+      res.end()
+      outcome = 'ok'
+    } catch (e) {
+      controller.abort()
+      fail(e instanceof InvalidInput ? e.status : 502)
+    } finally {
+      clearTimeout(deadline)
+      if (acquired) {
+        slots.release(route)
+        log({ route, outcome, firstMs, elapsedMs: Math.round(performance.now() - start),
+          ...record(route, outcome, firstMs), ...info })
+      }
+    }
+  })
+}
+
+if (import.meta.main) {
+  try {
+    const config = settings(process.env)
+    const { elevenVoices } = await import('./eleven.mjs')
+    const server = makeServer({ ...config, voices: elevenVoices() })
+    server.listen(Number(process.env.PORT ?? 8080), '0.0.0.0')
+    process.once('SIGTERM', () => { server.close(); server.closeAllConnections() })
+  } catch {
+    console.error('Configuration unavailable')
+    process.exitCode = 1
+  }
+}

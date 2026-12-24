@@ -17,7 +17,9 @@ import android.os.Vibrator
 import android.provider.Settings
 import android.view.WindowManager
 
-class MainActivity : Activity() {
+class PracticeActivity : MainActivity()
+
+open class MainActivity : Activity() {
     private lateinit var session: Session
     private lateinit var home: HomeView
     private val app get() = application as AccessApp
@@ -76,6 +78,7 @@ class MainActivity : Activity() {
             handler.postDelayed(task, delay)
             return@Deadline { handler.removeCallbacks(task) }
         }, dialogue = bridge)
+        if (home.mobile) app.liveMic.prepareModel()
         setContentView(home)
         if (android.os.Build.VERSION.SDK_INT >= 33) {
             onBackInvokedDispatcher.registerOnBackInvokedCallback(
@@ -98,7 +101,9 @@ class MainActivity : Activity() {
             announcePermission()
         } else if (LiveSetup.closeLive == null && (first || session.needsCloudNotice && !requestingPermission)) {
             first = false
-            if (requestAudio()) session.welcome()
+            if (requestAudio()) {
+                if (home.mobile) session.welcomeMobile() else session.welcome()
+            }
         }
     }
 
@@ -131,6 +136,9 @@ class MainActivity : Activity() {
             feedback(Signal.PRESS)
             requestingPermission = true
             requestPermissions(arrayOf(RECORD_AUDIO), 1)
+        } else if (home.mobile) {
+            LiveSetup.closeLive?.invoke()
+            startActivity(Intent(this,MilaFrontActivity::class.java))
         } else if (requestAudio()) session.start()
     }
 

@@ -42,12 +42,16 @@ internal object LiveSetup {
     var closeLive: (() -> Unit)? = null
 }
 
-// One service session owns one turn. MainActivity retains its own foreground-only lifetime.
+// One service session owns one conversation. MainActivity retains its own foreground-only lifetime.
 internal class LiveCoordinator(private val context: Context, private val dismiss: () -> Unit) {
     private val app = context.applicationContext as AccessApp
+    private val localOnly = (context as? MilaFrontActivity)?.localOnly == true
     private val main = Handler(Looper.getMainLooper())
     private val panel = LivePanel(context, dismiss, dismiss)
     private var stopped = false
+    private var live: MilaConversation? = null
+    private var disclosed: MilaProfile? = null
+    private var opening: MilaVoiceStream? = null
     private var completed = false
     private var finished = false
     private var engine: NavEngine? = null
@@ -76,7 +80,30 @@ internal class LiveCoordinator(private val context: Context, private val dismiss
         LiveSetup.interruptHome?.invoke()
         LiveSetup.closeLive = dismiss
         panel.render("Uruchamiam", false)
-        if (!trustedGesture) {
+        if (!localOnly && MilaVault.configured(context)) {
+            // A system gesture is not consent to transmit. Require a fresh tap after the entire notice.
+            panel.render("Mikrofon wyłączony", false)
+            panel.post {
+                if (stopped) return@post
+                val profile = runCatching { MilaVault.read(context) }.getOrNull()
+                if (profile == null) {
+                    answer(false,"Nie mogę otworzyć połączenia. Ustaw je ponownie w AccessOS.")
+                    return@post
+                }
+                app.liveVoice.onRouteLost = dismiss
+                val speech = if (profile.externalVoice) " Wybrany głos może przekazać odpowiedzi, także dane telefonu, do ElevenLabs." else ""
+                app.liveVoice.say("Twój serwer i Qwen przez punkt w Singapurze otrzymają tekst rozmowy.$speech Aby rozpocząć, dotknij Mów. Stop kończy rozmowę.",1f,{}) { ok ->
+                    if (!stopped) {
+                        if (!ok) dismiss()
+                        else {
+                            disclosed = profile
+                            panel.confirmStart { begin() }
+                            buzz(0,40,100,160)
+                        }
+                    }
+                }
+            }
+        } else if (!trustedGesture) {
             panel.confirmStart { begin() }
             buzz(0, 40, 100, 160)
             panel.post {
@@ -94,8 +121,8 @@ internal class LiveCoordinator(private val context: Context, private val dismiss
 
     private fun begin(trusted: Boolean = false) {
         if (stopped) return
-        app.liveVoice.stop()
-        if (!SystemAssistant.isSelected(context) ||
+        app.liveVoice.interruptClip()
+        if ((context !is MilaFrontActivity && !SystemAssistant.isSelected(context)) ||
             context.getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked ||
             !context.getSystemService(PowerManager::class.java).isInteractive ||
             audio.requestAudioFocus(focus) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
@@ -105,7 +132,7 @@ internal class LiveCoordinator(private val context: Context, private val dismiss
             return
         }
         app.liveVoice.onRouteLost = dismiss
-        if (trusted) {
+        if (trusted && context !is MilaFrontActivity) {
             val inbox = try { gmailSurface(context) } catch (_: Exception) {
                 return answer(false, "Próba Gmaila niedostępna. Sprawdź dostęp i tryb offline.")
             }
@@ -119,9 +146,18 @@ internal class LiveCoordinator(private val context: Context, private val dismiss
                 return
             }
         }
-        if (!LiveSetup.enabled(context)) return answer(false, "Włącz AccessOS Live w ustawieniach aplikacji.")
+        if (context !is MilaFrontActivity && !LiveSetup.enabled(context)) return answer(false, "Włącz AccessOS Live w ustawieniach aplikacji.")
         if (context.checkSelfPermission(RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
             return answer(false, "W ustawieniach AccessOS przyznaj dostęp do mikrofonu.")
+        val approved = disclosed
+        if (approved != null) {
+            val current = runCatching { MilaVault.read(context) }.getOrNull()
+            if (current == null || current.origin != approved.origin || current.bearer != approved.bearer ||
+                current.externalVoice != approved.externalVoice) return dismiss()
+            return conversation(approved)
+        }
+        if (!localOnly && MilaVault.configured(context)) return dismiss()
+        if (context is MilaFrontActivity) return conversation(null)
         val key = LivePlanner.pairing(context)
         val transcript = runCatching { labInput(context) }.getOrNull()
         if (transcript != null) {
@@ -134,6 +170,7 @@ internal class LiveCoordinator(private val context: Context, private val dismiss
         val sample = try { labAudio(context) } catch (_: Exception) {
             return answer(false, "Błędna próbka testowa.")
         }
+        if (sample == null && key == null) return conversation(null)
         if (sample != null) Log.i("AccessLive", "input=pcm")
         panel.render(if (sample == null) "Włączam mikrofon" else "Próbka testowa", false)
         micActive = true
@@ -153,6 +190,42 @@ internal class LiveCoordinator(private val context: Context, private val dismiss
                 is Heard.Words -> navigate(key, heard.text)
                 Heard.Unavailable -> answer(false, "Nie mam dostępu do mikrofonu.")
                 else -> answer(false, "Nie usłyszałam polecenia. Spróbuj ponownie.")
+            }
+        }
+    }
+
+    private fun conversation(profile: MilaProfile?) {
+        micActive = true
+        app.liveMic.prepareModel()
+        panel.render("Uruchamiam rozmowę", false)
+        app.liveMic.onLevel = { if (!stopped) panel.level(it) }
+        val owner = MilaConversation(context,profile,{ status ->
+            if (!stopped) {
+                panel.render(status,false)
+                if (status == "Słucham" || status == "Słucham lokalnie") buzz(0,35,55,35)
+                if (status == "Rozmowa przerwana") buzz(0,240,65,50)
+            }
+        },dismiss)
+        live = owner
+        owner.start { listen ->
+            fun arm(ok: Boolean) {
+                if (stopped || live !== owner) return
+                opening = null
+                if (ok) listen() else dismiss()
+            }
+            // A single short local cue precedes the microphone. The double vibration still
+            // belongs to the first real samples, including after a cold model start.
+            val selected = if (profile?.externalVoice == true) MilaVoices.selected(context) else "local"
+            val bytes = MilaVoices.clip(context,selected,"listen")
+            if (bytes == null) {
+                app.liveVoice.say("Słucham.",1f,{},::arm)
+            } else {
+                val stream = MilaVoiceStream(context,{},::arm,app.liveVoice.currentRoute)
+                opening = stream
+                kotlin.concurrent.thread(isDaemon = true) {
+                    stream.write(bytes)
+                    stream.finish()
+                }
             }
         }
     }
@@ -266,6 +339,11 @@ internal class LiveCoordinator(private val context: Context, private val dismiss
     fun stop() {
         if (stopped) return
         stopped = true
+        opening?.stop()
+        opening = null
+        live?.close()
+        live = null
+        disclosed = null
         reading = null
         source = null
         turn.cancel()

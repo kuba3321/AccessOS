@@ -1,0 +1,6 @@
+*
+!Dockerfile
+!.dockerignore
+!server.mjs
+!qwen.mjs
+!eleven.mjs
