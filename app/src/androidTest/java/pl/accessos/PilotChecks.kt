@@ -3,6 +3,7 @@ package pl.accessos
 import android.app.Activity
 import android.app.Instrumentation
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Bundle
 import android.view.View
 import org.junit.runner.JUnitCore
@@ -10,9 +11,11 @@ import org.junit.runner.JUnitCore
 // Installed only on the QA emulator. No debug intents or test commands in the app.
 class PilotChecks : Instrumentation() {
     private lateinit var suites: List<String>
+    private var screenLab: String? = null
 
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
+        screenLab = arguments?.getString("screenLab")
         suites = arguments?.getString("suites").orEmpty().split(',')
         start()
     }
@@ -20,11 +23,24 @@ class PilotChecks : Instrumentation() {
     override fun onStart() {
         val report = Bundle()
         val ok = runCatching {
+            check(targetContext.checkSelfPermission(android.Manifest.permission.INTERNET) ==
+                PackageManager.PERMISSION_DENIED)
+            screenLab?.let {
+                require(it == "allowed" || it == "denied")
+                ScreenLabChecks.run(this, it == "allowed")
+                report.putString("screenLab", "PASS " + it)
+                return@runCatching
+            }
             val tests = suites.map { name ->
                 require(name.matches(Regex("[A-Za-z0-9]+Test")))
                 Class.forName("pl.accessos.$name")
             }
-            val result = JUnitCore.runClasses(*tests.toTypedArray())
+            PhoneToolsChecks.target = targetContext
+            DeviceToolsChecks.target = targetContext
+            DuplexChecks.target = targetContext
+            val result = JUnitCore.runClasses(*tests.toTypedArray(), PhoneToolsChecks::class.java, BridgeChecks::class.java,
+                DuplexChecks::class.java, DeviceToolsChecks::class.java)
+            report.putString("duplex_effects", DuplexChecks.effects())
             report.putString("suite", suites.joinToString())
             report.putInt("tests", result.runCount)
             report.putInt("failures", result.failureCount)
@@ -47,6 +63,10 @@ class PilotChecks : Instrumentation() {
             var failure: Throwable? = null
             runOnMainSync {
                 runCatching {
+                    val labels = arrayListOf<View>()
+                    HomeView(activity, source = DialogueSource.GEMINI)
+                        .findViewsWithText(labels, "Google Gemini", View.FIND_VIEWS_WITH_TEXT)
+                    check(labels.size == 1)
                     val root = activity.window.decorView
                     fun node(prefix: String): View {
                         val matches = arrayListOf<View>()

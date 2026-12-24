@@ -1,0 +1,11 @@
+<resources>
+    <string name="lab_screen_label">AccessOS • ekran próbny</string>
+    <string name="lab_screen_description">Na żądanie odczytuje wyłącznie próbny panel w aplikacji AccessOS. Udostępnia jego fikcyjny tytuł i opcje rozmówcy. Bez klikania, obrazów i zapisu treści.</string>
+    <string name="lab_screen_next">Próba %1$d z 3 • Następny ekran</string>
+    <string name="lab_screen_blank">Pusty ekran • Wróć do pierwszego</string>
+    <item type="id" name="lab_screen_panel" />
+    <item type="id" name="lab_screen_title" />
+    <item type="id" name="lab_screen_first" />
+    <item type="id" name="lab_screen_second" />
+    <item type="id" name="lab_screen_switch" />
+</resources>

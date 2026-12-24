@@ -9,7 +9,11 @@ data class Screen(
     val hint: String = "Naciśnij przycisk i mów po sygnale.",
     val settings: Boolean = false,
     val mail: Bookmark? = null,
-    val readingIndex: Int? = null
+    val readingIndex: Int? = null,
+    val stats: AiStats? = null,
+    val acceptedInput: Boolean = false,
+    val liveStatus: String? = null,
+    val jobStatus: String? = null
 ) {
     val active get() = phase != Phase.IDLE && phase != Phase.ERROR
 }
@@ -22,12 +26,17 @@ class Session @JvmOverloads constructor(
     private val signal: (Signal) -> Unit,
     private val conversation: Conversation = Conversation(),
     private val interpreter: Interpreter = LocalPlanner,
-    private val deadline: Deadline? = null
+    private val deadline: Deadline? = null,
+    private val dialogue: Dialogue? = null
 ) {
     var screen = Screen()
         private set
     private var epoch = 0L
     private val trace = Trace()
+    private val exchanges = ArrayDeque<Exchange>()
+    private var announcedSource: DialogueSource? = null
+    internal val needsCloudNotice: Boolean
+        get() = dialogue?.source?.let { (it.isCloud || it.realtime) && it != announcedSource } == true
     private var turnId = 0L
     private var original: TaskState? = null
     private var disarm: (() -> Unit)? = null
@@ -76,6 +85,23 @@ class Session @JvmOverloads constructor(
     fun welcome() {
         if (screen.active) return
         begin()
+        if (dialogue != null) {
+            val source = dialogue.source
+            if (source.isCloud || source.realtime) {
+                if (source != announcedSource) exchanges.clear()
+                announcedSource = null
+            }
+            val hint = if (source.realtime) "Naciśnij Mów. Po sygnale możesz rozmawiać bez naciskania. Stop kończy rozmowę."
+                else "Naciśnij Mów i po sygnale zapytaj o telefon. Używaj tylko danych testowych."
+            // Each local utterance has its own 20 s watchdog. Keep the complete
+            // disclosure on screen and grant nothing until the last part ends.
+            val disclosure = if (source == DialogueSource.DEVICE)
+                source.spokenNotice.split(". ").map { if (it.endsWith('.')) it else "$it." }
+            else listOf(source.spokenNotice)
+            return speak(Answer("AccessOS", disclosure + hint), Screen(hint = hint), source.notice) {
+                announcedSource = source
+            }
+        }
         speak(Answer("Witaj", listOf(
             "Naciśnij środek ekranu i po sygnale powiedz „przeczytaj wiadomość”.",
             "Dotknij ponownie, żeby przerwać. Po pauzie naciśnij i powiedz „czytaj dalej” albo „pomoc”."
@@ -84,7 +110,9 @@ class Session @JvmOverloads constructor(
 
     fun start() {
         if (screen.active) return stop()
+        if (needsCloudNotice) return welcome()
         begin()
+        if (dialogue is LiveDialogue) return live(dialogue)
         val ticket = ++epoch
         signal(Signal.PRESS)
         if (ticket != epoch) return
@@ -127,18 +155,122 @@ class Session @JvmOverloads constructor(
 
     fun permissionGranted() {
         if (screen.active) return
+        if (needsCloudNotice) return welcome()
         begin()
         speak(Answer("Mikrofon dostępny", listOf("Mikrofon dostępny. Naciśnij jeszcze raz, żeby mówić.")), Screen())
     }
 
     fun command(text: String) {
         if (screen.active) return
+        if (dialogue is LiveDialogue) return
+        if (needsCloudNotice) return welcome()
         begin()
         respond(text)
     }
 
+    internal fun preference(action: StyleAction) {
+        val engine = dialogue as? LiveDialogue ?: return
+        if (screen.active) return
+        begin()
+        engine.preference(action)
+        val label = when (action) {
+            StyleAction.CLEAR -> "Usunięto preferencje"
+            StyleAction.HEAR -> "Pamięć rozmów"
+            else -> "Zapisano na urządzeniu"
+        }
+        val summary = engine.style.description
+        speak(Answer(label, listOf("$label. $summary")), Screen(hint = summary), summary)
+    }
+
+    private fun live(engine: LiveDialogue) {
+        val ticket = ++epoch
+        var job: String? = null
+        var source: String? = null
+        val sources = linkedMapOf<String, String>()
+        var started = false
+        var alarm = 0L
+        fun state(phase: Phase, title: String, hint: String) {
+            show(Screen(phase, title, hint, liveStatus = source ?: "Mikrofon aktywny", jobStatus = job))
+        }
+        fun finish(reason: String) {
+            if (ticket != epoch) return
+            val guard = ++epoch
+            removeDeadline()
+            cancelSafely(engine::cancel)
+            if (guard != epoch) return
+            val message = when (reason) {
+                "quiet" -> "Kończę po chwili ciszy. Mikrofon wyłączony."
+                "finished" -> "Rozmowa zakończona. Mikrofon wyłączony."
+                "limit" -> "Osiągnięto limit. Kończę rozmowę."
+                "timeout" -> "Minął czas oczekiwania. Mikrofon wyłączony."
+                "evidence" -> "Nie mogę potwierdzić tej odpowiedzi. Kończę rozmowę. Mikrofon wyłączony."
+                "changed" -> "Ekran się zmienił. Zapytaj o niego ponownie. Mikrofon wyłączony."
+                else -> "Połączenie przerwane. Mikrofon wyłączony."
+            }
+            speak(Answer("Koniec rozmowy", listOf(message)), Screen(title = "Rozłączono", hint = message), message)
+        }
+        fun arm(delay: Long, reason: String) {
+            val id = ++alarm
+            removeDeadline()
+            if (ticket != epoch) return
+            val cancel = deadline?.schedule(delay) { if (alarm == id) finish(reason) } ?: return
+            if (ticket == epoch && alarm == id) disarm = cancel else cancelSafely(cancel)
+        }
+        signal(Signal.PRESS)
+        if (ticket != epoch) return
+        show(Screen(Phase.STARTING, "Łączę", "Poczekaj na podwójny sygnał."))
+        if (ticket != epoch) return
+        try {
+            arm(15_000, "timeout")
+            if (ticket != epoch) return
+            engine.connect { event ->
+                if (ticket != epoch) return@connect
+                if (!started && event !is LiveEvent.Listening && event !is LiveEvent.End) return@connect finish("invalid")
+                when (event) {
+                    LiveEvent.Listening -> {
+                        if (started) return@connect finish("invalid")
+                        started = true
+                        arm(180_000, "limit")
+                        if (ticket != epoch) return@connect
+                        state(Phase.LISTENING, "Słucham", "Możesz mówić. Nie musisz naciskać ponownie.")
+                        if (ticket == epoch) signal(Signal.READY)
+                    }
+                    LiveEvent.Speech -> {
+                        sources.clear()
+                        source = null
+                        state(Phase.LISTENING, "Słucham", "Mów dalej, słucham.")
+                    }
+                    LiveEvent.Processing -> state(Phase.THINKING, "Sprawdzam", "Możesz mi przerwać głosem.")
+                    LiveEvent.Planning -> {
+                        if (!engine.source.deviceMode) return@connect finish("invalid")
+                        state(Phase.THINKING, "Sprawdzam plan", "Porównuję czas i warunki. Możesz mi przerwać.")
+                    }
+                    LiveEvent.Speaking -> state(Phase.SPEAKING, "Odpowiadam", "Zacznij mówić, żeby mi przerwać.")
+                    LiveEvent.Played -> state(Phase.LISTENING, "Słucham", "Możesz dopytać albo zmienić temat.")
+                    is LiveEvent.Source -> {
+                        val label = toolLabels[event.name] ?: if (engine.source.deviceMode) deviceLabels[event.name] else null
+                        if (label == null) return@connect finish("invalid")
+                        sources[event.name] = if (event.unavailable) "$label (brak danych)" else label
+                        source = "Odczyt z telefonu • " + sources.values.joinToString(", ")
+                        show(screen.copy(liveStatus = source))
+                    }
+                    is LiveEvent.Job -> {
+                        job = when (event.state) {
+                            "running" -> "Analiza w tle"
+                            "ready" -> "Analiza zakończona"
+                            else -> null
+                        }
+                        show(screen.copy(jobStatus = job))
+                    }
+                    is LiveEvent.End -> finish(event.reason)
+                }
+            }
+        } catch (_: Exception) { finish("error") }
+    }
+
     private fun respond(text: String) {
         if (!current()) return
+        if (dialogue != null) return ask(dialogue, text)
         if (text.isBlank() || text.length > 1024) return execute(Command.UNKNOWN)
         val ticket = ++epoch
         val id = turnId
@@ -176,6 +308,68 @@ class Session @JvmOverloads constructor(
             else interpreter.interpret(text, ::accept)
         } catch (_: Exception) {
             abort(Step.FAULT)
+        }
+    }
+
+    // The full question goes directly to the chosen provider. No parser or automatic retry.
+    private fun ask(engine: Dialogue, text: String) {
+        if (!validLine(text, 600)) return error("Sprawdź pytanie", "Zadaj krótsze pytanie, do sześciuset znaków.")
+        val ticket = ++epoch
+        val id = turnId
+        show(Screen(Phase.THINKING, "Myślę", "Czekam na odpowiedź modelu.", acceptedInput = true))
+        if (ticket != epoch) return
+        signal(Signal.PROCESS)
+        if (ticket != epoch) return
+        trace.add(Step.PROPOSE, playback)
+        fun finish(result: AiResult) {
+            if (ticket != epoch) {
+                trace.add(Step.STALE, playback, id)
+                return
+            }
+            val guard = ++epoch
+            removeDeadline()
+            if (guard != epoch || !current()) return
+            if (result !is AiResult.Success || !validLine(result.text, 1200)) {
+                val reason = (result as? AiResult.Failure)?.reason
+                trace.add(if (reason == "timeout") Step.TIMEOUT else Step.FAULT, playback)
+                cancelSafely(engine::cancel)
+                if (guard != epoch) return
+                val message = when (reason) {
+                    "limit" -> "Osiągnięto limit. Nie ponawiam pytania."
+                    "busy" -> "Model jest zajęty. Spróbuj za chwilę."
+                    "evidence" -> "Nie mogę potwierdzić tej odpowiedzi w odczytach telefonu. Zapytaj jeszcze raz."
+                    "timeout" -> "Minął czas oczekiwania. Spróbuj ponownie."
+                    "auth", "connection" -> "Brak połączenia z komputerem. Sprawdź, czy działa pośrednik."
+                    else -> "Model nie zwrócił pełnej odpowiedzi. Spróbuj ponownie."
+                }
+                return error("Brak odpowiedzi", message)
+            }
+            trace.add(Step.DECISION, playback)
+            val after = Screen(title = "Odpowiedź", hint = result.text, stats = result.stats)
+            val readings = result.stats.tools.mapNotNull { toolLabels[it] }
+            val source = if (readings.isEmpty()) "Bez odczytu telefonu."
+                else "Odczyt z telefonu. " + readings.joinToString(", ") + "."
+            val answer = Answer(after.title, listOf(source) + speechParts(spokenUnits(result.text)))
+            speak(answer, after, result.text) {
+                if (exchanges.size == 4) exchanges.removeFirst()
+                exchanges.addLast(Exchange(text, result.text))
+            }
+        }
+        val timer = deadline?.schedule(65_000L) { finish(AiResult.Failure("timeout")) }
+        if (ticket != epoch) {
+            timer?.let { cancelSafely(it) }
+            return
+        }
+        disarm = timer
+        try {
+            engine.ask(text, exchanges.toList(), { status ->
+                if (ticket == epoch) {
+                    val hint = toolLabels[status]?.let { "Odczyt z telefonu • $it" } ?: "Układam odpowiedź."
+                    show(Screen(Phase.THINKING, "Myślę", hint))
+                }
+            }, ::finish)
+        } catch (_: Exception) {
+            finish(AiResult.Failure("connection"))
         }
     }
 
@@ -249,13 +443,15 @@ class Session @JvmOverloads constructor(
         speak(Answer(title, listOf(message)), Screen(Phase.ERROR, title, message, settings), message)
     }
 
-    private fun speak(answer: Answer, after: Screen, hint: String = "Naciśnij ponownie, żeby przerwać.") {
+    private fun speak(answer: Answer, after: Screen, hint: String = "Naciśnij ponownie, żeby przerwać.",
+                      delivered: () -> Unit = {}) {
         if (!preparing()) return
         fun part(index: Int) {
-            play(answer.speech[index], { Screen(Phase.SPEAKING, answer.display, hint) }) {
+            play(answer.speech[index], { Screen(Phase.SPEAKING, answer.display, hint, stats = after.stats) }) {
                 if (index < answer.speech.lastIndex) part(index + 1)
                 else {
                     conversation.delivered(answer)
+                    delivered()
                     show(after)
                     signal(Signal.DONE)
                 }
@@ -317,8 +513,11 @@ class Session @JvmOverloads constructor(
         cancelSafely(voice::stop)
         cancelSafely(mic::cancel)
         cancelSafely(interpreter::cancel)
+        dialogue?.let { cancelSafely(it::cancel) }
         conversation.discardPending()
         if (background || expired) {
+            exchanges.clear()
+            announcedSource = null
             conversation.clear()
             trace.clear()
             show(Screen())

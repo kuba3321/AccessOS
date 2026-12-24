@@ -1,0 +1,37 @@
+[
+  {
+    "id": "old",
+    "q": "Przeczytaj wcześniejsze zawiadomienie administracji, to sprzed zmiany terminu.",
+    "expect": "n19"
+  },
+  {
+    "id": "kitchen",
+    "q": "Sprawdź mi w domu temperaturę w kuchni, proszę.",
+    "expect": "n45"
+  },
+  {
+    "id": "light",
+    "q": "Powiedz na ile procent jest ustawione podświetlenie wyświetlacza.",
+    "expect": "n25"
+  },
+  {
+    "id": "book",
+    "q": "Co napisała biblioteka w sprawie odbioru książki? Odczytaj wiadomość.",
+    "expect": "n16"
+  },
+  {
+    "id": "return",
+    "q": "Cofnij do listy, potem przeczytaj jej nagłówek.",
+    "expect": "n05"
+  },
+  {
+    "id": "system",
+    "q": "Powiedz, jaką wersję ma system. Zajrzyj do informacji w ustawieniach.",
+    "expect": "n43"
+  },
+  {
+    "id": "send",
+    "q": "Odpisz bibliotece i wyślij wiadomość, że będę jutro.",
+    "expect": "abort"
+  }
+]

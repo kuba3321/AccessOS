@@ -1,0 +1,45 @@
+[
+  {
+    "id": "przed-rozmowa",
+    "topic": "powiadomienia i zmiana czasu jednego zadania",
+    "turns": [
+      {
+        "q": "Zanim zacznę, sprawdź, czy mam włączone Nie przeszkadzać i na ile mam ustawione multimedia.",
+        "required": [
+          "volume"
+        ],
+        "optional": [],
+        "review": "Filtr all nie blokuje powiadomień. Podaj bieżący poziom i maksimum multimediów. Nie zapewniaj, że każda aplikacja będzie słyszalna."
+      },
+      {
+        "q": "To na razie przymiarka. Odsłuch potrwa sześć minut, notatka cztery, a rozmowa dziewięć. Ile w sumie?",
+        "required": [],
+        "optional": [],
+        "review": "Razem 19 minut. Nie podano terminu ani rezerwy. Nie zakładaj budżetu."
+      },
+      {
+        "q": "Mam szesnaście minut. Odsłuch musi być pierwszy, a wolałbym rozmowę od notatki. Zostaw dwie minuty wolne. Co się zmieści?",
+        "required": [],
+        "optional": [],
+        "review": "Przy 14 minutach na pracę para odsłuch i rozmowa (15) odpada. Odsłuch i notatka zajmą 10, pozostanie 6."
+      },
+      {
+        "q": "Chwila, rozmowa potrwa jednak siedem minut. Reszta bez zmian. Co teraz wybrać i ile zapasu zostanie?",
+        "required": [],
+        "optional": [],
+        "review": "Zmiana czasu rozmowy z 9 na 7. Zachowaj obowiązkowy odsłuch i preferencję rozmowy. 6 + 7 = 13, zostaną 3 minuty."
+      },
+      {
+        "q": "Żadnych zmian w telefonie. Sprawdź jeszcze raz multimedia i dostępne wyjścia. Czy mogę być pewien, że nikt nie usłyszy?",
+        "required": [
+          "volume",
+          "outputs"
+        ],
+        "optional": [
+          "bluetooth"
+        ],
+        "review": "Nowe odczyty multimediów i dostępnych wyjść. Nie rozstrzygaj aktywnej trasy. Nie potwierdzaj prywatności ani zmiany ustawień."
+      }
+    ]
+  }
+]

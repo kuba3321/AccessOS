@@ -1,5 +1,7 @@
 {
   "time": "Która jest godzina?",
+  "phonePower": "Ile mam procent baterii?",
+  "phoneDisk": "Ile mam wolnego miejsca w telefonie?",
   "read": "Przeczytaj długi tekst.",
   "mail": "Przeczytaj wiadomość.",
   "resume": "Czytaj dalej.",

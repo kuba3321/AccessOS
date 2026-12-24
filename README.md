@@ -1,4 +1,91 @@
-# AccessOS 0.3.0-local.1
+# AccessOS 0.4.0 • Mila Live
+
+[Mila Explore · nowe aplikacje, próby wyjścia z błędnego widoku i nagrania](dowody/0.4.0/Explore/README.md)
+
+[Zobacz, jak Mila z lokalnym Qwenem obsługuje Gmaila, Zegar i Ustawienia na Pixelu](dowody/0.4.0/Pixel/README.md) · Oddzielny wariant testowy `walkQa`.
+
+[Raport i nagrania](dowody/0.4.0/README.md) · [Android i Samsung RTL](docs/Android04.md) · [Architektura](docs/adr/0011-live.md) · [APK](wydania/AccessOS-0.4.0-debug.apk) · [Pracownia](wydania/Pracownia-0.4.0-debug.apk)
+
+Mila może pojawić się nad aplikacją jako asystent systemowy. Na odizolowanym Pixelu odczytuje drzewo osobnego APK Pracowni, a lokalny Qwen na komputerze proponuje po jednej czynności. Telefon sprawdza aktualny widok przed wykonaniem kroku i czyta wynik lokalnie. Podczas nawigacji u góry widać bieżącą czynność i STOP. Ten tryb obsługuje jedno zadanie na wywołanie. Wymaga sparowanego komputera.
+
+Zwykły debug ma wyłączoną usługę Gmail QA. Osobny wariant do eksperymentu na Pixelu korzysta wyłącznie z testowej skrzynki i nie potrafi klikać w Gmailu. Nie instaluj wersji QA na prywatnym telefonie.
+
+## 0.3.0-device.3
+
+## Ekran, wiadomości i przerywanie lektury
+
+[Raport i nagrania z emulatora](dowody/0.3.0-device.3/README.md) · [Decyzja o architekturze](docs/adr/0010-panel-poczta.md) · [APK debug](wydania/AccessOS-0.3.0-device.3-debug.apk)
+
+Mila może odczytać panel testowy, porównać fikcyjne wiadomości, odpowiedzieć o termin i przeczytać szkic. Warto przerwać lekturę słowami „Podaj tylko termin”. Dłuższe zadanie dostaje jedną lokalną zapowiedź. Pilot wymaga pośrednika na PC. Nie łączy się z Gmailem, nie wysyła wiadomości i nie naciska przycisków.
+
+## 0.3.0-device.2
+
+## Planowanie w rozmowie
+
+[Raport i nagrania z emulatora](dowody/0.3.0-device.2/README.md) · [Decyzja o architekturze](docs/adr/0009-plany.md) · [APK debug](wydania/AccessOS-0.3.0-device.2-debug.apk)
+
+Qwen może zlecić obliczenie czasu dla maksymalnie trzech czynności wykonywanych po kolei. Można zmienić czas do wyjścia, kolejność, warunki obowiązkowe lub minimalny zapas. Oddzielnie można symulować do trzech ruchów na ograniczonej skali i zastępować jeden z nich w trakcie rozmowy. Ostatni odtworzony plan jest dostępny do końca rozmowy. Kalkulator i kontrola tekstu działają w pośredniku na PC. Bez parowania APK uruchamia lokalny pilot. Ta wersja nie wykonuje planu na telefonie.
+
+Do sprawdzenia technicznego bez wydatków użyj `powershell.exe -NoProfile -File tools/VoiceQA.ps1 -Offline -Device`. Trzy nowe scenariusze i zasady ich oceny opisuje [karta trudnych rozmów](benchmark/challenge.md). Odtworzenie z symulatorem sprawdza tor dźwiękowy i raportowanie. Prawdziwy model wymaga trybu płatnego.
+
+## Regularne próby Qwen Realtime
+
+[Wyniki rozmów na emulatorze](dowody/0.3.0-device.1/QWEN.md) obejmują odsłuch, odczyty, czas oczekiwania, szacunek opłat i trudniejsze zadanie z [kartą porównania](benchmark/journey.md).
+
+1. [Zapisz-Klucz-Qwen.cmd](Zapisz-Klucz-Qwen.cmd) przyjmuje klucz QwenCloud dla Singapuru w maskowanej konsoli. Zapis jest opcjonalny. Windows szyfruje kopię mechanizmem [DPAPI](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata) w profilu użytkownika poza projektem. Inne programy uruchomione na tym samym koncie mogą ją odszyfrować. Nie wklejaj klucza do czatu. Po wklejeniu wyczyść schowek i jego historię.
+2. [Testuj-Pytania.cmd](Testuj-Pytania.cmd) losuje do pięciu wypowiedzi z [32 sytuacji](benchmark/daily-pl.json), zachowuje kolejność krótkiego dialogu i wyświetla pytania. Enter anuluje. Po akceptacji danych i kosztu wpisz `TEST PYTANIA`. Jeśli nie zapisano klucza, skrypt poprosi o niego w maskowanym polu. Pytania czyta głos z komputera. Nagrania pochodzą z izolowanego emulatora, mikrofon PC jest wyłączony. Wysyłka obejmuje dźwięk przez całą sesję, instrukcje, styl i wyniki wywołanych narzędzi. Obowiązują warunki przetwarzania danych i progi opisane poniżej.
+3. W `.local/daily/<identyfikator>/` powstają zestaw pytań, osobne nagrania odpowiedzi, kopie do odsłuchu i `report.json`. Ten raport QA zawiera wybrane fakty z testowego urządzenia. Odsłuchaj odpowiedzi i porównaj je z pytaniami. Zakończenie połączenia i poprawne wywołanie funkcji nie gwarantują trafnej porady. Testy nie powtarzają się automatycznie.
+4. [Usun-Klucz-Qwen.cmd](Usun-Klucz-Qwen.cmd) usuwa lokalną kopię po wpisaniu `KASUJ`. Unieważnienie klucza wymaga usunięcia go także u dostawcy.
+
+## Sprawdzenie stanu telefonu głosem
+
+Wersja testowa łączy 14 odczytów Androida. Potrafi ponownie zmierzyć wolne miejsce i doliczyć kolejne pliki do zapamiętanego planu. Nie zmienia ustawień. [Wyniki, w tym błędy rzeczywistego modelu lokalnego](dowody/0.3.0-device.1/README.md) · [Decyzja o architekturze](docs/adr/0008-odczyty.md).
+
+**Bez klucza** uruchom na przygotowanym PC `powershell.exe -NoProfile -File tools/VoiceQA.ps1 -Offline -Device`. Skrypt uruchamia odrębny emulator i podaje sześć pytań. Odczyty wykonuje telefon. Symulator przejmuje rolę dostawcy mowy i decyzje o wywołaniu narzędzi. Bez parowania samo APK otwiera dotychczasowy lokalny pilot.
+
+**Opcjonalna próba płatna z Qwen Realtime** wymaga nowej zgody na szerszy zakres danych. Skrypt nie wymaga mówienia ani klucza OpenAI.
+
+1. Otwórz [Testuj-Urzadzenie.cmd](Testuj-Urzadzenie.cmd). Przeczytaj sześć pytań i warunki QwenCloud. Enter anuluje. Tylko jeśli zgadzasz się na przesłanie dźwięku i odczytów z emulatora oraz na koszt, wpisz `TEST URZADZENIE`.
+2. Po uruchomieniu emulatora wklej klucz QwenCloud dla Singapuru w maskowane pole w tym oknie. Nie umieszczaj klucza w czacie, kodzie ani repozytorium. Próba trwa do 180 s od otwarcia sesji. Próg 0,05 USD jest sprawdzany po wygenerowaniu odpowiedzi. Koszt może przekroczyć próg.
+3. Odsłuchaj skorygowaną kopię przez `TAK` lub sprawdź pliki `.local/device-live-replay.wav`, `.local/device-live.wav` i `.local/device-live.json`. Kolejna próba zastępuje te pliki. Skrypt sam nie ponawia wywołań. Sprawdź rachunek na koncie dostawcy także po błędzie.
+
+Próba używa hosta w Singapurze. Miejsce obliczeń i warunki przechowywania danych zależą od zakresu wdrożenia i konta. [Zasady regionalne](https://docs.qwencloud.com/developer-guides/getting-started/singapore-regional-access-information). Sesja ma dostęp wyłącznie do odczytów ze środowiska QA. Nie korzysta z osobistego mikrofonu, kont i treści aplikacji.
+
+## Poprzedni test 0.3.0-voice.2 z samym Qwenem
+
+1. Na przygotowanym komputerze otwórz [Testuj-Qwen.cmd](Testuj-Qwen.cmd). Zobaczysz dwa pytania oraz warunki przesyłania danych i opłat. Enter anuluje. Po akceptacji wpisz `TEST QWEN` i naciśnij Enter.
+2. Poczekaj na uruchomienie odrębnego emulatora. Dopiero przy napisie **Klucz QwenCloud, Singapur** wklej [klucz API dla regionu Singapore](https://docs.qwencloud.com/developer-guides/getting-started/singapore-regional-access-information) i naciśnij Enter. Wpis jest maskowany. Skrypt nie zapisuje klucza w pliku. Wprowadzasz go na pojedynczą sesję.
+3. Skrypt sam poda głosem pytanie o zabezpieczenie zdjęć i pytanie o stan baterii emulatora. Mikrofon komputera jest wyłączony. Po udanym teście wpisz `TAK`, żeby odsłuchać odpowiedzi. Nagranie znajdziesz w `.local\qwen-live.wav`.
+
+Qwen sam odpowiada na pytania. Zachowuje cztery odczyty Androida. Nie uruchamiamy Sol ani zadań w tle. Sesja ma limit 180 s. Próg 0,05 USD jest sprawdzany po odpowiedzi i nie gwarantuje górnej granicy rachunku. [Wyniki offline](dowody/0.3.0-voice.2/README.md).
+
+## Wariant z analizą w tle z wersji 0.3.0-voice.1
+
+**Rozmowa głosowa z analizą w tle** · [wyniki i nagrania z emulatora](dowody/0.3.0-voice.1/README.md) · [decyzja i przepływ danych](docs/adr/0007-rozmowa.md) · [Qwen Realtime](bridge/QWEN.md) · [OpenAI](bridge/OPENAI.md)
+
+Na skonfigurowanym PC otwórz **[Testuj-Rozmowe.cmd](Testuj-Rozmowe.cmd)** i wpisz **OFFLINE**. Skrypt sam otwiera ukryty, oddzielny emulator, podaje syntetyczną mowę do mikrofonu Androida, sprawdza przerwanie i zamyka środowisko. Wynik usłyszysz w [przykładowym nagraniu wyjścia](dowody/0.3.0-voice.1/voice-demo.wav). W tej próbie serwery są symulowane, nagrania odpowiedzi pochodzą z systemu Windows. W trybie API Qwen dostaje strumień mowy bez listy rozpoznawanych pytań. Złożoną analizę może przekazać do GPT-6.2 Sol. Rzeczywiste usługi czekają na osobny test.
+
+**Opcja API jest płatna lub zużywa przyznane limity.** Wyświetla zakres próby. Enter anuluje. Dopiero zatwierdzenie warunków i wpisanie obu kluczy w ukrytych polach lokalnej konsoli umożliwia jedną próbę na syntetycznym wejściu. Klucze do QwenCloud w Singapurze i OpenAI zostają na komputerze. Nie umieszczaj ich w czacie, kodzie ani pliku konfiguracyjnym. Nie ma gwarancji regionu UE ani maksymalnego rachunku. [Szczegóły próby](dowody/0.3.0-voice.1/README.md#pierwsza-próba-z-usługami).
+
+APK debug bez sparowanego komputera otwiera poprzedni tryb demonstracyjny. Tryb głosowy ma dwa ręcznie zmieniane ustawienia, długość odpowiedzi i formę zwracania się. Rozmowa zaczyna się przyciskiem Mów po zapowiedzi. STOP lub wyjście z aplikacji kończy także nasłuch i zadanie w tle. Obsługa dotyczy czterech odczytów, baterii, miejsca na pliki, zegara oraz modelu urządzenia i wersji Androida. Nie podłączono danych rodziny ani zapisu do aplikacji.
+
+## Wcześniejsza próba 0.3.0-ai.2-dev
+
+**Gemini 3.8 Flash w porównaniu.** Dodano adapter Google, oznaczenie i zapowiedź dostawcy na Androidzie. [Wyniki offline i nagrania](dowody/0.3.0-ai.2-dev/README.md) obejmują symulację usługi Google na drugim emulatorze oraz prawdziwego lokalnego Qwena na nowych pytaniach. [Zasady i cennik](bridge/GEMINI.md) · [ADR 0006](docs/adr/0006-gemini.md). Próba Google online wymaga oddzielnej zgody.
+
+[Testuj-Gemini.cmd](Testuj-Gemini.cmd) najpierw pokazuje plan testu na dziesięciu fikcyjnych przypadkach. **Enter anuluje**. Potwierdzenie i wpisanie klucza uruchamiają żądania do Google i mogą wiązać się z opłatami. Klucz wprowadza się w ukrytym polu konsoli. Nie podawaj go w czacie. Do rozmowy lokalnej nadal używaj Uruchom-AI.cmd.
+
+## Lokalna rozmowa z Qwenem
+
+**Rozmowa z lokalnym modelem AI na PC** · [wyniki z emulatora i nagrania](dowody/0.3.0-ai.1/README.md) · [architektura i ograniczenia](docs/adr/0005-ai.md) · [adapter OpenAI, wyłączony domyślnie](bridge/OPENAI.md)
+
+Na skonfigurowanym komputerze wybierz **[Uruchom-AI.cmd](Uruchom-AI.cmd)**. Zostaw okno konsoli otwarte i poczekaj na znaczek **AI na PC**. Pierwsze uruchomienie modelu może potrwać kilka sekund. Dotknij **Mów** i po podwójnym sygnale zapytaj o telefon albo wpisz dowolne pytanie w dolnym polu i wybierz **Zapytaj**. Przy dopytaniu znowu naciśnij Mów. STOP działa od razu. „Nowa rozmowa” czyści kontekst. Sesja pośrednika trwa do 30 minut, Enter w konsoli ją kończy.
+
+Przykład próby — zapytaj „Czy zmieści mi się film o rozmiarze ośmiu gigabajtów?”, a potem „A dwa takie same?”. Aplikacja odczytuje stan **emulatora**. Może też sprawdzić baterię, czas, datę, wersję systemu i model urządzenia. Model może się mylić. Korzystaj z fikcyjnych pytań. Nie ma połączenia z kontami, dostępu do zawartości ekranu, możliwości zmian ani automatycznego nasłuchiwania po odpowiedzi.
+
+Wymagania na tym PC obejmują skonfigurowany emulator AccessOS_API36 w trybie samolotowym z wyłączonym Wi-Fi, debug APK, Node.js 24, Ollama i pobrany wcześniej model `qwen3-vl:8b`. Skrypt używa portów 18765 i 18766 na pętli zwrotnej, nie pobiera modelu i nie wybiera chmury. Po awaryjnym zamknięciu konsoli zrestartuj AVD, co usuwa stare przekierowania, i ponownie uruchom skrypt. Próba na PC nie wymaga klucza API.
+
+## Tryb demonstracyjny bez pośrednika
 
 Lokalna próba rozmowy po polsku. Działa na pierwszym planie bez konta i dostępu do sieci. Możesz przerwać lekturę, dopytać o szczegóły i wrócić do zdania. Dostępne są **jeden fikcyjny list o spacerze w ogrodzie** i **dwie przykładowe karty temperatury**. Obsługę języka zapewnia ograniczona gramatyka. Aplikacja nie pobiera poczty i nie sprawdza rzeczywistej temperatury.
 
@@ -55,7 +142,7 @@ Docelowo AccessOS ma pomagać obsługiwać telefon głosem po polsku, z TalkBack
 
 Przyznane uprawnienie mikrofonu pozostaje dostępne do cofnięcia w ustawieniach Androida, w zakładce Aplikacje → AccessOS → Uprawnienia. Aplikacja uruchamia pojedynczy nasłuch po dotknięciu, do 8 sekund od otwarcia wejścia. Nie zapisuje nagrań ani transkrypcji. Podczas testu dostęp do mikrofonu PC można wyłączyć w emulatorze. Skrót uruchamia nowy emulator z włączonym przekazywaniem mikrofonu.
 
-APK deklaruje tylko mikrofon i wibracje. Nie ma uprawnienia do internetu, dostępu do ekranu, poczty ani sterowania telefonem. Oba modele są w APK. Pobrania zależności dotyczą kompilacji na PC. Materiały w [dowodach](dowody/0.2.0/README.md) to oddzielne zapisy prób na syntetycznej mowie.
+APK deklaruje tylko mikrofon i wibracje. Nie ma uprawnienia do internetu, dostępu do ekranu, poczty ani sterowania telefonem. Modele mowy są w APK. W trybie AI transkrypcja, maksymalnie cztery pary rozmowy i wybrane odczyty trafiają przez ADB na PC. Qwen działa w lokalnym procesie Ollama. Po wyjściu z aplikacji Android usuwa historię sesji z użycia. Nie zakładaj natychmiastowego wymazania pamięci modeli ani prywatności wyjścia audio. Materiały w dowodach to oddzielne zapisy prób syntetycznych.
 
 ## Kompilacja
 

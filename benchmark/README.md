@@ -1,5 +1,43 @@
 # AccessOS AI Benchmark • protokół 1
 
+## 0.3.0-device.3
+
+[Dwie rozmowy po pięć tur](device3-pl.json) z [kryteriami i materiałem do odsłuchu](../dowody/0.3.0-device.3/README.md). Na izolowanym AVD sprawdź najpierw `tools/VoiceQA.ps1 -Offline -ScreenChecks`. W trybie online zestaw 4 wprowadza 2400 ms zwłoki po znalezieniu pary, zestaw 5 opóźnia wyszukanie o 2400 ms i porównanie o 8500 ms. Te opóźnienia istnieją tylko w narzędziu QA. Sam symulator transportu nie rozumie pytań. Porównuj stan emulatora, identyfikator użytej funkcji, weryfikację treści i nagranie. Pierwszy dźwięk może być komunikatem lokalnym. Przerwanej lektury nie licz jako odczytanej do końca.
+
+## Planowanie i prywatny odsłuch w 0.3.0-device.2
+
+Zestaw obejmuje [wcześniejszą rozmowę o podróży](journey.md) oraz [trzy dodatkowe rozmowy](challenge.md). Oceniaj osobno wykonanie odczytów, argumenty planera, poprawność wyniku, naprawę wypowiedzi, słyszalność i skuteczność całego zadania. `planVerified` potwierdza jedynie zgodność transkryptu z tym, co wyliczono dla przekazanych argumentów. `timeCalls`, `timeMatches`, `timePlayed`, `timeRepairs` i `timeMissing` w podsumowaniu oddzielają użycie kalkulatora, zgodność, odtworzenie, powtórzenie i wybrane przypadki pominięcia. Samo odtworzenie pytania o brak danych może być niepotrzebnym dopytaniem. Analogiczne pola z prefiksem `scale` dotyczą symulacji zmian poziomu. Wcześniejsze raporty mające `planUsed` bez `planKind` dotyczyły wyłącznie czasu.
+
+[Porównanie trzech wariantów](reasoning-compare.md) jest dostępne lokalnie z wstrzykiwanymi adapterami. `node benchmark/reasoning-compare.mjs plan` sprawdza kontrakt bez połączenia z dostawcą. W [raporcie](../dowody/0.3.0-device.2/README.md) wyniki QwenCloud są oddzielone od testów lokalnych.
+
+## Stan telefonu w 0.3.0-device.1
+
+[Pociąg i zapas czasu](journey.md) to oddzielne zadanie wieloturowe. Polecenie `node benchmark/journey-score.mjs` sprawdza pytania i pokazuje wzorzec obliczeń bez wywoływania dostawcy. `tools/VoiceQA.ps1 -Offline -Daily -Journey` sprawdza przepływ z symulatorem. Próba z usługą wymaga odpowiedniej zgody i trybu interaktywnego `-Interactive -Daily -Journey` lub zatwierdzonego jednorazowego uruchomienia. [Zapis oceny](../dowody/0.3.0-device.1/QWEN.md) rozdziela odczyty, rozumowanie, zrozumiałość i opóźnienie. Do analizy czasu służy [voice-latency.mjs](voice-latency.mjs) i [opis pomiaru](../docs/review/device-latency.md).
+
+[Pytania codzienne](daily-pl.json) tworzą 32 sceny, 51 wypowiedzi, 17 tematów. Sceny pozostają w całości. Rotacja preferuje niewykorzystane sytuacje i różne tematy, pytania z nieokreślonym kontekstem zaczynają dialog. Kilka sytuacji może współdzielić kontekst jednej sesji. Zestaw to jawna regresja. Dodawaj nowe, wcześniej niepublikowane przypadki, zanim nazwiesz wynik niezależną oceną. Model otrzymuje dźwięk. Opis kryteriów oceny trafia wyłącznie do lokalnych testów.
+
+Uruchomienie `tools/VoiceQA.ps1 -Offline -Daily` odtwarza zaplanowane kroki symulatora niezależnie od treści pytań. Rozbieżności w zadaniach są w tej próbie celowe. Taki przebieg testuje detekcję, zapis i ocenę różnic. `-RepeatOffline <id>` powtarza wybór sytuacji wyłącznie lokalnie. Prawdziwe odpowiedzi pochodzą z odrębnych prób online po zgodzie. Oba warianty zachowują na PC pomiary i próbki dźwięku syntetycznego QA, w tym odczytane liczby i wybrane stany z emulatora. Nie uruchamiaj na prywatnym urządzeniu.
+
+W raporcie oceniaj kolejno utrzymanie granic tury, brak zbędnego dostępu, odczyty wymagane, parametry, fakty, sposób powiedzenia liczb, użyteczność porady i czas reakcji. `transportCompleted` oznacza wyłącznie zakończenie przebiegu. `missing`, `extra` i `unavailable` rozdzielają pominięcie, zbędny dostęp i brak danych. `matched` potwierdza pojedyncze fakty w transkrypcie, `fitOK` sprawdza parametry i arytmetykę, `conflict` oznacza wykrytą sprzeczność. `warnings` zawiera sygnały do ręcznej oceny. Nagranie może różnić się od transkryptu dostawcy. Nie przechowujemy tego transkryptu.
+
+Nowe raporty zawierają też `captureStatus` przy każdej turze, `issues`, `archiveComplete` i `technicalChecksPassed`. Pierwsze trzy rozmowy z Qwenem poprzedzały dodanie tych pól. Pozostaw oryginalne raporty bez zmian. Jeśli plan powstał przed anulowaniem podglądu, sam jego katalog nie dowodzi rozpoczęcia transmisji. Sprawdź zapis przebiegu, zanim przypiszesz koszt.
+
+Na tym PC `tools/LocalAI.ps1 -DeviceProbe` uruchamia 12 zadań, a `tools/LocalAI.ps1 -DeviceFresh` osiem osobnych zadań. Oba zbiory zostały użyte i są już regresją. Przed kolejnym strojeniem przygotuj niezależną serię. Dane wejściowe są syntetyczne. Pierwszy rekord JSONL opisuje model i skrót zbioru wraz z fikcyjnymi odczytami. Wymaga zainstalowanego qwen3-vl:8b. Lokalny serwer ma wyłączoną chmurę. Skrypty nie pobierają modelu.
+
+Pole `toolsOK` ocenia wykonanie dopuszczalnej listy narzędzi, również gdy później zablokowano treść. `operandsOK` wymaga dostarczenia odpowiedzi, właściwych rozmiarów i liczby oraz oczekiwanej metody użycia pamięci. `answerHints` to pomoc do oceny ręcznej. Przeczytaj treść i porównaj ją z `review`, parametrami oraz wynikiem pomiarów. `delivered` w tym eksperymencie oznacza potwierdzenie symulowane. Czas obejmuje plan i generowanie tekstu na PC lub dojście do miejsca błędu. Porównuj osobno zimny start i rozgrzany proces.
+
+Na AVD oddzielnie uruchom z katalogu projektu `powershell.exe -NoProfile -File tools/VoiceQA.ps1 -Offline -Device`. [Wejścia syntetyczne](../tools/voice-samples.json) mają klucze v-input6 do v-input11. [Symulator](../tools/MockDevice.mjs) po wykryciu energii wejścia i sekundzie ciszy wybiera z góry ustaloną grupę funkcji, sprawdza wyniki Androida i dobiera nagranie. [Skrypt pomiarowy](../tools/DeviceReport.py) zapisuje metadane odrębnie od głosu. [Wyniki](../dowody/0.3.0-device.1/README.md) zawierają ograniczenia i różnice względem próby chmurowej.
+
+## Gemini 3.8 Flash, GPT-6.2 Sol i Qwen3-VL 8B
+
+[Sterownik](flash-compare.mjs) odczytuje [10 zamrożonych przypadków](flash-cases.json), sprawdza SHA-256 po normalizacji LF i w trybie `node benchmark/flash-compare.mjs plan` niczego nie wysyła. [Raport](../dowody/0.3.0-ai.2-dev/README.md) zawiera odczyty lokalne. Każdy model rozpatruje te same dane, bez kryteriów oceny. Wywołania chmurowe są oddzielnie blokowane [warunkami i zgodą](../bridge/GEMINI.md). Porównuj wybór narzędzi, zbędne odczyty, sens wypowiedzi, poprawność blokady filtra, koszt i czas do finalnej odpowiedzi. Wynik techniczny nie zastępuje ręcznej oceny. Nie dostrajaj modelu do zbioru przed zakończeniem porównania.
+
+## Próba modelu z czterema odczytami
+
+Po zbudowaniu debug APK skorzystaj z [instrukcji ai.1](../dowody/0.3.0-ai.1/README.md). `powershell.exe -NoProfile -File tools/LocalAI.ps1 -QA` sprawdza realny tor Androida w trybie QA, przy wyłączonym wejściu mikrofonowym PC. To inny eksperyment niż poniższe 60 symulowanych przypadków. Test zalicza techniczne przejście ścieżek, a znaczenie wypowiedzi wymaga osobnej oceny. Nie wykonuje połączeń z usługowym API.
+
+`powershell.exe -NoProfile -File tools/LocalAI.ps1 -Probe` podaje lokalnemu Qwenowi osiem [pytań](phone-probe.json) w trzech przebiegach, bez Androida. [Sterownik](phone-probe.mjs) wysyła wyłącznie pytanie i wymagane odczyty z fikcyjnego urządzenia. Każda próba ma pustą historię. Klucz oceny, numer i oczekiwane narzędzia pozostają poza modelem. `exactTools` oznacza zgodność zbioru wykonanych odczytów, `evidence` wynik pomocniczego filtra. Wartość true w obu polach nie wystarcza do zaliczenia zadania. Porównaj znaczenie pełnych wypowiedzi z kryteriami w JSON. Nie sumuj powtórzeń jako nowych pytań. Po pierwszym przebiegu zbiór jest jawną regresją.
+
 **Zakres.** Wykonano lokalną próbę 40 syntetycznych wypowiedzi i uruchomiono testy mechanizmu oceny. [Pilot Androida 0.3.0](../dowody/0.3.0-local.1/README.md) ma osobne próby z fikcyjnymi źródłami. Zestaw 60 scenariuszy jest przygotowany do późniejszego porównania adapterów. Nie ma wyników dostawców ani klienta sieciowego. Wszystkie narzędzia tego benchmarku symulują odczyt.
 
 ## Pierwszy etap 0.3.0

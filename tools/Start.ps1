@@ -1,4 +1,4 @@
-param([switch]$QA)
+param([switch]$QA, [switch]$InstallOnly)
 . "$PSScriptRoot\Environment.ps1"
 if (-not (Test-Path $apk)) { & "$PSScriptRoot\Build.ps1" }
 if (-not (Test-Path "$env:ANDROID_AVD_HOME\$avd.ini")) { throw "Brak $avd. Zobacz README.md." }
@@ -14,6 +14,9 @@ if (-not ($devices -match "^$serial\s")) {
     Start-Process -FilePath "$env:ANDROID_HOME\emulator\emulator.exe" -ArgumentList $flags -RedirectStandardOutput "$root\.local\start.log" -RedirectStandardError "$root\.local\start.err" @launch
 }
 $deadline = (Get-Date).AddMinutes(3)
+# PowerShell resolves uninitialised variables in the caller's scope. LocalAI may
+# already have a ready Ollama listener while the emulator is still booting.
+$androidReady = $false
 do {
     if ((Get-Date) -gt $deadline) { throw 'Emulator nie wystartowal. Sprawdz .local\start.log i .local\start.err.' }
     Start-Sleep -Seconds 1
@@ -21,10 +24,11 @@ do {
     if ($listed -match "^$serial\s+device\s*$") {
         $name = @(adb.exe -s $serial emu avd name)
         if (-not $name -or $name[0].Trim() -ne $avd) { throw "Port 5574 nie nalezy do $avd." }
-        $ready = (adb.exe -s $serial shell getprop sys.boot_completed) -eq '1'
+        $androidReady = (adb.exe -s $serial shell getprop sys.boot_completed) -eq '1'
     }
-} until ($ready)
+} until ($androidReady)
 adb.exe -s $serial install -r $apk
 if ($LASTEXITCODE -ne 0) { throw 'Instalacja APK na emulatorze nie powiodla sie.' }
+if ($InstallOnly) { return }
 adb.exe -s $serial shell am start -S -W -n pl.accessos/.MainActivity
 if ($LASTEXITCODE -ne 0) { throw 'Nie udalo sie otworzyc AccessOS.' }

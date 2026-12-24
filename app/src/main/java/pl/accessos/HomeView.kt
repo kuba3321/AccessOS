@@ -1,227 +1,504 @@
 package pl.accessos
 
+import android.Manifest.permission.RECORD_AUDIO
+import android.app.AlertDialog
 import android.content.Context
-import android.graphics.*
-import android.graphics.drawable.GradientDrawable
-import android.graphics.drawable.RippleDrawable
+import android.content.pm.PackageManager
 import android.content.res.ColorStateList
-import android.util.TypedValue
-import android.view.Gravity
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.os.Build
 import android.os.SystemClock
-import android.view.MotionEvent
+import android.text.TextUtils
+import android.view.Gravity
 import android.view.View
+import android.view.WindowInsets
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import android.widget.*
+import kotlin.math.abs
+import kotlin.math.exp
 import kotlin.math.min
-import kotlin.math.roundToInt
-
-private val mint = Color.rgb(102, 245, 206)
-private val ink = Color.rgb(11, 20, 31)
-private val light = Color.rgb(245, 249, 253)
-private val muted = Color.rgb(190, 207, 220)
-private val coral = Color.rgb(255, 143, 125)
-private fun Context.dp(n: Int) = (n * resources.displayMetrics.density).roundToInt()
-
-// A STOP node can never turn into a microphone, even for a delayed click.
-private class TalkButton @JvmOverloads constructor(context: Context, private val active: Boolean = false) : Button(context) {
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    var enableAfterMs = 0L
-
-    init {
-        background = null
-        stateListAnimator = null
-        isSoundEffectsEnabled = false
-        isHapticFeedbackEnabled = false
-        minimumWidth = 0
-        minimumHeight = 0
-        contentDescription = if (active) "Stop. Zatrzymaj" else "Mów. Uruchom mikrofon"
-    }
-
-    override fun performClick(): Boolean {
-        if (!isShown || !isEnabled || SystemClock.uptimeMillis() < enableAfterMs) return false
-        return super.performClick()
-    }
-
-    override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-            if (active) {
-                performClick()
-                return true
-            }
-            if (event.eventTime < enableAfterMs) return false
-        }
-        return if (active) true else super.onTouchEvent(event)
-    }
-
-    override fun onDraw(canvas: Canvas) {
-        val scale = min(width, height) / 300f
-        canvas.save()
-        canvas.translate(width / 2f, height / 2f)
-        canvas.scale(scale, scale)
-        val accent = if (active) coral else mint
-        paint.color = accent
-        paint.style = Paint.Style.FILL
-        paint.alpha = 15
-        canvas.drawCircle(0f, 0f, 148f, paint)
-        paint.alpha = 30
-        canvas.drawCircle(0f, 0f, 132f, paint)
-        paint.style = Paint.Style.STROKE
-        paint.strokeWidth = if (isFocused) 4f else 1f
-        paint.alpha = if (isFocused) 255 else 64
-        canvas.drawCircle(0f, 0f, 148f, paint)
-        paint.style = Paint.Style.FILL
-        paint.alpha = if (isPressed) 192 else 255
-        canvas.drawCircle(0f, 0f, 116f, paint)
-
-        paint.color = ink
-        paint.strokeCap = Paint.Cap.ROUND
-        if (active) {
-            canvas.drawRoundRect(-27f, -55f, 27f, -1f, 8f, 8f, paint)
-        } else {
-            canvas.drawRoundRect(-16f, -70f, 16f, -21f, 16f, 16f, paint)
-            paint.style = Paint.Style.STROKE
-            paint.strokeWidth = 6f
-            canvas.drawArc(-29f, -67f, 29f, -9f, 0f, 180f, false, paint)
-            canvas.drawLine(0f, -9f, 0f, 4f, paint)
-            canvas.drawLine(-12f, 5f, 12f, 5f, paint)
-        }
-        paint.style = Paint.Style.FILL
-        paint.typeface = Typeface.create("sans", Typeface.BOLD)
-        paint.textAlign = Paint.Align.CENTER
-        paint.textSize = (32f * resources.configuration.fontScale).coerceIn(30f, 50f)
-        canvas.drawText(if (active) "STOP" else "Mów", 0f, 60f, paint)
-        canvas.restore()
-    }
-}
 
 class HomeView @JvmOverloads constructor(
     context: Context,
     onPress: () -> Unit = {},
     onCommand: (String) -> Unit = {},
+    private val source: DialogueSource? = null,
+    onReset: () -> Unit = {},
+    private val onStyle: (StyleAction) -> Unit = {},
     onSettings: () -> Unit = {}
-) : ScrollView(context) {
-    private val column = LinearLayout(context).apply {
+) : FrameLayout(context) {
+    private enum class Page { HOME, SETUP, INFO }
+
+    private fun dp(value: Int) = context.ice(value)
+    private fun row() = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
+    private fun vertical() = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
         gravity = Gravity.CENTER_HORIZONTAL
     }
-    private fun dp(n: Int) = context.dp(n)
     private fun layout(w: Int = -1, h: Int = -2, weight: Float = 0f) = LinearLayout.LayoutParams(w, h, weight)
-    private fun label(value: String, size: Int, tint: Int = light, bold: Boolean = false) =
-        TextView(context).apply {
-            text = value
-            textSize = size.toFloat()
-            setTextColor(tint)
-            gravity = Gravity.CENTER
-            if (bold) typeface = Typeface.DEFAULT_BOLD
-        }
+    private fun LinearLayout.gap(height: Int, weight: Float = 0f) =
+        addView(Space(context), layout(-1, dp(height), weight))
+    private fun LinearLayout.divider() = addView(View(context).apply {
+        setBackgroundColor(Ice.stroke)
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+    }, layout(-1, 1))
+    private fun text(value: String, size: Int, color: Int = Ice.white, strong: Boolean = false) =
+        context.type(value, size, color, strong)
 
-    private val title = label("", 38, bold = true)
-    private val detail = label("", 19, muted)
-    private val primary = FrameLayout(context)
-    private val talk = TalkButton(context, false)
-    private val stop = TalkButton(context, true).apply { visibility = GONE }
+    private val screenWidth = resources.configuration.screenWidthDp
+    private val screenHeight = resources.configuration.screenHeightDp
+    private val lowLandscape = screenWidth > screenHeight && screenHeight < 540
+    private val compact = screenWidth < 355 || resources.configuration.fontScale > 1.3f
+    private val home = vertical()
+    private val upper = vertical()
+    private val heading = ScrollView(context)
+    private val column = vertical()
+    private val lower = ScrollView(context)
+    private val pages = ScrollView(context)
+    private val options = vertical()
+    private var page = Page.HOME
+    private var restorePreferences = false
+    private val title = text("", if (lowLandscape) 28 else 35, strong = true).apply {
+        letterSpacing = -0.035f
+        isAccessibilityHeading = true
+    }
+    private val detail = text("", 17, Ice.quiet).apply { setLineSpacing(dp(3).toFloat(), 1f) }
+    private val signature = Signature(context)
+    private val talk = VoiceAction(context, false)
+    private val stop = VoiceAction(context, true).apply { visibility = GONE }
+    private val settings = Button(context)
+    private val help = text("", 15, Ice.quiet)
+    private val example = text("", 18, Ice.white, true)
     private val mode = Button(context)
     private var questions = false
     private var previous = Screen()
-    private val tests = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+    private val tests = vertical()
     private val keys = mutableListOf<Button>()
+    private val draft = EditText(context)
+    private val ask = Button(context)
+    private val preferences = mutableListOf<Pair<StyleAction, Button>>()
+    private var style = SpeakingStyle()
+    private val live = Switch(context)
+    private val microphone = text("", 15, Ice.quiet)
     private val progress = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply {
-        progressTintList = ColorStateList.valueOf(mint)
-        progressBackgroundTintList = ColorStateList.valueOf(0xFF344A57.toInt())
+        progressTintList = ColorStateList.valueOf(Ice.frost)
+        progressBackgroundTintList = ColorStateList.valueOf(Ice.stroke)
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
     }
-    private val settings = Button(context)
-    private val help = label("Spróbuj powiedzieć", 15, muted)
-    private val example = label("", 20, bold = true)
 
     init {
-        isFillViewport = true
-        setBackgroundColor(ink)
+        setBackgroundColor(Ice.night)
         setOnApplyWindowInsetsListener { _, insets ->
             @Suppress("DEPRECATION")
-            setPadding(insets.systemWindowInsetLeft, insets.systemWindowInsetTop,
-                insets.systemWindowInsetRight, insets.systemWindowInsetBottom)
+            if (Build.VERSION.SDK_INT >= 30) {
+                val area = insets.getInsets(WindowInsets.Type.systemBars() or
+                    WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
+                setPadding(area.left, area.top, area.right, area.bottom)
+            } else {
+                setPadding(insets.systemWindowInsetLeft, insets.systemWindowInsetTop,
+                    insets.systemWindowInsetRight, insets.systemWindowInsetBottom)
+            }
             insets
         }
-        addView(column, LayoutParams(-1, -2))
-        column.setPadding(dp(18), dp(14), dp(18), dp(18))
-        val row = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
-        row.addView(ImageView(context).apply { setImageResource(R.drawable.access) }, layout(dp(44), dp(44)))
-        row.addView(label("AccessOS", 22, bold = true).apply {
-            gravity = Gravity.START or Gravity.CENTER_VERTICAL
-        }, layout(0, -2, 1f))
-        row.addView(label("●  Offline", 14, mint, true).apply {
-            setPadding(dp(13), dp(7), dp(13), dp(7))
-            background = rounded(0xFF153531.toInt(), 22)
-        }, layout(-2))
-        column.addView(row, layout())
-        gap(8, 1f)
-        title.apply {
-            maxLines = 2
-            setAutoSizeTextTypeUniformWithConfiguration(23, 40, 1, TypedValue.COMPLEX_UNIT_SP)
-        }
-        column.addView(title, layout(-1, dp(58)))
-        detail.setPadding(dp(5), 0, dp(5), 0)
-        detail.minLines = 4
-        column.addView(detail, layout())
-        gap(5, 0.6f)
+        val span = if (screenWidth > 640) dp(596) else LayoutParams.MATCH_PARENT
+        val homeSpan = if (lowLandscape) LayoutParams.MATCH_PARENT else span
+        addView(home, LayoutParams(homeSpan, -1, Gravity.CENTER_HORIZONTAL))
+        addView(pages, LayoutParams(span, -1, Gravity.CENTER_HORIZONTAL))
+        pages.visibility = GONE
+        pages.addView(options, LayoutParams(-1, -2))
+        options.setPadding(dp(20), dp(12), dp(20), dp(28))
+
+        // Keep the action on the physical centre line, even when a disclosure,
+        // large fonts, mail controls or an error need their own scroll area.
+        heading.isFillViewport = true
+        heading.addView(upper, LayoutParams(-1, -2))
+        lower.isFillViewport = true
+        lower.addView(column, LayoutParams(-1, -2))
         talk.setOnClickListener { if (!previous.active) onPress() }
         stop.setOnClickListener { if (previous.active) onPress() }
-        primary.addView(talk, FrameLayout.LayoutParams(-1, -1))
-        primary.addView(stop, FrameLayout.LayoutParams(-1, -1))
-        val screenWidth = resources.configuration.screenWidthDp
-        val diameter = min(294, min(screenWidth - 36, (resources.configuration.screenHeightDp * 0.33).toInt().coerceAtLeast(210)))
-        column.addView(primary, layout(dp(diameter), dp(diameter)))
-        gap(8, 0.7f)
-        column.addView(help, layout())
-        column.addView(progress, layout(-1, dp(15)).apply { setMargins(dp(24), 0, dp(24), 0) })
-        column.addView(example, layout())
+        home.setPadding(0, dp(4), 0, dp(4))
+        if (lowLandscape) {
+            // Share the width instead of using two short vertical scrollports.
+            // Both side columns may scroll independently; STOP never scrolls.
+            home.addView(header(), layout())
+            val body = row().apply { isBaselineAligned = false }
+            body.addView(heading, layout(0, -1, 1f))
+            val action = FrameLayout(context)
+            action.addView(talk, LayoutParams(-2, -2, Gravity.CENTER))
+            action.addView(stop, LayoutParams(-2, -2, Gravity.CENTER))
+            body.addView(action, layout(if (compact) -2 else dp(166)))
+            body.addView(lower, layout(0, -1, 1f))
+            home.addView(body, layout(-1, 0, 1f))
+            // Balance the app bar while keeping space for the controls on small displays.
+            home.gap(if (screenHeight >= 360) 54 else 30)
+            upper.setPadding(dp(14), 0, dp(12), 0)
+            column.setPadding(dp(6), 0, dp(12), 0)
+            column.gravity = Gravity.CENTER
+        } else {
+            val head = vertical()
+            head.addView(header(), layout())
+            head.addView(heading, layout(-1, 0, 1f))
+            home.addView(head, layout(-1, 0, 1f))
+            home.addView(talk, layout(-2))
+            home.addView(stop, layout(-2))
+            home.addView(lower, layout(-1, 0, 1f))
+            upper.setPadding(dp(24), dp(8), dp(24), dp(18))
+            column.setPadding(dp(20), dp(20), dp(20), dp(16))
+        }
+        upper.gap(0, 1f)
+        upper.addView(signature, if (lowLandscape) layout(dp(135), dp(48)) else layout(dp(196), dp(76)))
+        upper.gap(12)
+        upper.addView(title, layout())
+        upper.gap(10)
+        upper.addView(detail, layout())
+        upper.gap(8, .65f)
+
         settings.apply {
             setText(R.string.open_permissions)
             isAllCaps = false
-            setTextColor(mint)
+            minimumHeight = dp(50)
+            setTextColor(Ice.frost)
+            background = context.touch()
             setOnClickListener { onSettings() }
             visibility = GONE
         }
         column.addView(settings, layout())
-        gap(10, 1.2f)
-        column.addView(View(context).apply { setBackgroundColor(0xFF2C3C4C.toInt()) }, layout(-1, dp(1)))
-        gap(10)
-        val category = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
-        category.addView(label("Test bez mikrofonu", 15, muted, true).apply {
+        column.addView(help, layout())
+        column.addView(progress, layout(-1, dp(12)).apply { setMargins(dp(24), 0, dp(24), 0) })
+        example.setPadding(0, dp(5), 0, dp(8))
+        column.addView(example, layout())
+        if (lowLandscape) column.gap(4) else column.gap(8, 1f)
+        when {
+            source == null -> buildShortcuts(onCommand)
+            !source.realtime -> buildDialogue(onCommand, onReset)
+            source.deviceMode -> column.addView(ScreenLab.panel(context), layout())
+            source == DialogueSource.PRACTICE -> buildPreferences(column, false)
+        }
+    }
+
+    private fun header() = row().apply {
+        setPadding(dp(18), dp(6), dp(8), 0)
+        if (!compact) addView(ImageView(context).apply {
+            setImageDrawable(IceIcon(context, Glyph.MARK, Ice.frost, 29))
+            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+        }, layout(dp(32), dp(48)))
+        addView(text("AccessOS", 20, strong = true).apply {
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            letterSpacing = -.025f
+            setPadding(dp(6), 0, 0, 0)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }, layout(0, -2, 1f))
+        addView(text("●  " + (source?.label ?: "Offline"), 13,
+            if (source?.isCloud == true) Ice.warm else Ice.frost, true).apply {
+            setPadding(dp(4), 0, dp(6), 0)
+            maxLines = 2
+        }, layout(-2))
+        addView(context.iconAction(Glyph.SETUP, "Ustawienia AccessOS") {
+            if (!previous.active) open(Page.SETUP)
+        }, layout(dp(48), dp(48)))
+    }
+
+    internal fun back(): Boolean {
+        if (page == Page.HOME) return false
+        open(if (page == Page.INFO) Page.SETUP else Page.HOME)
+        return true
+    }
+
+    internal fun refreshSetup() {
+        if (page != Page.SETUP) return
+        live.isChecked = LiveSetup.enabled(context)
+        microphone.text = if (context.checkSelfPermission(RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
+            "Dostęp do mikrofonu przyznany" else "Brak dostępu do mikrofonu"
+    }
+
+    private fun open(next: Page) {
+        if (next != Page.HOME && previous.active) return
+        page = next
+        home.visibility = if (page == Page.HOME) VISIBLE else GONE
+        pages.visibility = if (page == Page.HOME) GONE else VISIBLE
+        preferences.removeAll { it.second.tag == "settings" }
+        options.removeAllViews()
+        if (page == Page.HOME) return
+        val name = if (page == Page.SETUP) "Ustawienia" else "Diagnostyka"
+        pages.accessibilityPaneTitle = name
+        options.addView(row().apply {
+            addView(context.iconAction(Glyph.BACK, "Wróć") { back() }, layout(dp(48), dp(48)))
+            addView(text(name, 25, strong = true).apply {
+                isAccessibilityHeading = true
+                gravity = Gravity.START
+            }, layout(0, -2, 1f))
+        }, layout())
+        if (page == Page.SETUP) buildSettings() else buildDiagnostics()
+        pages.scrollTo(0, 0)
+        pages.alpha = .75f
+        pages.animate().alpha(1f).setDuration(150).start()
+    }
+
+    private fun section(name: String) {
+        options.gap(24)
+        options.addView(text(name, 16, Ice.frost, true).apply {
+            gravity = Gravity.START
+            isAccessibilityHeading = true
+        }, layout())
+        options.gap(10)
+    }
+
+    private fun note(content: String) {
+        options.addView(text(content, 16, Ice.quiet).apply {
+            gravity = Gravity.START
+            setLineSpacing(dp(3).toFloat(), 1f)
+            setPadding(0, dp(6), 0, dp(10))
+        }, layout())
+    }
+
+    private fun setting(label: String, action: () -> Unit) {
+        options.divider()
+        options.addView(Button(context).apply {
+            text = label
+            gravity = Gravity.CENTER_VERTICAL or Gravity.START
+            textSize = 17f
+            isAllCaps = false
+            minimumHeight = dp(58)
+            setTextColor(Ice.white)
+            setPadding(dp(4), dp(9), dp(4), dp(9))
+            background = context.touch(0, 12)
+            setCompoundDrawablesRelative(null, null, IceIcon(context, Glyph.NEXT, Ice.quiet, 20), null)
+            setOnClickListener { if (!previous.active && page == Page.SETUP) action() }
+        }, layout())
+    }
+
+    private fun buildSettings() {
+        val disclosure = "Po wywołaniu asystenta włączy się mikrofon. Telefon prześle rozpoznany tekst i dozwolone etykiety z fikcyjnej aplikacji na sparowany komputer. Bez chmury. Usługa dostępności wymaga osobnej zgody."
+        options.gap(24)
+        live.apply {
+            text = "AccessOS Live"
+            textSize = 20f
+            typeface = Ice.medium
+            setTextColor(Ice.white)
+            isSaveEnabled = false
+            minimumHeight = dp(56)
+            setOnClickListener {
+                if (isChecked) {
+                    isChecked = false
+                    AlertDialog.Builder(context)
+                        .setTitle("Włączyć AccessOS Live?")
+                        .setMessage(disclosure)
+                        .setNegativeButton("Anuluj", null)
+                        .setPositiveButton("Włącz") { _, _ ->
+                            if (!previous.active && page == Page.SETUP) {
+                                LiveSetup.enable(context, true)
+                                refreshSetup()
+                            }
+                        }.create().apply {
+                            window?.setBackgroundDrawable(android.graphics.drawable.InsetDrawable(
+                                context.surface(Ice.surface, 24, Ice.stroke), dp(12)
+                            ))
+                            show()
+                            getButton(AlertDialog.BUTTON_NEGATIVE).apply {
+                                isAllCaps = false
+                                setTextColor(Ice.quiet)
+                                background = context.touch(0, 24)
+                                minimumHeight = dp(48)
+                            }
+                            getButton(AlertDialog.BUTTON_POSITIVE).apply {
+                                isAllCaps = false
+                                setTextColor(Ice.ink)
+                                background = context.touch(Ice.frost, 24)
+                                minimumHeight = dp(48)
+                                setPadding(dp(20), 0, dp(20), 0)
+                            }
+                        }
+                } else {
+                    LiveSetup.enable(context, false)
+                    refreshSetup()
+                }
+            }
+        }
+        options.addView(live, layout())
+        note(disclosure)
+        section("Uprawnienia")
+        setting("Domyślny asystent") { LiveSetup.requestRole(context) }
+        setting("Usługa dostępności") { LiveSetup.accessibility(context) }
+        setting("Mikrofon") { LiveSetup.permission(context) }
+        microphone.gravity = Gravity.START
+        options.addView(microphone, layout())
+        refreshSetup()
+        if (source?.realtime == true) {
+            section("Sposób mówienia")
+            buildPreferences(options, true)
+        }
+        section("Dla dewelopera")
+        setting("Diagnostyka") { open(Page.INFO) }
+    }
+
+    private fun buildDiagnostics() {
+        section("Aplikacja")
+        @Suppress("DEPRECATION")
+        val version = context.packageManager.getPackageInfo(context.packageName, 0).versionName
+        note("AccessOS " + version + "\nAndroid " + Build.VERSION.RELEASE + "  ·  API " + Build.VERSION.SDK_INT)
+        section("Rozmowa")
+        note((source?.label ?: "Offline") + "\n" + (source?.recipientHint ?: "Lokalne rozpoznawanie i synteza mowy"))
+        val stats = previous.stats
+        if (stats != null) {
+            note("Pierwszy fragment odpowiedzi po " + stats.ttftMs + " ms\nOdczyty urządzenia: " + stats.tools.size)
+        }
+        section("AccessOS Live")
+        note(if (LiveSetup.enabled(context)) "Włączony w aplikacji" else "Wyłączony w aplikacji")
+        note(if (context.checkSelfPermission(RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
+            "Dostęp do mikrofonu przyznany" else "Brak dostępu do mikrofonu")
+    }
+
+    private fun buildPreferences(parent: LinearLayout, settingsPage: Boolean) {
+        StyleAction.entries.chunked(if (compact) 1 else 2).forEach { actions ->
+            val strip = row()
+            for (action in actions) {
+                val control = shortcut().apply {
+                    if (settingsPage) tag = "settings"
+                    setTextColor(when (action) {
+                        StyleAction.HEAR -> Ice.frost
+                        StyleAction.CLEAR -> Ice.warm
+                        else -> Ice.white
+                    })
+                    setOnClickListener {
+                        if (!previous.active) {
+                            restorePreferences = page == Page.SETUP
+                            onStyle(action)
+                        }
+                    }
+                }
+                preferences.add(action to control)
+                strip.addView(control, layout(0, -2, 1f).apply { setMargins(dp(3), dp(3), dp(3), dp(3)) })
+            }
+            parent.addView(strip, layout())
+        }
+        style(style)
+    }
+
+    internal fun style(value: SpeakingStyle?) {
+        if (value == null) return
+        style = value
+        for ((action, button) in preferences) {
+            val (label, description) = when (action) {
+                StyleAction.LENGTH -> value.lengthLabel to "Długość odpowiedzi. " + value.lengthLabel + ". Naciśnij, aby zmienić"
+                StyleAction.ADDRESS -> value.addressLabel to "Forma zwracania się. " + value.addressLabel + ". Naciśnij, aby zmienić"
+                StyleAction.HEAR -> "Odsłuchaj" to "Odsłuchaj zapisane preferencje"
+                StyleAction.CLEAR -> "Usuń" to "Usuń zapisane preferencje i przywróć ustawienia początkowe"
+            }
+            if (button.text != label) button.text = label
+            if (button.contentDescription != description) button.contentDescription = description
+        }
+    }
+
+    fun clearDraft() {
+        draft.text.clear()
+        draft.clearFocus()
+    }
+
+    private fun shortcut() = Button(context).apply {
+        isAllCaps = false
+        textSize = 16f
+        setTextColor(Ice.white)
+        setPadding(dp(4), dp(9), dp(4), dp(9))
+        minHeight = dp(52)
+        minimumHeight = dp(52)
+        stateListAnimator = null
+        background = context.touch()
+    }
+
+    private fun buildDialogue(onCommand: (String) -> Unit, onReset: () -> Unit) {
+        val row = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
+        row.addView(text("Rozmowa", 16, Ice.quiet, true).apply {
             gravity = Gravity.START
         }, layout(0, -2, 1f))
-        category.addView(mode.apply {
+        row.addView(mode.apply {
+            setText(R.string.new_conversation)
+            contentDescription = "Nowa rozmowa. Wyczyść pamięć rozmowy"
             isAllCaps = false
-            setTextColor(mint)
             textSize = 16f
+            setTextColor(Ice.frost)
             minimumHeight = dp(48)
-            setPadding(dp(16), 0, dp(16), 0)
-            background = RippleDrawable(ColorStateList.valueOf(0x553FE6BF), rounded(0xFF153531.toInt(), 22), null)
+            background = context.touch(0)
+            setPadding(dp(14), 0, dp(14), 0)
             setOnClickListener {
-                questions = !questions
-                render(previous)
+                clearDraft()
+                onReset()
             }
         }, layout(-2))
-        column.addView(category, layout())
-        gap(6)
-        val stacked = resources.configuration.fontScale > 1.3f || screenWidth < 355
+        column.addView(row, layout())
+        column.gap(10)
+        fun submit() {
+            val text = draft.text.toString().trim()
+            if (previous.active || text.isBlank()) return
+            context.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(windowToken, 0)
+            onCommand(text)
+        }
+        val editor = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
+        draft.apply {
+            isSaveEnabled = false
+            importantForAutofill = IMPORTANT_FOR_AUTOFILL_NO
+            hint = "Wpisz pytanie"
+            setHintTextColor(Ice.quiet)
+            textSize = 18f
+            setTextColor(Ice.white)
+            isSingleLine = true
+            minimumHeight = dp(56)
+            gravity = Gravity.CENTER_VERTICAL
+            imeOptions = EditorInfo.IME_ACTION_SEND or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+            setOnEditorActionListener { _, action, _ ->
+                if (action == EditorInfo.IME_ACTION_SEND) { submit(); true } else false
+            }
+            setPadding(dp(14), 0, dp(14), 0)
+            background = context.surface(Ice.surface, 16, Ice.stroke)
+        }
+        editor.addView(draft, layout(0, dp(56), 1f))
+        editor.addView(ask.apply {
+            setText(R.string.ask)
+            isAllCaps = false
+            textSize = 17f
+            setTextColor(Ice.ink)
+            minHeight = dp(56)
+            minimumHeight = dp(56)
+            typeface = Ice.medium
+            background = context.touch(Ice.frost)
+            setPadding(dp(15), 0, dp(15), 0)
+            setOnClickListener { submit() }
+        }, layout(-2).apply { marginStart = dp(8) })
+        column.addView(editor, layout())
+    }
+
+    private fun buildShortcuts(onCommand: (String) -> Unit) {
+        column.addView(row().apply {
+            addView(text("Skróty", 16, Ice.quiet, true).apply {
+                gravity = Gravity.START
+                isAccessibilityHeading = true
+                setPadding(dp(6), 0, 0, 0)
+            }, layout(0, -2, 1f))
+            addView(mode.apply {
+                isAllCaps = false
+                textSize = 16f
+                setTextColor(Ice.frost)
+                background = context.touch(0)
+                minimumHeight = dp(48)
+                setPadding(dp(14), 0, dp(8), 0)
+                setOnClickListener {
+                    questions = !questions
+                    render(previous)
+                }
+            }, layout(-2))
+        }, layout())
         repeat(2) {
-            val strip = LinearLayout(context)
-            if (stacked) strip.orientation = LinearLayout.VERTICAL
+            val strip = row()
+            if (compact) strip.orientation = LinearLayout.VERTICAL
             repeat(3) {
-                val key = Button(context).apply {
-                    isAllCaps = false
-                    setPadding(dp(2), dp(6), dp(2), dp(6))
-                    setTextColor(light)
-                    textSize = 17f
-                    minHeight = dp(52)
-                    minimumHeight = dp(52)
-                    background = RippleDrawable(ColorStateList.valueOf(0x553FE6BF), rounded(0xFF223445.toInt(), 14), null)
-                    setOnClickListener { onCommand(tag as String) }
+                val key = shortcut().apply {
+                    setOnClickListener { if (!previous.active) onCommand(tag as String) }
                 }
                 keys.add(key)
-                val param = if (stacked) layout() else layout(0, -2, 1f)
-                param.setMargins(dp(4), dp(3), dp(4), dp(3))
+                val param = if (compact) layout() else layout(0, -2, 1f)
+                param.setMargins(dp(3), dp(3), dp(3), dp(3))
                 strip.addView(key, param)
             }
             tests.addView(strip, layout())
@@ -229,27 +506,65 @@ class HomeView @JvmOverloads constructor(
         column.addView(tests, layout())
     }
 
-    private fun rounded(fill: Int, radius: Int) = GradientDrawable().apply {
-        setColor(fill)
-        cornerRadius = dp(radius).toFloat()
-    }
-
-    private fun gap(height: Int, weight: Float = 0f) = column.addView(Space(context), layout(-1, dp(height), weight))
-
     fun render(state: Screen) {
         if (previous.mail != null && state.mail == null) questions = false
         if (previous.active && !state.active) talk.enableAfterMs = SystemClock.uptimeMillis() + 320
+        if (state.active && page != Page.HOME) open(Page.HOME)
+        if (previous.title != state.title || previous.hint != state.hint) heading.scrollTo(0, 0)
+        if (state.active && !previous.active) lower.scrollTo(0, 0)
         previous = state
         title.text = state.title
         detail.text = state.hint
+        val signatureHeight = if (lowLandscape) 340 else 690
+        signature.visibility = if (state.hint.length > 105 || screenHeight < signatureHeight ||
+            resources.configuration.fontScale > 1.3f) GONE else VISIBLE
         stop.visibility = if (state.active) VISIBLE else GONE
         talk.visibility = if (state.active) GONE else VISIBLE
         settings.visibility = if (state.settings) VISIBLE else GONE
+        progress.visibility = GONE
+        if (source?.realtime == true) {
+            for ((_, button) in preferences) {
+                button.isEnabled = !state.active
+                button.alpha = if (state.active) 0.6f else 1f
+            }
+            help.setTextColor(if (state.liveStatus == null) Ice.quiet else Ice.frost)
+            help.text = state.jobStatus ?: state.liveStatus ?: source.recipientHint
+            example.text = when {
+                state.liveStatus != null -> "STOP wyłącza mikrofon"
+                state.active -> "Naciśnij STOP, aby przerwać"
+                source.deviceMode -> "„Co zdążę zrobić przed wyjściem?”"
+                else -> "„Czy telefon się ładuje?”"
+            }
+            if (!state.active && restorePreferences) {
+                restorePreferences = false
+                open(Page.SETUP)
+            }
+            return
+        }
+        if (source != null) {
+            if (state.acceptedInput) clearDraft()
+            mode.isEnabled = !state.active
+            draft.isEnabled = !state.active
+            ask.isEnabled = !state.active
+            ask.alpha = if (state.active) 0.55f else 1f
+            val sources = state.stats?.tools?.mapNotNull { toolLabels[it] }
+            help.text = when {
+                sources == null -> if (source.isCloud) "Test w chmurze • tylko odczyt" else "Lokalny model • tylko odczyt"
+                sources.isEmpty() -> "Odpowiedź bez odczytu telefonu"
+                else -> "Odczyt z telefonu • " + sources.joinToString(", ")
+            }
+            example.text = when {
+                state.active -> "Naciśnij STOP, aby przerwać"
+                state.stats != null -> "Możesz dopytać"
+                else -> "„Ile mam miejsca na zdjęcia?”"
+            }
+            return
+        }
         val mark = state.mail
-        progress.visibility = if (mark == null) INVISIBLE else VISIBLE
-        help.setTextColor(if (mark == null) muted else mint)
+        help.visibility = if (mark == null && state.active) GONE else VISIBLE
         if (mark != null) {
             val number = (state.readingIndex ?: mark.current) + 1
+            progress.visibility = VISIBLE
             progress.max = mark.size
             progress.progress = number
             help.text = context.getString(R.string.position, number, mark.size, mark.pace.label)
@@ -259,8 +574,8 @@ class HomeView @JvmOverloads constructor(
                 else -> "„Czytaj dalej” lub „Zakończ”"
             }
         } else {
-            help.text = if (state.active) "Aby przerwać" else "Spróbuj powiedzieć"
-            example.text = if (state.active) "Naciśnij STOP" else "„Przeczytaj wiadomość”"
+            help.text = "Spróbuj powiedzieć"
+            example.text = if (state.active) "" else "„Przeczytaj wiadomość”"
         }
         mode.text = if (questions) "Sterowanie" else "Pytania"
         mode.contentDescription = if (questions) "Pokaż sterowanie bez mikrofonu" else "Pokaż przykładowe pytania"
@@ -290,12 +605,39 @@ class HomeView @JvmOverloads constructor(
                 contentDescription = "Test bez mikrofonu. $command"
                 isEnabled = !state.active && !(!questions && index == 3 && mark?.finished == true)
                 setTextColor(when {
-                    index == 0 && mark != null -> mint
-                    index == 5 && !questions -> coral
-                    else -> light
+                    index == 0 && mark != null -> Ice.frost
+                    index == 5 && !questions -> Ice.warm
+                    else -> Ice.white
                 })
             }
         }
-        if (state.active) post { scrollTo(0, (primary.top - height / 4).coerceAtLeast(0)) }
+    }
+}
+
+// A fixed, two-peak signature on the landing page. Only the live panel
+// visualises microphone amplitude. Idle artwork never simulates a recording.
+private class Signature(context: Context) : View(context) {
+    private val pen = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Ice.frost }
+    private val envelope = FloatArray(43) { i ->
+        val x = i / 42.0
+        fun peak(mid: Double, width: Double): Double {
+            val t = (x - mid) / width
+            return exp(-t * t)
+        }
+        (0.25 * peak(.215, .065) + .98 * peak(.403, .068) +
+            .67 * peak(.578, .078) + .32 * peak(.745, .052)).toFloat()
+    }
+    init { importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO }
+
+    override fun onDraw(canvas: Canvas) {
+        val step = width / envelope.size.toFloat()
+        val r = step * .26f
+        val mid = height * .5f
+        envelope.forEachIndexed { index, value ->
+            val x = step * (index + .5f)
+            val h = r + value * (mid - r)
+            pen.alpha = (60 + 195 * (1f - abs(index / 21f - 1f))).toInt()
+            canvas.drawRoundRect(x - r, mid - h, x + r, mid + h, r, r, pen)
+        }
     }
 }

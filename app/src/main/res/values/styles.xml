@@ -1,12 +1,18 @@
 <resources>
+    <string name="new_conversation">Nowa rozmowa</string>
+    <string name="ask">Zapytaj</string>
     <string name="position">Zdanie %1$d z %2$d   ·   %3$s</string>
     <string name="open_permissions">Otwórz uprawnienia</string>
     <style name="Theme.AccessOS" parent="android:style/Theme.Material.NoActionBar">
-        <item name="android:windowBackground">#0B141F</item>
-        <item name="android:fontFamily">sans</item>
-        <item name="android:colorAccent">#66F5CE</item>
-        <item name="android:navigationBarColor">#0B141F</item>
-        <item name="android:statusBarColor">#0B141F</item>
+        <item name="android:windowBackground">#0C0F13</item>
+        <item name="android:fontFamily">sans-serif</item>
+        <item name="android:colorAccent">#A4D8FF</item>
+        <item name="android:colorControlHighlight">#447CB6DD</item>
+        <item name="android:textColorPrimary">#F1F5FB</item>
+        <item name="android:textColorSecondary">#ADB9C6</item>
+        <item name="android:navigationBarColor">#0C0F13</item>
+        <item name="android:statusBarColor">#0C0F13</item>
+        <item name="android:windowLightNavigationBar">false</item>
         <item name="android:windowLightStatusBar">false</item>
     </style>
 </resources>

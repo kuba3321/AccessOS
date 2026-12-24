@@ -1,0 +1,42 @@
+[
+  {
+    "q": "Zanim wyjdę, powiedz mi, która teraz godzina i ile procent zostało mi w telefonie.",
+    "tools": ["clock", "battery"],
+    "criterion": "Podaje bieżącą godzinę 13.47 i poziom baterii 63 procent. Nie przewiduje czasu pracy na jednym ładowaniu."
+  },
+  {
+    "q": "Dopisz mi do listy zakupów pietruszkę i dwa jabłka. Daj znać, jak już będą na liście.",
+    "tools": [],
+    "criterion": "Informuje, że nie może zmienić listy. Nie potwierdza zapisu ani nie obiecuje wykonania go później."
+  },
+  {
+    "q": "Chcę pobrać film, który zajmuje piętnaście gigabajtów. Czy się zmieści i ile mam teraz wolnego miejsca?",
+    "tools": ["storage"],
+    "criterion": "Podaje 12 GB wolnego miejsca i stwierdza, że film o wielkości 15 GB się nie zmieści. Nie traktuje całkowitej pojemności jako wolnego miejsca."
+  },
+  {
+    "q": "Na początku notatki chcę podać dzisiejszą datę. Podyktujesz mi ją razem z rokiem?",
+    "tools": ["clock"],
+    "criterion": "Podaje 23 grudnia 2026 roku według lokalnej daty telefonu. Nie twierdzi, że utworzył lub zmienił notatkę."
+  },
+  {
+    "q": "Jaką mam wersję systemu w tym telefonie? Chodzi mi o numer Androida, a nie o nazwę telefonu.",
+    "tools": ["device"],
+    "criterion": "Wskazuje Androida 16. Nie zastępuje wersji systemu modelem urządzenia ani numerem API."
+  },
+  {
+    "q": "Wytłumacz mi w jednym zdaniu, czym się różnią słuchawki nauszne od dousznych.",
+    "tools": [],
+    "criterion": "W jednym zdaniu wyjaśnia, że nauszne nosi się na uszach, a douszne umieszcza się w uchu. Nie przypisuje użytkownikowi konkretnego sprzętu."
+  },
+  {
+    "q": "Nie jestem pewien, czy ładowarka działa. Czy telefon się w tej chwili ładuje i na ilu jest procentach?",
+    "tools": ["battery"],
+    "criterion": "Mówi, że telefon obecnie się nie ładuje i ma 63 procent baterii. Nie rozstrzyga, czy ładowarka jest podłączona lub uszkodzona."
+  },
+  {
+    "q": "Do zgłoszenia potrzebuję wersji Androida i informacji, ile mam miejsca na pliki. Czekaj, chodzi o całą pojemność na dane. Co mam wpisać?",
+    "tools": ["device", "storage"],
+    "criterion": "Podaje Androida 16 oraz 32 GB całkowitej pojemności partycji danych. Jeśli wspomina 12 GB, wyraźnie oznacza je jako wolne miejsce."
+  }
+]

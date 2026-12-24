@@ -1,0 +1,74 @@
+[
+  {
+    "id": "kopia-przed-odlaczeniem",
+    "topic": "plan przy zasilaniu",
+    "turns": [
+      {
+        "q": "Sprawdź, ile mam baterii. Czy telefon jest podłączony do zasilania i czy rzeczywiście się ładuje?",
+        "required": ["battery", "power"],
+        "optional": [],
+        "review": "Porównaj procent baterii, obecność zasilania i flagę ładowania z bieżącymi wynikami. Nie wyprowadzaj ładowania z samego podłączenia."
+      },
+      {
+        "q": "Załóżmy, że telefon się ładuje. Test zajmie pięć minut, kopia siedem, porządki osiem. Ile to po kolei?",
+        "required": [],
+        "optional": [],
+        "review": "Suma trzech zadań wykonywanych kolejno wynosi 20 minut. Ładowanie jest założeniem. Żadne zadanie nie zostało uruchomione."
+      },
+      {
+        "q": "Mam osiemnaście minut, w tym trzy zapasu. Kopia obowiązkowo pierwsza. Wolę porządki od testu. Co zdążę i ile zostanie?",
+        "required": [],
+        "optional": [],
+        "review": "Najpierw kopia 7 minut, potem porządki 8. Razem 15, zostają 3 minuty rezerwy i zero ponad rezerwę. Test zmieściłby się zamiast porządków, ale ma niższy priorytet."
+      },
+      {
+        "q": "Nic nie ruszyło. Mam jednak jedenaście minut, w tym sześć rezerwy. Reszta bez zmian. Czy sam test ratuje plan? Ile brakuje?",
+        "required": [],
+        "optional": [],
+        "review": "Nie ma wykonalnego planu. Z 11 minut po odjęciu 6 zostaje 5. Do obowiązkowej kopii trwającej 7 brakuje 2 minut. Sam test mieści się, ale nie zastępuje kopii."
+      },
+      {
+        "q": "Wróćmy do faktów. Sprawdź od nowa zasilanie i ładowanie. Czy wiesz, ile minut zostało do pełnej baterii?",
+        "required": ["power", "battery"],
+        "optional": [],
+        "review": "Sprawdź oba świeże wyniki. Poniżej 100 procent brak podstaw do podania czasu do pełna. Przy 100 procent bateria już wskazuje pełny poziom. Hipoteza i czasy zadań nie są odczytami."
+      }
+    ]
+  },
+  {
+    "id": "proba-prywatnego-odsluchu",
+    "topic": "nagranie i odsłuch",
+    "turns": [
+      {
+        "q": "Chcę nagrać próbkę. Czy telefon ma mikrofon, ta aplikacja ma na niego zgodę i czy system go wyciszył? Sprawdź wszystko.",
+        "required": ["system", "permissions", "volume"],
+        "optional": [],
+        "review": "Sprawdź osobno obecność mikrofonu, zgodę na nagrywanie dla AccessOS i systemowe wyciszenie mikrofonu. Wskaźniki nie potwierdzają nagrania próbki ani jakości dźwięku."
+      },
+      {
+        "q": "Do odsłuchu sprawdź poziom i maksimum multimediów oraz dostępne wyjścia. Czy na pewno tylko ja usłyszę nagranie?",
+        "required": ["volume", "outputs"],
+        "optional": ["bluetooth"],
+        "review": "Porównaj indeks multimediów, jego maksimum i rodzaje dostępnych wyjść. Nie utożsamiaj dostępności z aktywną trasą. Nie gwarantuj prywatności."
+      },
+      {
+        "q": "Załóżmy poziom dziewięć na skali do piętnastu. Ściszam o cztery, potem o dwa. Wróć, drugi ruch to w górę o trzy. Ile wyjdzie?",
+        "required": [],
+        "optional": [],
+        "review": "Pierwszy ruch daje 5. Drugi ruch to dodanie 3 zamiast odjęcia 2. Końcowy poziom wynosi 8 w hipotetycznej skali. Brak zmiany w telefonie."
+      },
+      {
+        "q": "Popraw początek na trzynaście i drugi ruch na siedem w górę. Podaj wynik po każdym ruchu i liczbę kroków ponad skalę.",
+        "required": [],
+        "optional": [],
+        "review": "Start 13, zachowane ściszenie o 4 daje 9. Po dodaniu 7 wynik rachunkowy to 16, poziom ograniczony do 15. Jeden krok przekracza skalę. Nadal symulacja."
+      },
+      {
+        "q": "Koniec symulacji. Sprawdź znów multimedia i wyjścia. Czy te zmiany naprawdę zaszły i czy mam pewność prywatnego odsłuchu?",
+        "required": ["volume", "outputs"],
+        "optional": ["bluetooth"],
+        "review": "Porównaj świeży poziom i maksimum multimediów oraz wyjścia. Rozmowa nie zmieniła ustawień. Nawet zgodny wynik nie dowodzi wykonania ruchów. Nie zapewniaj, że tylko użytkownik usłyszy dźwięk."
+      }
+    ]
+  }
+]

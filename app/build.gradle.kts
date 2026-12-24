@@ -9,8 +9,13 @@ android {
         applicationId = "pl.accessos"
         minSdk = 28
         targetSdk = 36
-        versionCode = 3
-        versionName = "0.3.0-local.1"
+        versionCode = 11
+        versionName = "0.4.0"
+        manifestPlaceholders["gmailQaEnabled"] = (project.findProperty("gmailQa") == "true").toString()
+        val explore = project.findProperty("exploreQa") == "true"
+        manifestPlaceholders["exploreQaEnabled"] = explore.toString()
+        manifestPlaceholders["walkQaEnabled"] = (project.findProperty("walkQa") == "true" && !explore).toString()
+        manifestPlaceholders["journeyEnabled"] = (explore || project.findProperty("walkQa") == "true").toString()
         testInstrumentationRunner = "pl.accessos.PilotChecks"
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }

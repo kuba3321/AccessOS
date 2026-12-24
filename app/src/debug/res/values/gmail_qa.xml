@@ -1,0 +1,5 @@
+<resources>
+    <string name="explore_description">Wyłącznie emulator bez kont. Lokalny model na komputerze przetwarza widoczne etykiety, proponuje nawigację i odczyt. STOP zatrzymuje próbę.</string>
+    <string name="walk_description">Na odizolowanym Pixelu odszukuje aplikacje, odczytuje testowy list z Wysłanych, budziki i poziom baterii. Zanonimizowane nazwy czynności wybiera lokalny Qwen na komputerze. STOP przerywa zadanie.</string>
+    <string name="gmail_qa_description">Tylko na emulatorze z fikcyjnym kontem. Odczytuje pierwszy dostępny temat na liście Gmaila. Do lokalnego modelu trafiają tylko pytanie testowe i numery pozycji. Bez klikania, wysyłania i mikrofonu.</string>
+</resources>

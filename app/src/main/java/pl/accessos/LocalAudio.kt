@@ -17,7 +17,7 @@ import java.io.File
 import java.util.concurrent.Executors
 
 // Both native libraries need ordinary file paths. Publish only complete copies.
-private fun Context.unpack(name: String): File {
+@Synchronized private fun Context.unpack(name: String): File {
     val version = if (name == "voice") 2 else 1
     val dest = File(noBackupFilesDir, "$name-$version")
     if (dest.isDirectory) return dest
@@ -36,8 +36,10 @@ private fun Context.unpack(name: String): File {
     return dest
 }
 
-// One instance for the process. No recordings or transcripts are retained.
+// One instance per owner, shared by successive turns. No recordings are retained.
 class PolishMic(private val context: Context) : Microphone {
+    // Sample power only. No PCM or history leaves the capture worker.
+    @Volatile internal var onLevel: ((Float) -> Unit)? = null
     private val worker = Executors.newSingleThreadExecutor()
     // AudioRecord.stop must not wait behind native speech recognition.
     private val stopper = Executors.newSingleThreadExecutor()
@@ -54,7 +56,9 @@ class PolishMic(private val context: Context) : Microphone {
         main.removeCallbacksAndMessages(null)
     }
 
-    override fun listen(ready: () -> Unit, result: (Heard) -> Unit) {
+    override fun listen(ready: () -> Unit, result: (Heard) -> Unit) = listenInput(null, ready, result)
+
+    internal fun listenInput(pcm: ShortArray?, ready: () -> Unit, result: (Heard) -> Unit) {
         cancel()
         val request = Capture(stopper)
         current = request
@@ -68,7 +72,16 @@ class PolishMic(private val context: Context) : Microphone {
             if (request.cancelled) return@execute
             val heard = runCatching {
                 Recognizer(model, RATE.toFloat()).use { recognizer ->
-                    capture(request, recognizer, ready)
+                    var cursor = 0
+                    if (pcm == null) capture(request, recognizer, ready)
+                    else recognize(request, recognizer, ready) { data, offset ->
+                        val read = minOf(data.size - offset, pcm.size - cursor)
+                        if (read == 0) return@recognize null
+                        Thread.sleep(read * 1000L / RATE)
+                        pcm.copyInto(data, offset, cursor, cursor + read)
+                        cursor += read
+                        read
+                    }
                 }
             }.getOrElse { Heard.Unavailable }
             if (request.cancelled) return@execute
@@ -94,21 +107,37 @@ class PolishMic(private val context: Context) : Microphone {
             check(audio.state == AudioRecord.STATE_INITIALIZED)
             if (!request.start(audio::startRecording, audio::stop)) return Heard.Unavailable
             check(audio.recordingState == AudioRecord.RECORDSTATE_RECORDING)
+            var first = true
+            return recognize(request, recognizer, ready) { data, offset ->
+                val read = audio.read(data, offset, data.size - offset, AudioRecord.READ_NON_BLOCKING)
+                if (read > 0 && first) {
+                    if (Build.VERSION.SDK_INT >= 29 && audio.activeRecordingConfiguration?.isClientSilenced == true)
+                        return@recognize -1
+                    first = false
+                }
+                read
+            }
+        } finally {
+            request.stopRecording()
+            audio.release()
+        }
+    }
+
+    private fun recognize(request: Capture, recognizer: Recognizer, ready: () -> Unit,
+        readSamples: (ShortArray, Int) -> Int?): Heard {
             val chunk = ShortArray(640)
             val deadline = SystemClock.elapsedRealtime() + 8_000
             var started = false
             var loudFrames = 0
             var count = 0
             while (!request.cancelled && SystemClock.elapsedRealtime() < deadline) {
-                val read = audio.read(chunk, count, chunk.size - count, AudioRecord.READ_NON_BLOCKING)
+                val read = readSamples(chunk, count) ?: break
                 if (request.cancelled || read < 0) return Heard.Unavailable
                 if (read == 0) {
                     Thread.sleep(10)
                     continue
                 }
                 if (!started) {
-                    if (Build.VERSION.SDK_INT >= 29 && audio.activeRecordingConfiguration?.isClientSilenced == true)
-                        return Heard.Unavailable
                     started = true
                     main.post { if (current === request) ready() }
                 }
@@ -116,6 +145,7 @@ class PolishMic(private val context: Context) : Microphone {
                 if (count < chunk.size) continue
                 var energy = 0L
                 for (i in 0 until count) energy += chunk[i].toLong() * chunk[i]
+                onLevel?.invoke((kotlin.math.sqrt(energy.toDouble() / count) / 4800.0).coerceIn(0.0, 1.0).toFloat())
                 if (energy > count * 180L * 180) loudFrames++
                 if (recognizer.acceptWaveForm(chunk, count)) {
                     val text = JSONObject(recognizer.result).optString("text").trim()
@@ -132,10 +162,6 @@ class PolishMic(private val context: Context) : Microphone {
                 loudFrames >= 6 -> Heard.Unclear
                 else -> Heard.Silence
             }
-        } finally {
-            request.stopRecording()
-            audio.release()
-        }
     }
 
     private companion object { const val RATE = 16000 }
@@ -173,6 +199,28 @@ class PolishVoice(private val context: Context) : Voice {
         stopClip()
         endTurn()
     }
+
+    // Prepare the five fixed prompts on the same offline worker as the local
+    // welcome. Never invoke synthesis from a running task or an audio callback.
+    private val waiting = java.util.concurrent.ConcurrentHashMap<String, ByteArray>()
+    private val preparing = java.util.concurrent.atomic.AtomicBoolean()
+    internal fun prepareWaiting() {
+        if (!preparing.compareAndSet(false, true)) return
+        worker.execute {
+            try {
+                for ((id, text) in waitPhrases) {
+                    if (waiting.containsKey(id)) continue
+                    val generated = engine.generate(text, speed = 1.12f)
+                    waiting[id] = waitPcm(generated.samples, generated.sampleRate)
+                }
+            } catch (_: Exception) {
+                // A missing progress prompt must never stop a working conversation.
+                preparing.set(false)
+            }
+        }
+    }
+
+    internal fun prompt(stage: String): ByteArray? = waiting[stage] ?: waiting["check"]
 
     // Called on return to idle or error. Chained sentences retain the same route.
     fun endTurn() {
@@ -295,6 +343,8 @@ class PolishVoice(private val context: Context) : Voice {
 }
 
 class AccessApp : android.app.Application(), VoiceEngine {
+    internal val liveMic by lazy { PolishMic(this) }
+    internal val liveVoice by lazy { PolishVoice(this) }
     override val microphone by lazy { PolishMic(this) }
     override val voice by lazy { PolishVoice(this) }
 }

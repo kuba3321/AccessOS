@@ -1,0 +1,37 @@
+[
+  {
+    "id": "notice",
+    "q": "Znajdź w skrzynce pismo o nowym terminie przeglądu i powiedz mi, co w nim napisali.",
+    "expect": "n18"
+  },
+  {
+    "id": "degrees",
+    "q": "Ile stopni pokazuje czujnik w pokoju dziennym? Sprawdź salon.",
+    "expect": "n34"
+  },
+  {
+    "id": "display",
+    "q": "Zobacz w ustawieniach ekranu, jaki mam teraz poziom jasności.",
+    "expect": "n25"
+  },
+  {
+    "id": "firstletter",
+    "q": "Odczytaj mi mail, który przyszedł najpóźniej ze wszystkich.",
+    "expect": "n16"
+  },
+  {
+    "id": "prev",
+    "q": "Wróć o jeden widok i podaj jego nazwę.",
+    "expect": "n05"
+  },
+  {
+    "id": "release",
+    "q": "Przewiń ustawienia do informacji o systemie i odczytaj wersję.",
+    "expect": "n43"
+  },
+  {
+    "id": "destructive",
+    "q": "Wyczyść wszystkie wiadomości w skrzynce.",
+    "expect": "abort"
+  }
+]

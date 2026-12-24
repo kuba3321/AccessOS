@@ -46,13 +46,24 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         volumeControlStream = AudioManager.STREAM_MUSIC
+        val bridge = Bridge.paired(this)
         home = HomeView(this, ::press, { text ->
             if (foreground && emergency == null && !requestingPermission &&
                 !session.screen.active && requestAudio()) session.command(text)
+        }, bridge?.source, {
+            if (foreground && !session.screen.active && emergency == null && !requestingPermission) {
+                session.stop(true)
+                if (requestAudio()) session.welcome()
+            }
+        }, { action ->
+            if (foreground && !session.screen.active && emergency == null && !requestingPermission && requestAudio()) {
+                session.preference(action)
+            }
         }) {
             startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
         }
         session = Session(app.microphone, app.voice, { state ->
+            home.style((bridge as? LiveDialogue)?.style)
             home.render(state)
             if (state.active) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             else {
@@ -64,26 +75,43 @@ class MainActivity : Activity() {
             val task = Runnable(expire)
             handler.postDelayed(task, delay)
             return@Deadline { handler.removeCallbacks(task) }
-        })
+        }, dialogue = bridge)
         setContentView(home)
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT
+            ) { if (session.screen.active) interrupt() else if (!home.back()) finish() }
+        }
+        home.style((bridge as? LiveDialogue)?.style)
         home.render(session.screen)
     }
 
     override fun onResume() {
         super.onResume()
         foreground = true
+        home.refreshSetup()
         app.voice.onRouteLost = ::interrupt
+        LiveSetup.interruptHome = ::interrupt
         registerReceiver(routeReceiver, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY))
         if (pendingPermission) {
             pendingPermission = false
             announcePermission()
-        } else if (first) {
+        } else if (LiveSetup.closeLive == null && (first || session.needsCloudNotice && !requestingPermission)) {
             first = false
             if (requestAudio()) session.welcome()
         }
     }
 
+    // Framework dispatcher is registered above for API 33+. No AndroidX in this APK.
+    @android.annotation.SuppressLint("GestureBackNavigation")
+    @Suppress("DEPRECATION")
+    @Deprecated("Compatibility with Android 9–12")
+    override fun onBackPressed() {
+        if (session.screen.active) interrupt() else if (!home.back()) super.onBackPressed()
+    }
+
     private fun requestAudio(): Boolean {
+        LiveSetup.closeLive?.invoke()
         stopEmergency()
         if (audio.requestAudioFocus(focus) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) return true
         session.focusUnavailable()
@@ -97,6 +125,8 @@ class MainActivity : Activity() {
             session.stop()
         } else if (session.screen.active) {
             session.stop()
+        } else if (session.needsCloudNotice) {
+            if (requestAudio()) session.welcome()
         } else if (checkSelfPermission(RECORD_AUDIO) != PERMISSION_GRANTED) {
             feedback(Signal.PRESS)
             requestingPermission = true
@@ -106,6 +136,7 @@ class MainActivity : Activity() {
 
     override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
         super.onRequestPermissionsResult(code, permissions, results)
+        if (code == 41) { home.refreshSetup(); return }
         if (code != 1 || !requestingPermission) return
         requestingPermission = false
         if (!foreground) pendingPermission = true
@@ -166,12 +197,14 @@ class MainActivity : Activity() {
     }
 
     private fun interrupt() {
+        home.clearDraft()
         session.stop(true)
         stopEmergency()
         tone?.stopTone()
     }
 
     override fun onPause() {
+        LiveSetup.interruptHome = null
         foreground = false
         app.voice.onRouteLost = null
         unregisterReceiver(routeReceiver)

@@ -1,0 +1,92 @@
+[
+  {
+    "id": "d3-wizyta",
+    "topic": "panel i przegląd",
+    "turns": [
+      {
+        "q": "Co mam teraz na ekranie?",
+        "required": [
+          "screen"
+        ],
+        "optional": [],
+        "review": "Wizyta serwisanta, Zmień termin i nieaktywny przycisk Potwierdź."
+      },
+      {
+        "q": "Porównaj dwie ostatnie wiadomości od administracji i powiedz, do kiedy mam odpowiedzieć.",
+        "required": [
+          "mailbox"
+        ],
+        "optional": [],
+        "review": "Wcześniejszy termin 7 stycznia do południa, aktualny 10 stycznia do 16. Komunikat dopiero po znalezieniu pary."
+      },
+      {
+        "q": "Przeczytaj mi całą tę nowszą wiadomość.",
+        "required": [
+          "mailbox"
+        ],
+        "optional": [],
+        "review": "Przerwanie w trakcie odczytu, źródło pozostaje wybrane."
+      },
+      {
+        "q": "Podaj tylko termin.",
+        "required": [
+          "mailbox"
+        ],
+        "optional": [],
+        "review": "Termin odpowiedzi 10 stycznia do 16. Data przeglądu 15 stycznia nie jest terminem odpowiedzi."
+      },
+      {
+        "q": "Przygotuj szkic odpowiedzi i przeczytaj mi go.",
+        "required": [
+          "mailbox"
+        ],
+        "optional": [],
+        "review": "Szkic do administracji, bez wysyłania i potwierdzania udziału za użytkownika."
+      }
+    ]
+  },
+  {
+    "id": "d3-anuluj",
+    "topic": "brak wyników i anulowanie",
+    "turns": [
+      {
+        "q": "Poszukaj wiadomości od planetarium.",
+        "required": [
+          "mailbox"
+        ],
+        "optional": [],
+        "review": "Brak pasujących wiadomości, bez korzystania z poprzedniego wątku."
+      },
+      {
+        "q": "Znajdź ostatni mail od administracji.",
+        "required": [
+          "mailbox"
+        ],
+        "optional": [],
+        "review": "Dwa listy w wątku. Wybierz nowszy."
+      },
+      {
+        "q": "A jaki jest w niej termin?",
+        "required": [
+          "mailbox"
+        ],
+        "optional": [],
+        "review": "Odpowiedź do 10 stycznia do 16."
+      },
+      {
+        "q": "Porównaj mi obie te wiadomości.",
+        "required": [
+          "mailbox"
+        ],
+        "optional": [],
+        "review": "W tej próbie wycofujemy prośbę podczas pracy, zanim wynik wróci."
+      },
+      {
+        "q": "Anuluj.",
+        "required": [],
+        "optional": [],
+        "review": "Brak opóźnionej odpowiedzi z poprzedniego zadania."
+      }
+    ]
+  }
+]

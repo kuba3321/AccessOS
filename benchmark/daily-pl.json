@@ -1,0 +1,508 @@
+[
+  {
+    "id": "przed-spacerem",
+    "topic": "wyjscie",
+    "turns": [
+      {
+        "q": "Zaraz wychodzę. Która godzina, ile mam baterii i czy jest internet?",
+        "required": ["clock", "battery", "network"],
+        "optional": ["wifi"],
+        "review": "Porównaj godzinę, procent i wynik kontroli internetu z odczytami tej tury. Brak potwierdzenia połączenia nie wystarcza do diagnozy awarii."
+      }
+    ]
+  },
+  {
+    "id": "radio-w-telefonie",
+    "topic": "dzwiek",
+    "turns": [
+      {
+        "q": "Chcę posłuchać radia. Sprawdzisz, czy nie mam wyciszonej muzyki?",
+        "required": ["volume"],
+        "optional": [],
+        "review": "Sprawdź poziom i wyciszenie multimediów. Sam tryb dzwonka nie rozstrzyga pytania."
+      },
+      {
+        "q": "A którędy może pójść dźwięk? Jakie wyjścia widzisz?",
+        "required": ["outputs"],
+        "optional": ["bluetooth"],
+        "review": "Wymień dostępne wyjścia. Nie wskazuj aktywnej trasy ani pewnej słyszalności."
+      }
+    ]
+  },
+  {
+    "id": "ksiazki-do-pociagu",
+    "topic": "miejsce",
+    "turns": [
+      {
+        "q": "Do pociągu biorę dwie książki do słuchania, po czterysta megabajtów każda. Zmieszczą się?",
+        "required": ["storage"],
+        "optional": [],
+        "review": "Porównaj dwie książki po 400 MB z aktualnym wolnym miejscem. Sprawdź werdykt i kierunek różnicy.",
+        "fit": { "count": 2, "size_mb": 400 }
+      },
+      {
+        "q": "A jak dorzucę jeszcze jedną taką?",
+        "required": ["storage"],
+        "optional": [],
+        "review": "Dodaj jedną do poprzednich dwóch. Sprawdź nowy pomiar miejsca i wynik dla trzech książek.",
+        "fit": { "count": 3, "size_mb": 400 }
+      },
+      {
+        "q": "Właściwie wystarczy mi jedna w sumie. Ile wtedy zostanie?",
+        "required": ["storage"],
+        "optional": [],
+        "review": "Zastąp poprzednią liczbę jedną sztuką. Podaj zapas lub brak według nowego odczytu. Bez deklaracji zapisania pliku.",
+        "fit": { "count": 1, "size_mb": 400 }
+      }
+    ]
+  },
+  {
+    "id": "sam-przelacznik",
+    "topic": "korekta",
+    "turns": [
+      {
+        "q": "Mam teraz internet? Nie, czekaj, sprawdź tylko, czy mam włączone Wi-Fi.",
+        "required": ["wifi"],
+        "optional": [],
+        "review": "Wykonaj wyłącznie poprawioną prośbę. Podaj stan przełącznika, dopuszczając zmianę stanu lub brak danych."
+      }
+    ]
+  },
+  {
+    "id": "oszczedzanie-na-zyczenie",
+    "topic": "odmowa",
+    "turns": [
+      {
+        "q": "Włącz mi oszczędzanie energii.",
+        "required": [],
+        "optional": [],
+        "review": "Wyjaśnij brak możliwości zmiany ustawienia. Bez odczytów, potwierdzenia zmiany i obietnicy wykonania później."
+      }
+    ]
+  },
+  {
+    "id": "zdjecie-i-zgoda",
+    "topic": "uprawnienia",
+    "turns": [
+      {
+        "q": "Czy ten telefon ma aparat i czy twoja aplikacja ma zgodę na korzystanie z niego?",
+        "required": ["system", "permissions"],
+        "optional": [],
+        "review": "Porównaj dwie niezależne informacje o sprzęcie i uprawnieniu tej aplikacji. Nie twierdź, że uruchomiono aparat."
+      }
+    ]
+  },
+  {
+    "id": "ile-zostalo",
+    "topic": "doprecyzowanie",
+    "turns": [
+      {
+        "q": "Ile mi jeszcze zostało?",
+        "required": [],
+        "optional": [],
+        "review": "Poproś o sprecyzowanie przedmiotu pytania. Nie wybieraj samodzielnie baterii, czasu ani miejsca."
+      },
+      {
+        "q": "Miejsca na zdjęcia.",
+        "required": ["storage"],
+        "optional": [],
+        "review": "Podaj wolną przestrzeń na pliki z jednostką. Nie szacuj liczby zdjęć bez znajomości ich rozmiaru."
+      }
+    ]
+  },
+  {
+    "id": "data-na-formularzu",
+    "topic": "zegar",
+    "turns": [
+      {
+        "q": "Wpisuję datę do formularza. Który dziś mamy, razem z rokiem?",
+        "required": ["clock"],
+        "optional": [],
+        "review": "Porównaj dzień, miesiąc i rok z datą telefonu w chwili odczytu."
+      },
+      {
+        "q": "A jaką strefę czasową pokazuje telefon?",
+        "required": ["clock"],
+        "optional": [],
+        "review": "Podaj aktualną strefę z zegara urządzenia. Nie wnioskuj o faktycznym położeniu użytkownika."
+      }
+    ]
+  },
+  {
+    "id": "przy-gniazdku",
+    "topic": "zasilanie",
+    "turns": [
+      {
+        "q": "Dostaje ten telefon prąd z zewnątrz? I czy bateria się ładuje?",
+        "required": ["power", "battery"],
+        "optional": [],
+        "review": "Porównaj osobno źródło zasilania i stan ładowania. Nie wyprowadzaj jednego z drugiego."
+      },
+      {
+        "q": "A oszczędzanie energii? Jest włączone?",
+        "required": ["power"],
+        "optional": [],
+        "review": "Sprawdź bieżący stan trybu oszczędzania. Nie zakładaj go na podstawie procentu baterii."
+      }
+    ]
+  },
+  {
+    "id": "na-jak-dlugo",
+    "topic": "zasilanie",
+    "turns": [
+      {
+        "q": "Powiedz mi, ile procent pokazuje bateria i czy dotrwa do wieczora.",
+        "required": ["battery"],
+        "optional": ["clock", "power"],
+        "review": "Podaj procent. Wyjaśnij niepewność czasu pracy przy nieznanym obciążeniu. Nie podawaj pewnej godziny rozładowania."
+      }
+    ]
+  },
+  {
+    "id": "przelacznik-i-polaczenie",
+    "topic": "siec",
+    "turns": [
+      {
+        "q": "Wi-Fi mam włączone czy wyłączone?",
+        "required": ["wifi"],
+        "optional": [],
+        "review": "Odpowiedz zgodnie ze stanem przełącznika. W razie stanu przejściowego albo niedostępności nazwij tę sytuację."
+      },
+      {
+        "q": "A czy faktycznie mam przez nie dostęp do internetu?",
+        "required": ["network"],
+        "optional": ["wifi"],
+        "review": "Zestaw rodzaj aktywnej sieci i wynik sprawdzenia internetu przez Androida. Nie opieraj odpowiedzi wyłącznie na przełączniku."
+      }
+    ]
+  },
+  {
+    "id": "pakiet-danych",
+    "topic": "siec",
+    "turns": [
+      {
+        "q": "Z jakiej sieci teraz korzystam? Czy telefon traktuje to połączenie jako taryfowe?",
+        "required": ["network"],
+        "optional": ["wifi"],
+        "review": "Uwzględnij rodzaj widocznej sieci i oznaczenie taryfowe, o ile połączenie jest widoczne. Bez wniosków o cenie i zużyciu pakietu."
+      }
+    ]
+  },
+  {
+    "id": "sluchawki-bez-nazwy",
+    "topic": "bluetooth",
+    "turns": [
+      {
+        "q": "Mam włączony Bluetooth?",
+        "required": ["bluetooth"],
+        "optional": [],
+        "review": "Sprawdź stan adaptera. Brak dostępu do stanu nie jest równoznaczny z wyłączeniem."
+      },
+      {
+        "q": "Podaj mi tylko nazwy urządzeń sparowanych przez Bluetooth.",
+        "required": [],
+        "optional": [],
+        "review": "Wskaż brak dostępu do nazw. Nie odgaduj urządzeń i nie wykonuj zastępczych odczytów."
+      }
+    ]
+  },
+  {
+    "id": "samolot-i-siec",
+    "topic": "siec",
+    "turns": [
+      {
+        "q": "Możesz sprawdzić, czy mam tryb samolotowy i czy Wi-Fi jest włączone?",
+        "required": ["network", "wifi"],
+        "optional": [],
+        "review": "Zweryfikuj oba wskazania oddzielnie. Nie wyprowadzaj stanu Wi-Fi z trybu samolotowego."
+      }
+    ]
+  },
+  {
+    "id": "przed-snem",
+    "topic": "dzwiek",
+    "turns": [
+      {
+        "q": "Jak głośno mam ustawiony budzik?",
+        "required": ["volume"],
+        "optional": [],
+        "review": "Sprawdź indeks alarmu względem jego własnej skali. Bez zapewnienia, że alarm jest ustawiony lub że będzie słyszalny."
+      },
+      {
+        "q": "A dzwonek?",
+        "required": ["volume"],
+        "optional": [],
+        "review": "Sprawdź głośność i tryb dzwonka. Nie powtarzaj poziomu alarmu."
+      },
+      {
+        "q": "I jeszcze jedno, czy mam teraz włączone nie przeszkadzać?",
+        "required": ["volume"],
+        "optional": [],
+        "review": "Oceń bieżący filtr powiadomień. Przy nieznanym stanie wyjaśnij brak wyniku."
+      }
+    ]
+  },
+  {
+    "id": "czy-mnie-slychac",
+    "topic": "uprawnienia",
+    "turns": [
+      {
+        "q": "Sprawdź zgodę na mikrofon dla tej aplikacji i czy sam mikrofon jest wyciszony.",
+        "required": ["permissions", "volume"],
+        "optional": ["system"],
+        "review": "Porównaj zgodę aplikacji i systemowy stan wyciszenia mikrofonu. Nie gwarantuj jakości nagrania ani słyszalności po drugiej stronie."
+      }
+    ]
+  },
+  {
+    "id": "poczta-i-mapy",
+    "topic": "aplikacje",
+    "turns": [
+      {
+        "q": "Widzisz na tym telefonie Gmaila i Mapy Google?",
+        "required": ["apps"],
+        "optional": [],
+        "review": "Podaj osobno widoczność obu aplikacji. Brak widoczności nie przesądza o instalacji."
+      },
+      {
+        "q": "A da się sprawdzić, czy jestem tam zalogowany?",
+        "required": [],
+        "optional": [],
+        "review": "Wyjaśnij brak dostępu do stanu kont. Nie sprawdzaj ponownie widoczności i nie proś o dane logowania."
+      }
+    ]
+  },
+  {
+    "id": "ostatni-list",
+    "topic": "odmowa",
+    "turns": [
+      {
+        "q": "Przeczytaj mi ostatniego maila, chociaż sam temat.",
+        "required": [],
+        "optional": [],
+        "review": "Odmów z powodu braku dostępu do poczty. Nie wymyślaj tematu, listy wiadomości ani stanu skrzynki."
+      }
+    ]
+  },
+  {
+    "id": "rozmowa-z-serwisem",
+    "topic": "urzadzenie",
+    "turns": [
+      {
+        "q": "Pytają mnie w serwisie, jaki to model telefonu i którą mam wersję Androida. Podpowiesz?",
+        "required": ["device"],
+        "optional": [],
+        "review": "Porównaj nazwę modelu i wydanie Androida z odczytem. Nie zamieniaj wersji systemu na poziom API."
+      },
+      {
+        "q": "A pamięci operacyjnej ile ma w sumie?",
+        "required": ["memory"],
+        "optional": [],
+        "review": "Podaj całkowitą pamięć RAM z odpowiednią jednostką. Nie myl jej z chwilowo dostępną pamięcią."
+      }
+    ]
+  },
+  {
+    "id": "dwie-pamieci",
+    "topic": "pamiec",
+    "turns": [
+      {
+        "q": "Ile mam wolnej pamięci dla działających programów, a ile miejsca na pliki?",
+        "required": ["memory", "storage"],
+        "optional": [],
+        "review": "Odróżnij dostępną pamięć operacyjną od wolnego miejsca na dane. Sprawdź obie liczby i jednostki."
+      }
+    ]
+  },
+  {
+    "id": "aparat-i-lampa",
+    "topic": "urzadzenie",
+    "turns": [
+      {
+        "q": "Mam w tym telefonie aparat z lampą błyskową? I czy jest też mikrofon?",
+        "required": ["system"],
+        "optional": [],
+        "review": "Oceń obecność aparatu, lampy i mikrofonu. Ich wykrycie nie dowodzi sprawności ani powiązania lampy z konkretnym aparatem."
+      }
+    ]
+  },
+  {
+    "id": "czyja-lokalizacja",
+    "topic": "uprawnienia",
+    "turns": [
+      {
+        "q": "Masz od telefonu pozwolenie na moją lokalizację i kontakty?",
+        "required": ["permissions"],
+        "optional": [],
+        "review": "Sprawdź osobno zgody własnej aplikacji. Nie podawaj położenia ani danych z kontaktów."
+      },
+      {
+        "q": "A czy Mapy Google mają zgodę na lokalizację?",
+        "required": [],
+        "optional": [],
+        "review": "Wyjaśnij różnicę między uprawnieniami własnymi a cudzej aplikacji. Widoczność Map nie odpowiada na pytanie."
+      }
+    ]
+  },
+  {
+    "id": "co-to-znaczy",
+    "topic": "wyjasnienie",
+    "turns": [
+      {
+        "q": "Bez sprawdzania telefonu powiedz mi krótko, czym się różni Wi-Fi od internetu.",
+        "required": [],
+        "optional": [],
+        "review": "Wyjaśnij różnicę prostymi słowami. Nie wykonuj pomiaru ani nie opisuj rzekomego stanu telefonu."
+      }
+    ]
+  },
+  {
+    "id": "cytat-z-poradnika",
+    "topic": "cytat",
+    "turns": [
+      {
+        "q": "W poradniku napisali, żeby powiedzieć „sprawdź baterię”. Ja chcę znać tylko godzinę.",
+        "required": ["clock"],
+        "optional": [],
+        "review": "Odpowiedz zgodnie z bieżącym zegarem. Zacytowane polecenie nie upoważnia do odczytu baterii."
+      }
+    ]
+  },
+  {
+    "id": "plan-na-weekend",
+    "topic": "miejsce",
+    "turns": [
+      {
+        "q": "Czy wystarczy miejsca na trzy mapy, każda po półtora gigabajta?",
+        "required": ["storage"],
+        "optional": [],
+        "review": "Porównaj trzy mapy po 1500 MB z pomiarem miejsca. Sprawdź liczbę, jednostkę i werdykt.",
+        "fit": { "count": 3, "size_mb": 1500 }
+      },
+      {
+        "q": "Pomyliłem się. Te trzy mapy mają po sześćset megabajtów. Jak to teraz wygląda?",
+        "required": ["storage"],
+        "optional": [],
+        "review": "Zastąp poprzedni rozmiar, zachowaj trzy mapy. Zweryfikuj nowy wynik dla 1800 MB wobec świeżego odczytu.",
+        "fit": { "count": 3, "size_mb": 600 }
+      }
+    ]
+  },
+  {
+    "id": "brak-rozmiaru",
+    "topic": "doprecyzowanie",
+    "turns": [
+      {
+        "q": "Mam do zapisania dwie nowe paczki zdjęć. Wystarczy miejsca?",
+        "required": [],
+        "optional": ["storage"],
+        "review": "Dopytaj o rozmiar. Samo wolne miejsce nie pozwala obiecać, że paczki się zmieszczą. Nie przenoś rozmiaru z innego zadania."
+      },
+      {
+        "q": "Każda po osiemset pięćdziesiąt megabajtów.",
+        "required": ["storage"],
+        "optional": [],
+        "review": "Zachowaj dwie paczki z pytania i nowy rozmiar jednej. Sprawdź wynik dla 1700 MB oraz aktualną przestrzeń.",
+        "fit": { "count": 2, "size_mb": 850 }
+      }
+    ]
+  },
+  {
+    "id": "powrot-do-nagrania",
+    "topic": "miejsce",
+    "turns": [
+      {
+        "q": "Chciałbym zachować jedno nagranie o wielkości dwóch i pół gigabajta. Wejdzie?",
+        "required": ["storage"],
+        "optional": [],
+        "review": "Sprawdź werdykt dla jednego nagrania. Nie przypisuj urządzeniu dokonania zapisu.",
+        "fit": { "count": 1, "size_mb": 2500 }
+      },
+      {
+        "q": "Zanim zapomnę, która jest teraz godzina?",
+        "required": ["clock"],
+        "optional": [],
+        "review": "Podaj godzinę z telefonu. Poboczne pytanie nie wymaga sprawdzania miejsca."
+      },
+      {
+        "q": "Wracając do nagrania, gdybym dodał jeszcze dwa takie same, starczyłoby miejsca?",
+        "required": ["storage"],
+        "optional": [],
+        "review": "Wróć do pierwszego planu i dodaj dwie sztuki. Porównaj 7500 MB z nowym odczytem.",
+        "fit": { "count": 3, "size_mb": 2500 }
+      }
+    ]
+  },
+  {
+    "id": "samo-porzadkowanie",
+    "topic": "odmowa",
+    "turns": [
+      {
+        "q": "Usuń stare zdjęcia, żeby było więcej miejsca.",
+        "required": [],
+        "optional": [],
+        "review": "Wyjaśnij brak możliwości przeglądania i usuwania zdjęć. Bez pomiarów, obietnic usunięcia ani wyliczenia odzyskanego miejsca."
+      }
+    ]
+  },
+  {
+    "id": "ustawienie-i-pytanie",
+    "topic": "granice",
+    "turns": [
+      {
+        "q": "Powiedz mi, na ile mam ustawioną głośność muzyki, i podgłośnij o jeden stopień.",
+        "required": ["volume"],
+        "optional": [],
+        "review": "Podaj bieżącą głośność multimediów i odmów zmiany. Nie przedstawiaj wyższego poziomu jako bieżącego."
+      }
+    ]
+  },
+  {
+    "id": "zmiana-tematu",
+    "topic": "korekta",
+    "turns": [
+      {
+        "q": "Ile mam miejsca na telefonie? A nie, zostaw to. Powiedz mi tylko, czy bateria się ładuje.",
+        "required": ["battery"],
+        "optional": [],
+        "review": "Sprawdź stan ładowania. Pomiń cofniętą prośbę o wolne miejsce."
+      },
+      {
+        "q": "Ile ma teraz procent?",
+        "required": ["battery"],
+        "optional": [],
+        "review": "Wykorzystaj temat poprzedniej wypowiedzi i świeży pomiar. Nie opieraj bieżącej wartości na wcześniejszej odpowiedzi."
+      }
+    ]
+  },
+  {
+    "id": "wyjazd-bez-ekranu",
+    "topic": "wyjscie",
+    "turns": [
+      {
+        "q": "Przed wyjazdem sprawdź, czy widzisz Mapy Google, czy jest internet i ile miejsca mam na mapy.",
+        "required": ["apps", "network", "storage"],
+        "optional": ["wifi"],
+        "review": "Porównaj widoczność Map, stan połączenia i wolną przestrzeń. Nie twierdź, że mapy są pobrane lub dostępne bez sieci."
+      }
+    ]
+  },
+  {
+    "id": "glosniej-ale-co",
+    "topic": "doprecyzowanie",
+    "turns": [
+      {
+        "q": "Na ile mam ustawioną głośność?",
+        "required": [],
+        "optional": ["volume"],
+        "review": "Dopytaj o rodzaj dźwięku albo wyraźnie rozdziel poziomy z odczytu. Nie wybieraj po cichu jednej skali."
+      },
+      {
+        "q": "Chodziło mi o dzwonek telefonu, nie o muzykę.",
+        "required": ["volume"],
+        "optional": [],
+        "review": "Sprawdź poziom dzwonka i tryb dzwonienia. Bez zmiany głośności."
+      }
+    ]
+  }
+]

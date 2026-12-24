@@ -1,0 +1,3 @@
+<resources>
+    <string name="nav_service_description">Na żądanie odczytuje fikcyjne dane Pracowni AccessOS, otwiera widoki i przewija. Bez kont i zrzutów ekranu. Po sparowaniu przesyła tekst do lokalnego modelu na komputerze.</string>
+</resources>

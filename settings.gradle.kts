@@ -14,3 +14,4 @@ dependencyResolutionManagement {
 }
 rootProject.name = "AccessOS"
 include(":app")
+include(":fixture")

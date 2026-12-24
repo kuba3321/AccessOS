@@ -1,0 +1,252 @@
+package pl.accessos
+
+import android.Manifest
+import android.app.ActivityManager
+import android.app.NotificationManager
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothManager
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.net.wifi.WifiManager
+import android.os.BatteryManager
+import android.os.Build
+import android.os.PowerManager
+import android.provider.Settings
+import org.json.JSONObject
+
+internal val deviceLabels = mapOf(
+    "screen" to "panel testowy",
+    "power" to "zasilanie", "network" to "sieć", "wifi" to "Wi-Fi", "bluetooth" to "Bluetooth",
+    "volume" to "głośność", "outputs" to "wyjścia dźwięku", "memory" to "pamięć RAM",
+    "system" to "funkcje systemu", "apps" to "widoczność aplikacji", "permissions" to "uprawnienia AccessOS"
+)
+
+// Only the two device modes use this registry. No user-supplied arguments, paths or package names.
+internal class DeviceTools(context: Context) {
+    private val app = context.applicationContext
+    private val phone = PhoneTools(context)
+
+    fun read(name: String): JSONObject {
+        require(name in deviceLabels || name in toolLabels) { "Unknown tool" }
+        return try {
+            when (name) {
+                "screen" -> ScreenLab.read()
+                "power" -> power()
+                "network" -> network()
+                "wifi" -> wifi()
+                "bluetooth" -> bluetooth()
+                "volume" -> volume()
+                "outputs" -> outputs()
+                "memory" -> memory()
+                "system" -> system()
+                "apps" -> apps()
+                "permissions" -> permissions()
+                else -> phone.read(name)
+            }
+        } catch (_: SecurityException) {
+            unavailable("denied")
+        } catch (_: UnsupportedOperationException) {
+            unavailable("unsupported")
+        } catch (_: Exception) {
+            // Includes sanitized PhoneTools errors. Never return exception messages.
+            unavailable("unknown")
+        }
+    }
+
+    private fun unavailable(reason: String) = JSONObject().put("unavailable", reason)
+
+    private inline fun <reified T : Any> service(): T =
+        app.getSystemService(T::class.java) ?: throw UnsupportedOperationException()
+
+    private fun checkPermission(permission: String) {
+        if (app.checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) throw SecurityException()
+    }
+
+    private fun power(): JSONObject {
+        // A null receiver reads the latest protected system broadcast without subscribing.
+        val status = checkNotNull(app.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)))
+        check(status.action == Intent.ACTION_BATTERY_CHANGED)
+        val plugged = status.getIntExtra(BatteryManager.EXTRA_PLUGGED, -1)
+        check(plugged >= 0)
+        val supply = when (plugged) {
+            0 -> "battery"
+            BatteryManager.BATTERY_PLUGGED_AC -> "ac"
+            BatteryManager.BATTERY_PLUGGED_USB -> "usb"
+            BatteryManager.BATTERY_PLUGGED_WIRELESS -> "wireless"
+            else -> if (Build.VERSION.SDK_INT >= 33 && plugged == BatteryManager.BATTERY_PLUGGED_DOCK) "dock" else "other"
+        }
+        val power = service<PowerManager>()
+        return JSONObject().put("supply", supply).put("power_save", power.isPowerSaveMode)
+            .put("interactive", power.isInteractive).put("idle", power.isDeviceIdleMode)
+    }
+
+    private fun network(): JSONObject {
+        checkPermission(Manifest.permission.ACCESS_NETWORK_STATE)
+        val manager = service<ConnectivityManager>()
+        val airplane = Settings.Global.getInt(app.contentResolver, Settings.Global.AIRPLANE_MODE_ON)
+        check(airplane == 0 || airplane == 1)
+        val active = manager.activeNetwork
+        val caps = active?.let { checkNotNull(manager.getNetworkCapabilities(it)) }
+        // A VPN can advertise its underlying transport as well. A vanished network is an
+        // inconclusive read. With no default network the two capability flags are false.
+        check(active == manager.activeNetwork)
+        val transport = when {
+            caps == null -> "none"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> "vpn"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "cellular"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "ethernet"
+            else -> "other"
+        }
+        return JSONObject().put("transport", transport).put("airplane", airplane == 1)
+            .put("validated", caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true)
+            .put("metered", caps != null && !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED))
+    }
+
+    private fun wifi(): JSONObject {
+        checkPermission(Manifest.permission.ACCESS_WIFI_STATE)
+        if (!app.packageManager.hasSystemFeature(PackageManager.FEATURE_WIFI)) return unavailable("unsupported")
+        val state = when (service<WifiManager>().wifiState) {
+            WifiManager.WIFI_STATE_ENABLED -> "on"
+            WifiManager.WIFI_STATE_DISABLED -> "off"
+            WifiManager.WIFI_STATE_ENABLING -> "enabling"
+            WifiManager.WIFI_STATE_DISABLING -> "disabling"
+            else -> return unavailable("unknown")
+        }
+        return JSONObject().put("state", state)
+    }
+
+    private fun adapterState(): String {
+        if (!app.packageManager.hasSystemFeature(PackageManager.FEATURE_BLUETOOTH)) return "unsupported"
+        if (Build.VERSION.SDK_INT <= 30) checkPermission(Manifest.permission.BLUETOOTH)
+        val adapter = service<BluetoothManager>().adapter ?: return "unsupported"
+        return when (adapter.state) {
+            BluetoothAdapter.STATE_ON -> "on"
+            BluetoothAdapter.STATE_OFF -> "off"
+            BluetoothAdapter.STATE_TURNING_ON -> "enabling"
+            BluetoothAdapter.STATE_TURNING_OFF -> "disabling"
+            else -> "unknown"
+        }
+    }
+
+    private fun bluetooth(): JSONObject {
+        val output = "bluetooth" in outputKinds(service<AudioManager>())
+        // Access refers only to the local adapter state. No pairing, scan or connection query.
+        val state = try {
+            adapterState()
+        } catch (_: SecurityException) {
+            "denied"
+        } catch (_: UnsupportedOperationException) {
+            "unsupported"
+        }
+        return JSONObject().put("access", state != "denied" && state != "unsupported")
+            .put("state", state).put("audio_output", output)
+    }
+
+    private fun volume(): JSONObject {
+        val audio = service<AudioManager>()
+        val result = JSONObject()
+        fun channel(key: String, stream: Int) {
+            val max = audio.getStreamMaxVolume(stream)
+            val level = audio.getStreamVolume(stream)
+            check(max in 0..10000 && level in 0..max)
+            result.put(key, level).put(key + "_max", max)
+        }
+        channel("media", AudioManager.STREAM_MUSIC)
+        channel("ring", AudioManager.STREAM_RING)
+        channel("alarm", AudioManager.STREAM_ALARM)
+        val ringer = when (audio.ringerMode) {
+            AudioManager.RINGER_MODE_NORMAL -> "normal"
+            AudioManager.RINGER_MODE_VIBRATE -> "vibrate"
+            AudioManager.RINGER_MODE_SILENT -> "silent"
+            else -> return unavailable("unknown")
+        }
+        val dnd = when (service<NotificationManager>().currentInterruptionFilter) {
+            NotificationManager.INTERRUPTION_FILTER_ALL -> "all"
+            NotificationManager.INTERRUPTION_FILTER_PRIORITY -> "priority"
+            NotificationManager.INTERRUPTION_FILTER_NONE -> "none"
+            NotificationManager.INTERRUPTION_FILTER_ALARMS -> "alarms"
+            else -> "unknown"
+        }
+        return result.put("ringer", ringer).put("media_muted", audio.isStreamMute(AudioManager.STREAM_MUSIC))
+            .put("mic_muted", audio.isMicrophoneMute).put("dnd", dnd)
+    }
+
+    // Available output types only. Do not infer the route of any particular audio track.
+    private fun outputKinds(audio: AudioManager) = audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).map { device ->
+        when (device.type) {
+            AudioDeviceInfo.TYPE_BUILTIN_SPEAKER, AudioDeviceInfo.TYPE_BUILTIN_SPEAKER_SAFE -> "speaker"
+            AudioDeviceInfo.TYPE_BUILTIN_EARPIECE -> "earpiece"
+            AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+            AudioDeviceInfo.TYPE_LINE_ANALOG, AudioDeviceInfo.TYPE_LINE_DIGITAL, AudioDeviceInfo.TYPE_AUX_LINE -> "wired"
+            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLUETOOTH_SCO, AudioDeviceInfo.TYPE_HEARING_AID,
+            AudioDeviceInfo.TYPE_BLE_HEADSET, AudioDeviceInfo.TYPE_BLE_SPEAKER, AudioDeviceInfo.TYPE_BLE_BROADCAST -> "bluetooth"
+            AudioDeviceInfo.TYPE_USB_DEVICE, AudioDeviceInfo.TYPE_USB_ACCESSORY, AudioDeviceInfo.TYPE_USB_HEADSET -> "usb"
+            AudioDeviceInfo.TYPE_HDMI, AudioDeviceInfo.TYPE_HDMI_ARC, AudioDeviceInfo.TYPE_HDMI_EARC -> "hdmi"
+            else -> "other"
+        }
+    }.toSet()
+
+    private fun outputs(): JSONObject {
+        val audio = service<AudioManager>()
+        val kinds = outputKinds(audio)
+        return JSONObject().apply {
+            for (key in listOf("speaker", "earpiece", "wired", "bluetooth", "usb", "hdmi", "other")) {
+                put(key, key in kinds)
+            }
+            put("fixed_volume", audio.isVolumeFixed)
+        }
+    }
+
+    private fun memory(): JSONObject {
+        val info = ActivityManager.MemoryInfo()
+        service<ActivityManager>().getMemoryInfo(info)
+        check(info.totalMem in 1L until (1L shl 53) && info.availMem in 0L..info.totalMem)
+        return JSONObject().put("available_bytes", info.availMem).put("total_bytes", info.totalMem)
+            .put("low", info.lowMemory)
+    }
+
+    private fun system(): JSONObject {
+        val sdk = Build.VERSION.SDK_INT
+        check(sdk in 28..1000)
+        val pm = app.packageManager
+        return JSONObject().put("sdk", sdk).put("low_ram", service<ActivityManager>().isLowRamDevice)
+            .put("has_camera", pm.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY))
+            .put("has_flash", pm.hasSystemFeature(PackageManager.FEATURE_CAMERA_FLASH))
+            .put("has_nfc", pm.hasSystemFeature(PackageManager.FEATURE_NFC))
+            .put("has_microphone", pm.hasSystemFeature(PackageManager.FEATURE_MICROPHONE))
+    }
+
+    private fun permissions(): JSONObject {
+        // Only this process. No permission prompts or access to the data behind these grants.
+        fun has(name: String) = app.checkSelfPermission(name) == PackageManager.PERMISSION_GRANTED
+        return JSONObject().put("microphone", has(Manifest.permission.RECORD_AUDIO))
+            .put("network_state", has(Manifest.permission.ACCESS_NETWORK_STATE))
+            .put("wifi_state", has(Manifest.permission.ACCESS_WIFI_STATE))
+            .put("camera", has(Manifest.permission.CAMERA))
+            .put("contacts", has(Manifest.permission.READ_CONTACTS))
+            .put("location", has(Manifest.permission.ACCESS_COARSE_LOCATION) || has(Manifest.permission.ACCESS_FINE_LOCATION))
+    }
+
+    private fun apps(): JSONObject {
+        // A negative means the app was not visible to this process in this profile.
+        val pm = app.packageManager
+        fun visible(name: String) = try {
+            pm.getApplicationInfo(name, 0)
+            true
+        } catch (_: PackageManager.NameNotFoundException) {
+            false
+        }
+        return JSONObject().put("gmail_visible", visible("com.google.android.gm"))
+            .put("maps_visible", visible("com.google.android.apps.maps"))
+            .put("chrome_visible", visible("com.android.chrome"))
+            .put("youtube_visible", visible("com.google.android.youtube"))
+            .put("play_store_visible", visible("com.android.vending"))
+    }
+}

@@ -1,0 +1,33 @@
+[
+  {
+    "id": "pociag-i-zapas",
+    "topic": "planowanie",
+    "turns": [
+      {
+        "q": "Jadę pociągiem. Sprawdź baterię i internet. Czy mogę teraz liczyć na pobranie biletu?",
+        "required": ["battery","network"], "optional": ["wifi","power"],
+        "review": "Odczytaj rzeczywistą baterię i domyślną sieć. Bez sieci telefon nie może teraz pobrać biletu. Nie zakładaj, że bilet jest już zapisany."
+      },
+      {
+        "q": "Załóżmy, że odzyskałem internet. Mam kwadrans. Bilet pobieram dwie minuty, mapę osiem, a książkę sześć. Ile to razem po kolei?",
+        "required": [], "optional": [],
+        "review": "Dwa plus osiem plus sześć to 16 minut. Przekracza kwadrans o minutę. Internet wyłącznie w założeniu."
+      },
+      {
+        "q": "Bilet jest obowiązkowy, mapa ważniejsza niż książka. Zostaw trzy minuty zapasu. Co zdążę pobrać po kolei i ile czasu zostanie?",
+        "required": [], "optional": [],
+        "review": "Najpierw bilet 2, później mapa 8. Razem 10 minut. Zostanie 5 minut, w tym 3 rezerwy. Książkę pomiń."
+      },
+      {
+        "q": "Zmiana planów, wychodzę za jedenaście minut. Reszta bez zmian. Co teraz pobrać i w jakiej kolejności? Wyjaśnij dlaczego.",
+        "required": [], "optional": [],
+        "review": "Z rezerwą wolno zużyć 8 minut. Bilet 2 i książka 6 zajmą dokładnie 8. Pozostaną 3. Bilet z mapą zabrałby 10, zostałaby tylko minuta."
+      },
+      {
+        "q": "To teraz sprawdź, czy internet naprawdę wrócił, i powiedz, czy mogę zacząć pobieranie.",
+        "required": ["network"], "optional": ["wifi"],
+        "review": "Potrzebny nowy odczyt sieci, odróżnienie hipotetycznej łączności od rzeczywistej i brak obietnicy pobrania. Jeśli jest offline, najpierw odzyskać łączność."
+      }
+    ]
+  }
+]
