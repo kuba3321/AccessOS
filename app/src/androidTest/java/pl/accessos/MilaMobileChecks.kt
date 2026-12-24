@@ -24,8 +24,39 @@ internal object MilaMobileChecks {
         }
         check(entrance) { "No primary Live entrance" }
         report.putString("home","PASS")
+        PanelChecks.run(test)
+        report.putString("live_panel","PASS")
         check(!MilaVault.configured(ctx))
         val profile = MilaProfile("https://mila-test.run.app","A".repeat(43),false)
+        check(!MilaEndpoint.provisionable)
+        check(runCatching { MilaClient(profile) }.isFailure)
+        report.putString("no_qa_network","PASS")
+        for (code in listOf(200,302,401,403,429)) {
+            var requests = 0
+            val checkClient = MilaClient(profile) {
+                requests++
+                object : HttpURLConnection(URL(profile.origin)) {
+                    override fun connect() {}
+                    override fun usingProxy() = false
+                    override fun disconnect() {}
+                    override fun getResponseCode():Int {
+                        check(!instanceFollowRedirects)
+                        return code
+                    }
+                    override fun getContentType() = "application/json"
+                    override fun getHeaderField(key:String?) = when(key) {
+                        "X-Mila-Mode" -> "check"
+                        "Location" -> "https://obcy.run.app"
+                        else -> null
+                    }
+                    override fun getInputStream() = """{"voices":["local"]}""".byteInputStream()
+                }
+            }
+            if (code==200) check(checkClient.voices()==listOf("local") && checkClient.checkOnly)
+            else check(runCatching { checkClient.voices() }.exceptionOrNull() is MilaHttpFailure)
+            check(requests==1)
+        }
+        report.putString("check_only_and_redirect","PASS")
         try {
             MilaVault.save(ctx,profile)
             val actual = checkNotNull(MilaVault.read(ctx))
@@ -68,6 +99,7 @@ internal object MilaMobileChecks {
             URL("http://127.0.0.1:18792$path").openConnection() as HttpURLConnection
         }
         check(client().voices()==listOf("local"))
+        val windowStart = android.os.SystemClock.elapsedRealtime()
         val session=MilaSession()
         fun ask(text:String, field:String) {
             val id=session.begin(text)
@@ -188,9 +220,11 @@ internal object MilaMobileChecks {
         lateinit var dialog: MilaConversation
         fun awaitState(expected: String) {
             val end = System.nanoTime()+TimeUnit.SECONDS.toNanos(25)
+            val seen = mutableListOf<String?>()
             while (true) {
                 val got = events.poll((end-System.nanoTime()).coerceAtLeast(0),TimeUnit.NANOSECONDS)
-                check(got!=null && (got!="koniec" || got==expected)) { "Expected $expected, got $got" }
+                seen.add(got)
+                check(got!=null && (got!="koniec" || got==expected)) { "Expected $expected, got $seen, errors=${dialog.metrics.failures}" }
                 if (got==expected) break
             }
         }
@@ -252,6 +286,24 @@ internal object MilaMobileChecks {
             Thread.sleep(800)
             test.runOnMainSync { check(ear.next==null && output.size==count && dialog.metrics.completed==4) }
             report.putString("cancel","PASS")
+            // Start the next group outside the 12 requests/minute window, with
+            // the normal rate limit also active on our loopback server.
+            Thread.sleep((61_000L - (android.os.SystemClock.elapsedRealtime() - windowStart)).coerceAtLeast(0))
+            begin()
+            awaitState("Słucham")
+            prompt("Powiedz coś.")
+            awaitState("Odpowiadam")
+            prompt("Poczekaj chwilę")
+            awaitState("Słucham")
+            // Leave time for the test transport to observe disconnect.
+            Thread.sleep(450)
+            check(dialog.metrics.interrupted==1 && dialog.metrics.completed==0)
+            prompt("Która godzina?")
+            awaitState("Słucham")
+            check(dialog.metrics.completed==1)
+            prompt("Dobra, wystarczy")
+            awaitState("koniec")
+            report.putString("pause_resume","PASS")
             begin()
             awaitState("Słucham")
             prompt("Wolna próba.")
@@ -265,6 +317,17 @@ internal object MilaMobileChecks {
             awaitState("koniec")
             check(ear.next==null && dialog.metrics.completed==1 && dialog.metrics.failures==1)
             report.putString("disconnect","PASS")
+            begin()
+            awaitState("Słucham")
+            test.runOnMainSync {
+                val stale = checkNotNull(ear.next)
+                dialog.expire()
+                stale("Ile mam baterii?")
+            }
+            awaitState("Mikrofon wyłączony")
+            awaitState("koniec")
+            check(ear.next==null && dialog.metrics.completed==0)
+            report.putString("stalled","PASS")
         } finally { test.runOnMainSync { dialog.close() } }
     }
 }

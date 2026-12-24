@@ -20,6 +20,38 @@ internal class MilaMetrics {
     var lastStartMs = -1L
 }
 
+// null means there was no prerecorded clip. A failed clip can mean route loss.
+internal fun offlineExit(voice: Voice, clipPlayed: Boolean?, dismiss: () -> Unit) {
+    if (clipPlayed == false) return dismiss()
+    val reason = if (clipPlayed == null) "Nie mam połączenia z internetem. " else ""
+    voice.say(reason + "W aplikacji AccessOS wybierz przycisk Rozmawiaj bez internetu.", 1f, {}) { dismiss() }
+}
+
+internal class MilaIdle(private val deadline: Deadline, private val onReady: () -> Unit,
+    private val expire: () -> Unit) {
+    private var disarm: (() -> Unit)? = null
+    private var generation = 0L
+
+    fun ready(captureReady: Boolean) {
+        cancel()
+        if (!captureReady) return
+        val current = generation
+        disarm = deadline.schedule(15_000) {
+            if (current == generation) {
+                cancel()
+                expire()
+            }
+        }
+        onReady()
+    }
+
+    fun cancel() {
+        generation++
+        disarm?.invoke()
+        disarm = null
+    }
+}
+
 /** One foreground conversation. Only the main looper can advance, cancel or commit a turn. */
 internal class MilaConversation(
     private val context: Context,
@@ -51,7 +83,12 @@ internal class MilaConversation(
     private var captureId = 0L
     private var time = 0L
     private var voices = listOf("local")
-    private val idle = Runnable { if (!closed && !ending) dismiss() }
+    private val idle = MilaIdle(Deadline { delay, fire ->
+        val task = Runnable(fire)
+        handler.postDelayed(task, delay)
+        return@Deadline { handler.removeCallbacks(task) }
+    }, { state(if (profile == null) "Słucham lokalnie" else "Słucham") },
+        ::expire)
     val metrics = MilaMetrics()
 
     private var opening = false
@@ -102,10 +139,10 @@ internal class MilaConversation(
                     if (!session.current(work)) ready()
                 }
             },
-            { if (valid() && it.isNotBlank()) state("Słucham pytania") },
+            {}, // onSpeech reports the first accepted hypothesis once.
             {
                 if (valid()) {
-                    handler.removeCallbacks(idle)
+                    idle.cancel()
                     if (session.current(work)) {
                         metrics.interrupted++
                         interrupt()
@@ -118,25 +155,19 @@ internal class MilaConversation(
         )
     }
 
-    private fun ready() {
-        if (captureReady) state(if (profile == null) "Słucham lokalnie" else "Słucham")
-        handler.removeCallbacks(idle)
-        handler.postDelayed(idle, 15_000)
-    }
+    private fun ready() = idle.ready(captureReady)
 
     private fun heard(text: String) {
-        ++captureId
-        handler.removeCallbacks(idle)
-        if (session.current(work)) interrupt()
-        if (text.lowercase().trimEnd('.', '!', '?') in setOf("stop", "anuluj", "zatrzymaj", "mila stop")) {
-            if (text.lowercase().trimEnd('.', '!', '?') == "anuluj" && profile?.externalVoice == true &&
-                MilaVoices.selected(context) != "local") {
-                ending = true
-                teardown()
-                finishCue("cancel",null)
-            } else dismiss()
+        val control = milaInterruption(text)
+        if (control == MilaInterruption.STOP) {
+            ending = true
+            teardown()
+            dismiss()
             return
         }
+        ++captureId
+        idle.cancel()
+        if (session.current(work)) interrupt()
         if (text.isBlank() || text.length > 500) {
             if (++unclear > 1) return fail("Nie usłyszałam wyraźnie. Uruchom Milę ponownie.")
             state("Powtórz pytanie")
@@ -148,6 +179,9 @@ internal class MilaConversation(
             return
         }
         unclear = 0
+        // A pause leaves the current conversation open for the next question.
+        // It must never enter provider history or trigger another answer.
+        if (control == MilaInterruption.PAUSE) return listen()
         val id = session.begin(text)
         work = id
         time = SystemClock.elapsedRealtime()
@@ -180,9 +214,11 @@ internal class MilaConversation(
         thread(name = "Mila-turn", isDaemon = true) {
             try {
                 call.turn(text, history, options) { frame -> handler.post { accept(id,frame) } }
-            } catch (_: Exception) {
+            } catch (problem: Exception) {
                 handler.post {
-                    if (session.current(id)) fail("Nie udało mi się uzyskać odpowiedzi. Sprawdź połączenie i spróbuj ponownie.", connection = true)
+                    if (!session.current(id)) return@post
+                    if (problem is MilaHttpFailure) fail(problem.hint)
+                    else fail("Nie udało mi się uzyskać odpowiedzi. Spróbuj ponownie albo wybierz rozmowę bez internetu.", connection = true)
                 }
             }
         }
@@ -244,7 +280,7 @@ internal class MilaConversation(
         }
         fun done(ok: Boolean) {
             if (!active()) return
-            if (!ok) {
+            if (!ok || !started) {
                 // A failed output may mean the private route was lost.
                 metrics.failures++
                 dismiss()
@@ -307,7 +343,7 @@ internal class MilaConversation(
         teardown()
         state("Rozmowa przerwana")
         val offline = profile != null && connection && withoutNetwork()
-        if (offline) finishCue("offline", "Nie mam połączenia z internetem. Wybierz rozmowę bez internetu.")
+        if (offline) finishOffline()
         else voice.say(message,1f,{}) { if (!closed) dismiss() }
     }
 
@@ -315,18 +351,20 @@ internal class MilaConversation(
             context.getSystemService(android.net.ConnectivityManager::class.java).activeNetwork == null
         }.getOrDefault(false)
 
-    private fun finishCue(cue: String, fallback: String?) {
-        val clip = if (profile?.externalVoice == true) MilaVoices.clip(context,MilaVoices.selected(context),cue) else null
-        if (clip == null) {
-            if (fallback == null) dismiss() else voice.say(fallback,1f,{}) { if (!closed) dismiss() }
-            return
+    private fun finishOffline() {
+        fun finish(played: Boolean?) {
+            if (!closed) offlineExit(voice, played) { if (!closed) dismiss() }
         }
-        val player = MilaVoiceStream(context,{}, { if (!closed) dismiss() },voice.currentRoute)
+        val clip = if (profile?.externalVoice == true)
+            MilaVoices.clip(context, MilaVoices.selected(context), "offline") else null
+        if (clip == null) return finish(null)
+        val player = MilaVoiceStream(context, {}, ::finish, voice.currentRoute)
         reading = player
         thread(isDaemon = true) { player.write(clip); player.finish() }
     }
 
     private fun teardown() {
+        idle.cancel()
         session.close()
         ++captureId
         microphone.stop()
@@ -334,6 +372,22 @@ internal class MilaConversation(
         catalog?.stop()
         catalog = null
         handler.removeCallbacksAndMessages(null)
+    }
+
+    // Both the idle timer and the coordinator's watchdog can arrive here.
+    // Stop input and outstanding work before speaking the local exit prompt.
+    fun expire() {
+        if (closed || ending) return
+        ending = true
+        teardown()
+        state("Mikrofon wyłączony")
+        if (closed) return
+        val timeout = Runnable { if (!closed) dismiss() }
+        handler.postDelayed(timeout, 8_000)
+        voice.say("Wyłączyłam mikrofon. Żeby wrócić, uruchom Milę ponownie.", 1f, {}) {
+            handler.removeCallbacks(timeout)
+            if (!closed) dismiss()
+        }
     }
 
     fun close() {

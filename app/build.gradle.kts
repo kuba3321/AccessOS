@@ -3,14 +3,28 @@ plugins {
 }
 
 android {
+    buildFeatures { buildConfig = true }
+    val origin = providers.gradleProperty("milaOrigin").getOrElse("")
+    require(origin.matches(Regex("[a-z0-9./:-]*")))
+    val pilotStore = rootProject.file(".local/private43/pilot.p12")
+    val pilotPassword = providers.environmentVariable("MILA_SIGN_PASSWORD").orNull
+    if (pilotPassword != null) signingConfigs.create("privatePilot") {
+        storeFile = pilotStore
+        storePassword = pilotPassword
+        keyAlias = "pilot"
+        keyPassword = pilotPassword
+    }
     namespace = "pl.accessos"
     compileSdk = 36
     defaultConfig {
         applicationId = "pl.accessos"
         minSdk = 28
         targetSdk = 36
-        versionCode = 13
-        versionName = "0.4.2"
+        versionCode = 14
+        versionName = "0.4.3"
+        buildConfigField("String", "MILA_ORIGIN", "\"$origin\"")
+        manifestPlaceholders["appLabel"] = "AccessOS"
+        manifestPlaceholders["liveLabel"] = "Mila Live"
         manifestPlaceholders["gmailQaEnabled"] = (project.findProperty("gmailQa") == "true").toString()
         val explore = project.findProperty("exploreQa") == "true"
         manifestPlaceholders["exploreQaEnabled"] = explore.toString()
@@ -21,15 +35,24 @@ android {
     }
     // Separate no-provider test build, with the same assistant entry points as release.
     buildTypes {
+        getByName("debug") {
+            buildConfigField("String", "MILA_ORIGIN", "\"\"")
+            manifestPlaceholders["appLabel"] = "AccessOS Lab"
+            manifestPlaceholders["liveLabel"] = "Mila Lab"
+        }
         create("pilot") {
             initWith(getByName("release"))
-            // Private installable pilot only. Never distribute with the local QA signature.
+            applicationIdSuffix = ".pilot"
             isDebuggable = false
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("privatePilot")
             matchingFallbacks += "release"
         }
         create("mobileQa") {
             initWith(getByName("release"))
+            applicationIdSuffix = ".qa"
+            manifestPlaceholders["appLabel"] = "AccessOS QA"
+            manifestPlaceholders["liveLabel"] = "Mila QA"
+            buildConfigField("String", "MILA_ORIGIN", "\"https://mila-test.run.app\"")
             isDebuggable = true
             signingConfig = signingConfigs.getByName("debug")
             matchingFallbacks += "release"

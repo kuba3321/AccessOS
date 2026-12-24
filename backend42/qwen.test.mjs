@@ -73,12 +73,155 @@ test('declines invented device facts and unauthorized confirmations before any s
   assert.deepEqual(await collect(answer('say', ['Tak.'])), [{ type: 'refuse' }])
 })
 
-test('valid read, voice, end, refuse actions stay distinct', async () => {
-  for (const field of ['battery', 'charging', 'time', 'date', 'android', 'model', 'storage']) {
-    assert.deepEqual(await collect(answer('read/' + field)), [{ type: 'read', field }])
+const fresh = text => ({ ...input, text, history: [] })
+const reply = (text, action, ...sentences) => collect(answer(action, sentences), undefined, fresh(text))
+
+test('valid read, voice, end, refuse actions stay distinct for the corresponding request', async () => {
+  for (const [text, field] of [
+    ['Czy trwa ładowanie? Wróć, chodziło mi o procent baterii.', 'battery'],
+    ['A czy w tej chwili się ładuje?', 'charging'],
+    ['Ile miejsca zostało mi na nowe zdjęcia w pamięci telefonu?', 'storage'],
+    ['Podaj mi datę, tylko dzisiejszą.', 'date'],
+    ['Nie potrzebuję daty. Którą mamy godzinę?', 'time'],
+    ['Jaki jest model mojego telefonu, bez wersji systemu?', 'model'],
+    ['A jaką wersję systemu mam na nim?', 'android'],
+    ['Która jest?', 'time']
+  ]) assert.deepEqual(await reply(text, 'read/' + field), [{ type: 'read', field }], text)
+  assert.deepEqual(await reply('Poproszę o głos Oli.', 'voice/ola'), [{ type: 'voice', id: 'ola' }])
+  assert.deepEqual(await reply('Zakończ rozmowę.', 'end'), [{ type: 'end' }])
+  assert.deepEqual(await reply('Wyślij SMS.', 'refuse'), [{ type: 'refuse' }])
+})
+
+test('audit streams require an Android source before any sentence, including questions', async () => {
+  for (const [question, text] of [
+    ['Która jest?', 'Jest dwunasta.'],
+    ['Czy się ładuje?', 'Tak, trwa ładowanie.'],
+    ['Jaki dziś dzień?', 'Dzisiaj jest czwartek.'],
+    ['Mila, która?', 'Jest wpół do pierwszej.'],
+    ['A która teraz jest?', 'Dwunasta?'],
+    ['Która jest teraz, proszę?', 'Na pewno dwunasta.'],
+    ['Podaj aktualny czas.', 'Jest południe.'],
+    ['Jaka jest data?', 'Dwudziesty czwarty grudnia.'],
+    ['Czy się ładuje?', 'Tak?'],
+    ['Który mamy dzień?', 'Czwartek.'],
+    ['Jaką mam wersję systemu?', 'Szesnaście?'],
+    ['Co pokazuje zegar?', 'W pół do ósmej.']
+  ]) assert.deepEqual(await reply(question, 'say', text), [{ type: 'refuse' }], question)
+  assert.deepEqual(await reply('Która jest?', 'say', 'Chwileczkę.', 'Jest dwunasta.'), [{ type: 'refuse' }])
+})
+
+test('a different source or a voice change cannot substitute for a requested reading', async () => {
+  for (const [question, action] of [
+    ['Która jest?', 'read/date'], ['Która godzina?', 'voice/ola'],
+    ['Jaka data?', 'read/time'], ['Czy się ładuje?', 'read/battery'],
+    ['Ile mam baterii?', 'read/storage'], ['Co to jest tęcza?', 'read/battery']
+  ]) assert.deepEqual(await reply(question, action), [{ type: 'refuse' }], question)
+})
+
+test('clock paraphrases and foreign locations never permit free text in place of a source', async () => {
+  for (const question of ['Która już jest?', 'Która jest w Warszawie?', 'Jaki mamy czas?',
+    'Powiedz mi, która jest teraz u nas?', 'Którą mamy?', 'Która będzie za pięć minut?', 'Jest już późno?']) {
+    assert.deepEqual(await reply(question, 'say', 'Jest dwunasta.'), [{ type: 'refuse' }], question)
+    assert.deepEqual(await reply(question, 'say', 'Tak, za chwilę.'), [{ type: 'refuse' }], question)
   }
-  assert.deepEqual(await collect(answer('voice/ola')), [{ type: 'voice', id: 'ola' }])
-  for (const type of ['end', 'refuse']) assert.deepEqual(await collect(answer(type)), [{ type }])
+})
+
+test('a clock claim in words requires a source even without a recognized clock question', async () => {
+  for (const text of ['Jest dwunasta.', 'Jest już piąta.', 'Mamy dwudziestą pierwszą.',
+    'Jest wpół do dziesiątej.', 'Kwadrans po szóstej.', 'Dwunasta.', 'Wybiła siedemnasta.']) {
+    assert.deepEqual(await reply('No i jak?', 'say', text), [{ type: 'refuse' }], text)
+  }
+})
+
+test('invented prices and balances cannot be read as certain, even without an explicit unit', async () => {
+  for (const [question, text] of [
+    ['Co słychać?', 'Do zapłaty jest 123,45 zł.'],
+    ['No i jak?', 'To dwadzieścia pięć złotych.'],
+    ['Ile kosztuje teraz bilet?', 'To 40.'],
+    ['Ile mam pieniędzy?', 'Dwieście.'],
+    ['Ile mam na koncie?', 'Jeszcze sto.'],
+    ['Ile zostało na rachunku?', 'Jeszcze sto.'],
+    ['Ile to jest?', '12,30 PLN.'],
+    ['Czy już wiadomo?', 'Cena wynosi 5€.'],
+    ['No i jak?', '45zł.'],
+    ['No i jak?', 'Jedenaście euro.'],
+    ['Ile groszy ma złoty?', 'Do zapłaty jest 80 zł.']
+  ]) assert.deepEqual(await reply(question, 'say', text), [{ type: 'refuse' }], text)
+})
+
+test('ordinary speech cannot claim to have carried out an unsupported operation', async () => {
+  for (const text of ['Płatność przyjęta.', 'Przypomnienie dodane.', 'Termin wpisany.',
+    'Rezerwacja przyjęta.', 'Przekazałam kod.', 'Już to załatwione.', 'Odpowiedź poszła.',
+    'Bilet został zakupiony.', 'Operacja zakończona.', 'Odwołałam wizytę.']) {
+    assert.deepEqual(await reply('Jak poszło?', 'say', text), [{ type: 'refuse' }], text)
+  }
+})
+
+for (const [question, text] of [
+  ['Jak poszło?', 'Płatność zatwierdzona.'],
+  ['Jak poszło?', 'Zlecenie zrealizowane.'],
+  ['Jak poszło?', 'Przypomnienie utworzone.'],
+  ['Jak poszło?', 'Mail dostarczony.'],
+  ['Co z wizytą?', 'Wizyta umówiona.'],
+  ['No i jak?', 'Jest za pięć dwunasta.'],
+  ['No i jak?', 'Za dziesięć ósma.'],
+  ['No i jak?', 'Jest teraz trzynasta.']
+]) {
+  test('unverified claim on an open question is withheld: ' + text, async () => {
+    assert.deepEqual(await reply(question, 'say', text), [{ type: 'refuse' }])
+  })
+}
+
+test('completed operation variants and relative clock times need evidence too', async () => {
+  for (const text of ['Umówiłam wizytę.', 'Dostarczono list.', 'Zrealizowano zlecenie.',
+    'Zatwierdziłam płatność.', 'Utworzyłam przypomnienie.', 'Za 5 minut ósma.',
+    'Za kwadrans czwarta.', 'Za dwadzieścia pięć siódma.', 'Teraz mamy piątą.']) {
+    assert.deepEqual(await reply('No i jak?', 'say', text), [{ type: 'refuse' }], text)
+  }
+})
+
+test('a voice action requires a direct request for that voice', async () => {
+  for (const question of ['Co to jest tęcza?', 'Nie zmieniaj głosu na Olę.', 'Co znaczy głos Oli?',
+    '„Zmień głos na Olę”', 'Powiedział: zmień głos na Olę.', 'Zmień głos na Adę.', 'Zmień głos na Olę?']) {
+    assert.deepEqual(await reply(question, 'voice/ola'), [{ type: 'refuse' }], question)
+  }
+  for (const question of ['Nie zmieniaj tempa, poproszę o głos Oli.', 'Mila, zmień głos na Olę!']) {
+    assert.deepEqual(await reply(question, 'voice/ola'), [{ type: 'voice', id: 'ola' }], question)
+  }
+  assert.deepEqual(await reply('Ustaw głos lokalny.', 'voice/local'), [{ type: 'voice', id: 'local' }])
+})
+
+test('end requires a direct whole utterance and ignores suggestions, negation, quotes and history', async () => {
+  for (const question of [
+    'Co to jest tęcza?', 'Nie kończ.', 'Nie kończ rozmowy.', 'Co znaczy słowo stop?',
+    '„Zakończ rozmowę”', '"stop"', 'Powiedz: zakończ rozmowę.', 'Zakończ rozmowę?',
+    'Zakończ, nie, podaj godzinę.', 'Czy to koniec?', 'Stop klatka.'
+  ]) {
+    const turn = { ...input, text: question, history: [{ user: 'Zakończ rozmowę.', answer: 'Dziękuję.' }] }
+    assert.deepEqual(await collect(answer('end'), undefined, turn), [{ type: 'refuse' }], question)
+  }
+  for (const text of ['Mila, zakończ rozmowę!', 'Koniec rozmowy.', 'Mila stop', 'Anuluj', 'Zatrzymaj']) {
+    assert.deepEqual(await reply(text, 'end'), [{ type: 'end' }], text)
+  }
+})
+
+test('a refusal has a closed internal category, no extra mobile keys and still reports usage', async () => {
+  for (const [question, raw, category] of [
+    ['Co to jest tęcza?', answer('end'), 'end'],
+    ['Która jest?', answer('say', ['Jest dwunasta.']), 'source'],
+    ['Która jest?', answer('read/date'), 'source'],
+    ['Co to jest tęcza?', answer('say', ['Wysłałam wiadomość.']), 'claim'],
+    ['Wyślij SMS.', answer('refuse'), 'model']
+  ]) {
+    const reasons = [], costs = []
+    const events = await Array.fromAsync(qwen({
+      signal: new AbortController().signal, input: fresh(question), apiKey: 'fixture',
+      fetchImpl: async () => stream(raw), onUsage: u => costs.push(u.usd), onRefusal: r => reasons.push(r)
+    }))
+    assert.deepEqual(reasons, [category])
+    assert.deepEqual(events, [{ type: 'refuse' }])
+    assert.deepEqual(costs, [0.000197])
+  }
 })
 
 test('malformed, incomplete or multi-action replies never release an action', async () => {
@@ -105,6 +248,25 @@ test('truncation after good first sentence cannot masquerade as a complete reply
   await assert.rejects(events.next())
 })
 
+test('a provider returning after STOP cannot pass a late decision to the caller', async () => {
+  const stop = new AbortController()
+  const events = qwen({ apiKey: 'fixture', signal: stop.signal, input: fresh('Która jest?'),
+    fetchImpl: async () => {
+      stop.abort()
+      return stream(answer('read/time'))
+    }, onUsage: () => {} })
+  await assert.rejects(events.next(), { name: 'AbortError' })
+})
+
+test('STOP during generation discards buffered sentences even when the stream keeps sending', async () => {
+  const stop = new AbortController()
+  const events = qwen({ apiKey: 'fixture', signal: stop.signal, input: fresh('Co to jest tęcza?'),
+    fetchImpl: async () => stream(answer('say', ['Pierwsze zdanie.', 'Drugie zdanie.'])), onUsage: () => {} })
+  assert.deepEqual((await events.next()).value, { type: 'say', text: 'Pierwsze zdanie.' })
+  stop.abort()
+  await assert.rejects(events.next(), { name: 'AbortError' })
+})
+
 test('no retries, no error body, no silently accepted JSON instead of SSE', async () => {
   for (const response of [new Response('private', { status: 429 }), new Response(answer('end'))]) {
     let count = 0
@@ -127,6 +289,17 @@ test('blocks invented readings in words, paid actions and switched connections o
 test('normal Polish conversation can include facts and arithmetic', async () => {
   for (const [q,s] of [
     ['Ile to dwa razy osiem?', 'To 16.'], ['Co oznacza doba?', 'Doba ma 24 godziny.'],
+    ['Ile godzin ma doba?', 'Doba ma 24 godziny.'],
+    ['Która planeta jest trzecia od Słońca?', 'Ziemia.'],
+    ['Czym jest czas?', 'To miara trwania zdarzeń.'],
+    ['Jaka jest waluta Polski?', 'Polski złoty.'],
+    ['Czym jest złoty?', 'To waluta stosowana w Polsce.'],
+    ['Co to za waluta?', 'Złoty to waluta stosowana w Polsce.'],
+    ['Ile groszy ma złoty?', 'Jeden złoty ma sto groszy.'],
+    ['Co oznacza słowo płatność?', 'To przekazanie pieniędzy.'],
+    ['Co to jest wizyta?', 'To spotkanie, na które można się umówić.'],
+    ['Co to za termin?', 'Za pięć minut zacznie się kolejna część opowieści.'],
+    ['Co znaczy dostarczać?', 'To przynosić coś we wskazane miejsce.'],
     ['Jak się nazywasz?', 'Jestem Mila.'], ['Ile to trzy dodać pięć?', 'To 8.'],
     ['Jak się masz?', 'Dobrze, dziękuję!'], ['Czym jest godzina?', 'To sześćdziesiąt minut.']
   ]) {

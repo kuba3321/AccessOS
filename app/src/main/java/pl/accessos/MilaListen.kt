@@ -121,12 +121,14 @@ internal fun readMila(capture: Capture, input: MilaInput, ready: () -> Unit,
                     continue
                 }
                 lastRead = System.nanoTime()
-                if (first) {
-                    first = false
-                    ready()
-                }
                 used += n
                 if (used == samples.size) {
+                    // A short read can precede a failure or a silenced recorder.
+                    // The input checks for system silencing on a complete frame.
+                    if (first) {
+                        first = false
+                        ready()
+                    }
                     if (capture.cancelled || onFrame(samples)) return
                     used = 0
                 }

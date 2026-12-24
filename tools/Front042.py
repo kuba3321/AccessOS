@@ -7,24 +7,25 @@ import wave
 from pathlib import Path
 import AudioCheck as qa
 
-out = Path(__file__).resolve().parents[1] / ".local"
+local = Path(__file__).resolve().parents[1] / ".local"
+out = local / ("front-" + str(time.time_ns()))
 
 
 def run():
-    stub, headers = qa.check_device()
+    out.mkdir()
+    print(out,flush=True)
+    stub, headers = qa.check_device(None)
     if qa.adb("reverse", "--list").strip():
         raise RuntimeError("Unexpected host connection")
     pkg = "pl.accessos"
-    if b"ABSENT" not in qa.adb("shell","run-as pl.accessos sh -c 'test ! -e shared_prefs/mila42.xml && echo ABSENT || grep -q sealed shared_prefs/mila42.xml || echo ABSENT'"):
-        raise RuntimeError("Unexpected profile")
     if sys.argv[1:] == ["--pilot"]:
-        apk = out.parent / "app/build/outputs/apk/pilot/app-pilot.apk"
-        if b"Success" not in qa.adb("install","-r",str(apk)):
-            raise RuntimeError("Pilot install failed")
-        stub, headers = qa.check_device()
+        pkg = "pl.accessos.pilot"
     elif sys.argv[1:]:
         raise RuntimeError("Unknown argument")
-    qa.adb("shell","am","start","-S","-W","-n",pkg+"/.MainActivity")
+    elif b"ABSENT" not in qa.adb("shell","run-as pl.accessos sh -c 'test ! -e shared_prefs/mila42.xml && echo ABSENT || grep -q sealed shared_prefs/mila42.xml || echo ABSENT'"):
+        raise RuntimeError("Unexpected profile")
+    qa.check_device(pkg)
+    qa.adb("shell","am","start","-S","-W","-n",pkg+"/pl.accessos.MainActivity")
     events = []
     worker = threading.Thread(target=qa.capture,args=(stub,headers,events,39),daemon=True)
     worker.start()
@@ -80,7 +81,7 @@ def run():
             raise RuntimeError("Check emulator output")
         foreground = qa.adb("shell","dumpsys","activity","activities").splitlines()
         if not any((b"topResumedActivity" in row or b"mResumedActivity" in row) and
-                   b"pl.accessos/.MainActivity" in row for row in foreground):
+                   pkg.encode()+b"/" in row and b".MainActivity" in row for row in foreground):
             raise RuntimeError("STOP did not return to home")
         # Emulator streamAudio stops emitting packets during silence. Require
         # active capture and elapsed wall time, not synthetic silence packets.
@@ -93,7 +94,7 @@ def run():
         if rpc is not None:
             rpc.cancel()
         qa.adb("shell","am","force-stop",pkg)
-        qa.check_device()
+        qa.check_device(pkg)
 
 
 if __name__ == "__main__":

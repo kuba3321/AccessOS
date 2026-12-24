@@ -116,10 +116,26 @@ internal object MilaWire {
     }
 }
 
+internal class MilaHttpFailure(code: Int) : Exception() {
+    val hint = when (code) {
+        401 -> "Serwer odrzucił kod telefonu. Sprawdź połączenie Mili w ustawieniach."
+        403 -> "Serwer nie pozwala teraz na rozmowę. Wybierz rozmowę bez internetu."
+        429 -> "Serwer jest zajęty lub osiągnięto limit. Spróbuj później albo wybierz rozmowę bez internetu."
+        else -> "Serwer nie odpowiedział prawidłowo. Spróbuj później albo wybierz rozmowę bez internetu."
+    }
+}
+
 internal class MilaClient(private val profile: MilaProfile,
-    private val open: (String)->HttpURLConnection = { URL(profile.origin+it).openConnection() as HttpsURLConnection }) {
+    private val open: (String)->HttpURLConnection) {
+    constructor(profile: MilaProfile) : this(profile, {
+        URL(profile.origin + it).openConnection() as HttpsURLConnection
+    }) {
+        require(MilaEndpoint.provisionable)
+    }
     private val cancelled=AtomicBoolean()
     @Volatile private var active: HttpURLConnection? = null
+    @Volatile var checkOnly = false
+        private set
 
     fun stop() {
         cancelled.set(true)
@@ -154,8 +170,11 @@ internal class MilaClient(private val profile: MilaProfile,
                     }
                 }
             }
-            check(!cancelled.get() && connection.responseCode==200 &&
-                connection.contentType?.substringBefore(';')?.trim()==expected)
+            check(!cancelled.get())
+            val code = connection.responseCode
+            if (code != 200) throw MilaHttpFailure(code)
+            check(connection.contentType?.substringBefore(';')?.trim()==expected)
+            if (path == "/v1/voices") checkOnly = connection.getHeaderField("X-Mila-Mode") == "check"
             return connection.inputStream.use(consume)
         } finally {
             active=null

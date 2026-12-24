@@ -12,7 +12,9 @@ import android.os.Build
 import android.os.SystemClock
 import android.text.TextUtils
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.WindowInsets
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
@@ -28,6 +30,8 @@ class HomeView @JvmOverloads constructor(
     private val source: DialogueSource? = null,
     onReset: () -> Unit = {},
     private val onStyle: (StyleAction) -> Unit = {},
+    onLocal: () -> Unit = {},
+    private val onMicrophone: () -> Unit = {},
     onSettings: () -> Unit = {}
 ) : FrameLayout(context) {
     private enum class Page { HOME, SETUP, INFO }
@@ -50,6 +54,7 @@ class HomeView @JvmOverloads constructor(
 
     internal val mobile = source == null && context is MainActivity && context !is PracticeActivity &&
         context.checkSelfPermission(android.Manifest.permission.INTERNET) == PackageManager.PERMISSION_GRANTED
+    internal var localNext = false
     private val screenWidth = resources.configuration.screenWidthDp
     private val screenHeight = resources.configuration.screenHeightDp
     private val lowLandscape = screenWidth > screenHeight && screenHeight < 540
@@ -72,7 +77,15 @@ class HomeView @JvmOverloads constructor(
     private val talk = VoiceAction(context, false)
     private val stop = VoiceAction(context, true).apply { visibility = GONE }
     private val settings = Button(context)
-    private val offline = Button(context)
+    private val offline = object : Button(context) {
+        override fun performClick(): Boolean = isShown && isEnabled &&
+            SystemClock.uptimeMillis() >= talk.enableAfterMs && super.performClick()
+
+        override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+            if (event.actionMasked == MotionEvent.ACTION_DOWN && event.eventTime < talk.enableAfterMs) return false
+            return super.dispatchTouchEvent(event)
+        }
+    }
     private val help = text("", 15, Ice.quiet)
     private val example = text("", 18, Ice.white, true)
     private val mode = Button(context)
@@ -195,13 +208,7 @@ class HomeView @JvmOverloads constructor(
                     background = context.touch()
                     minimumHeight = dp(52)
                     filterTouchesWhenObscured = true
-                    setOnClickListener {
-                        if (!previous.active) {
-                            if (context.checkSelfPermission(RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
-                                LiveSetup.permission(context)
-                            else context.startActivity(Intent(context,MilaFrontActivity::class.java).putExtra("localOnly",true))
-                        }
-                    }
+                    setOnClickListener { if (!previous.active) onLocal() }
                 }
                 column.addView(offline,layout())
                 column.gap(8)
@@ -266,7 +273,7 @@ class HomeView @JvmOverloads constructor(
         pages.visibility = if (page == Page.HOME) GONE else VISIBLE
         preferences.removeAll { it.second.tag == "settings" }
         options.removeAllViews()
-        if (page == Page.HOME) return
+        if (page == Page.HOME) return refreshSetup()
         val name = if (page == Page.SETUP) "Ustawienia" else "Diagnostyka"
         pages.accessibilityPaneTitle = name
         options.addView(row().apply {
@@ -373,7 +380,7 @@ class HomeView @JvmOverloads constructor(
         section("Uprawnienia")
         setting("Domyślny asystent") { LiveSetup.requestRole(context) }
         if (lab && !mobile) setting("Usługa dostępności") { LiveSetup.accessibility(context) }
-        setting("Mikrofon") { LiveSetup.permission(context) }
+        setting("Mikrofon", onMicrophone)
         microphone.gravity = Gravity.START
         options.addView(microphone, layout())
         refreshSetup()
@@ -560,9 +567,13 @@ class HomeView @JvmOverloads constructor(
         column.addView(tests, layout())
     }
 
+    internal fun guardStart() {
+        talk.enableAfterMs = SystemClock.uptimeMillis() + maxOf(320, ViewConfiguration.getDoubleTapTimeout())
+    }
+
     fun render(state: Screen) {
         if (previous.mail != null && state.mail == null) questions = false
-        if (previous.active && !state.active) talk.enableAfterMs = SystemClock.uptimeMillis() + 320
+        if (previous.active && !state.active) guardStart()
         if (state.active && page != Page.HOME) open(Page.HOME)
         if (previous.title != state.title || previous.hint != state.hint) heading.scrollTo(0, 0)
         if (state.active && !previous.active) lower.scrollTo(0, 0)
@@ -577,12 +588,20 @@ class HomeView @JvmOverloads constructor(
         settings.visibility = if (state.settings) VISIBLE else GONE
         progress.visibility = GONE
         if (mobile) {
-            offline.visibility = if (MilaVault.configured(context) && !state.active) VISIBLE else GONE
+            val configured = MilaVault.configured(context)
+            val online = !localNext && configured
+            val permission = context.checkSelfPermission(RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+            talk.contentDescription = when {
+                !permission -> "Mów. Poproś o dostęp do mikrofonu"
+                online -> "Mów. Odsłuchaj informację o połączeniu"
+                else -> "Mów. Uruchom mikrofon bez internetu"
+            }
+            offline.visibility = if (configured && !state.active) VISIBLE else GONE
             if (state.phase == Phase.IDLE && !state.settings) {
                 title.setText(R.string.mila_title)
                 detail.setText(R.string.mila_hint)
             }
-            help.setText(if (state.active) R.string.mila_stop else if (MilaVault.configured(context))
+            help.setText(if (state.active) R.string.mila_stop else if (online)
                 R.string.mila_cloud else R.string.mila_offline)
             example.setText(if (state.active) R.string.mila_empty else R.string.mila_example)
             return

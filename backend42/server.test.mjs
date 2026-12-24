@@ -1,6 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash, randomBytes } from 'node:crypto'
+import { spawn } from 'node:child_process'
+import { request as httpRequest } from 'node:http'
 import { once } from 'node:events'
 import { setTimeout as delay } from 'node:timers/promises'
 import { settings, makeServer, statistics } from './server.mjs'
@@ -33,7 +35,7 @@ async function server(t, options = {}) {
     fetch('http://127.0.0.1:' + gateway.address().port + '/v1' + route, {
       method: 'POST', headers, body: JSON.stringify(body), ...init
     })
-  return { post, log }
+  return { post, log, gateway }
 }
 
 test('live configuration requires explicit Qwen scope, key, non-test token hash and finite allowances', () => {
@@ -43,6 +45,87 @@ test('live configuration requires explicit Qwen scope, key, non-test token hash 
     ['QWEN_SCOPE','global'], ['QWEN_API_KEY', ''], ['MAX_TURNS', '0'],
     ['MAX_TURNS', 'Infinity'], ['MAX_SPEECH_CHARS', '-1']
   ]) assert.throws(() => settings({ ...active, [k]:v }))
+})
+
+test('only an explicit zero and no provider keys permit an authenticated check without Qwen', () => {
+  const check = { DEVICE_TOKEN_SHA256: hash, MAX_TURNS: '0' }
+  for (const env of [check, { ...check, MAX_SPEECH_CHARS: '0' }]) {
+    const config = settings(env)
+    assert.equal(config.maxTurns, 0)
+    assert.equal(config.maxSpeechChars, 0)
+    assert.equal(config.apiKey, undefined)
+    assert.deepEqual(config.voices, [])
+  }
+  for (const bad of [
+    { DEVICE_TOKEN_SHA256: '' }, { DEVICE_TOKEN_SHA256: createHash('sha256').update('A'.repeat(43)).digest('hex') },
+    { MAX_TURNS: '1' }, { MAX_TURNS: '' }, { MAX_TURNS: undefined }, { MAX_TURNS: '  ' },
+    { MAX_TURNS: '-0' }, { MAX_TURNS: '0e0' }, { MAX_SPEECH_CHARS: '1' },
+    { QWEN_API_KEY: 'fixture' }, { ELEVENLABS_API_KEY: 'fixture' }
+  ]) assert.throws(() => settings({ ...check, ...bad }))
+})
+
+test('check mode denies both POSTs before body validation even with adapters and speech allowance', async t => {
+  let calls = 0
+  const forbidden = async function* () { calls++; throw Error() }
+  const { post, log } = await server(t, { maxTurns: 0, turn: forbidden, speech: forbidden })
+  for (const [body, route] of [[turn, '/turn'], [speech, '/speech']]) {
+    assert.equal((await post(body, route, { headers: {} })).status, 401)
+    for (const data of [body, null]) {
+      const response = await post(data, route)
+      assert.equal(response.status, 403)
+      assert.equal(await response.text(), '')
+    }
+  }
+  const catalog = await post(undefined, '/voices', { method: 'GET' })
+  assert.equal(catalog.headers.get('x-mila-mode'), 'check')
+  assert.deepEqual(await catalog.json(), { voices: ['local'] })
+  assert.equal(calls, 0)
+  assert.deepEqual(log, [])
+})
+
+// Each child gets only a synthetic token hash, no inherited provider configuration.
+async function checkProcess(t, tokenHash) {
+  const code = [
+    "import { makeServer, settings } from './server.mjs'",
+    'globalThis.fetch = () => process.exit(91)',
+    'const gateway = makeServer(settings(process.env))',
+    "gateway.listen(0, '127.0.0.1', () => process.send(gateway.address().port))",
+    "process.once('disconnect', () => gateway.close())"
+  ].join('\n')
+  const child = spawn(process.execPath, ['--input-type=module', '--eval', code], {
+    cwd: import.meta.dirname, stdio: ['ignore', 'ignore', 'ignore', 'ipc'], windowsHide: true,
+    env: { DEVICE_TOKEN_SHA256: tokenHash, MAX_TURNS: '0', MAX_SPEECH_CHARS: '0' }, timeout: 8000
+  })
+  const exit = once(child, 'exit')
+  const stop = async () => {
+    if (child.connected) child.disconnect()
+    assert.deepEqual(await exit, [0, null])
+  }
+  t.after(stop)
+  const [port] = await Promise.race([once(child, 'message'), exit.then(() => { throw Error('Unexpected shutdown') })])
+  const request = (route, auth = headers, body) => fetch('http://127.0.0.1:' + port + '/v1/' + route, {
+    headers: auth, method: body ? 'POST' : 'GET', body: JSON.stringify(body)
+  })
+  return { request, stop }
+}
+
+test('check mode holds on two concurrent processes and after restart with a revoked device code', async t => {
+  async function verify({ request }, auth) {
+    assert.equal((await request('voices', {})).status, 401)
+    const catalog = await request('voices', auth)
+    assert.equal(catalog.status, 200)
+    assert.equal(catalog.headers.get('x-mila-mode'), 'check')
+    assert.deepEqual(await catalog.json(), { voices: ['local'] })
+    assert.equal((await request('turn', auth, turn)).status, 403)
+    assert.equal((await request('speech', auth, speech)).status, 403)
+  }
+  const processes = await Promise.all([checkProcess(t, hash), checkProcess(t, hash)])
+  await Promise.all(processes.map(p => verify(p, headers)))
+  await Promise.all(processes.map(p => p.stop()))
+  const rotated = randomBytes(32).toString('base64url')
+  const next = await checkProcess(t, createHash('sha256').update(rotated).digest('hex'))
+  assert.equal((await next.request('voices', headers)).status, 401)
+  await verify(next, { ...headers, authorization: 'Bearer ' + rotated })
 })
 
 test('anonymous, malformed, invalid or oversized requests never reach either provider', async t => {
@@ -71,6 +154,7 @@ test('voices listing is authenticated, selected voice intersects configured ids,
   const { post, log } = await server(t)
   assert.equal((await post(undefined, '/voices', { method: 'GET', headers: {} })).status, 401)
   const list = await post(undefined, '/voices', { method:'GET' })
+  assert.equal(list.headers.get('x-mila-mode'), null)
   assert.deepEqual(await list.json(), { voices: ['local', 'ola'] })
   const result = await post(turn)
   assert.equal(result.status, 200)
@@ -78,6 +162,17 @@ test('voices listing is authenticated, selected voice intersects configured ids,
   assert.match(result.headers.get('cache-control'), /no-store/)
   assert.deepEqual(await frames(result), [{ type:'voice', id:'ola' }, { type:'done' }])
   assert.equal(log.at(-1).usd, 0.000197)
+  assert.doesNotMatch(JSON.stringify(log), /ola|Syntetyczna|fixture/)
+})
+
+test('metrics distinguish refusals without logging the rejected text or extending mobile frames', async t => {
+  const { post, log } = await server(t, { turn: async function* ({ onRefusal }) {
+    onRefusal?.('source')
+    yield { type: 'refuse' }
+  } })
+  const response = await post(turn)
+  assert.deepEqual(await frames(response), [{ type: 'refuse' }, { type: 'done' }])
+  assert.equal(log[0].refusal, 'source')
   assert.doesNotMatch(JSON.stringify(log), /ola|Syntetyczna|fixture/)
 })
 
@@ -98,6 +193,52 @@ test('turn and speech overlap, excess in-flight calls are rejected', async t => 
   assert.equal((await post(turn)).status, 429)
   assert.equal((await post(speech, '/speech')).status, 429)
   assert.ok(signals.every(s => !s.aborted))
+})
+
+test('disconnect during upload starts no provider and leaves the allowance for the next request', { timeout: 5000 }, async t => {
+  const { post, log, gateway } = await server(t, { maxTurns: 1 })
+  const arrival = once(gateway, 'request')
+  const upload = httpRequest({ host: '127.0.0.1', port: gateway.address().port,
+    method: 'POST', path: '/v1/turn', headers })
+  upload.on('error', () => {}) // The client deliberately closes its own socket.
+  upload.flushHeaders()
+  const [req] = await arrival
+  const chunk = once(req, 'data')
+  // Aborting a chunked body can raise a parser error before the socket closes.
+  const errors = []
+  req.socket.on('error', error => errors.push(error.code))
+  const close = new Promise(resolve => req.socket.once('close', resolve))
+  upload.write('{"text":"')
+  await chunk
+  upload.destroy()
+  await close
+  for (const code of errors) assert.equal(code, 'HPE_INVALID_EOF_STATE')
+  assert.deepEqual(log, [])
+  assert.equal((await post(turn)).status, 200)
+})
+
+test('disconnect while waiting aborts either provider and consumes just the started call', { timeout: 5000 }, async t => {
+  for (const [body, route] of [[turn, '/turn'], [speech, '/speech']]) {
+    const started = Promise.withResolvers()
+    const logged = Promise.withResolvers()
+    const stop = new AbortController()
+    async function* wait({ signal }) {
+      started.resolve()
+      await once(signal, 'abort')
+      yield route === '/turn' ? { type: 'end' } : new Uint8Array(2)
+    }
+    const { post } = await server(t, {
+      turn: wait, speech: wait, maxTurns: 1, maxSpeechChars: speech.text.length, log: logged.resolve
+    })
+    const pending = post(body, route, { signal: stop.signal })
+    await started.promise
+    stop.abort()
+    await assert.rejects(pending, { name: 'AbortError' })
+    const stats = await logged.promise
+    assert.equal(stats.outcome, 'cancel')
+    assert.equal(stats.firstMs, undefined)
+    assert.equal((await post(body, route)).status, 429)
+  }
 })
 
 test('disconnect after first packet aborts upstream, releases slots and discards late packets', async t => {
@@ -182,6 +323,7 @@ test('P95 needs 100 complete results per endpoint and excludes errors', () => {
 test('read history must use a marker, rejects apparent device values before calling Qwen', async t => {
   let calls = 0
   const { post } = await server(t, { turn: async function* () { calls++; yield { type: 'end' } } })
+  assert.equal((await post({ ...turn, history: [{ user: 'Która jest?', answer: 'Jest dwunasta.' }] })).status, 400)
   for (const answer of ['[battery] 50%', '[widgets]', 'Bateria ma 50 procent.', 'Masz 200 GB.', 'Teraz jest 15:43.']) {
     const response = await post({ ...turn, history: [{ user: 'Sprawdź.', answer }] })
     assert.equal(response.status, 400)

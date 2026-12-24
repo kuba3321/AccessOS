@@ -5,7 +5,6 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.Region
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.os.*
@@ -29,9 +28,6 @@ internal object LiveSetup {
             Toast.makeText(context, "Wybierz asystenta w domyślnych aplikacjach Androida.", Toast.LENGTH_LONG).show()
         }
     }
-    fun permission(context: Context) {
-        (context as? Activity)?.requestPermissions(arrayOf(RECORD_AUDIO), 41)
-    }
     fun accessibility(context: Context) {
         runCatching { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
             .onFailure { Toast.makeText(context, "Brak ustawień dostępności.", Toast.LENGTH_LONG).show() }
@@ -50,6 +46,20 @@ internal class LiveCoordinator(private val context: Context, private val dismiss
     private val panel = LivePanel(context, dismiss, dismiss)
     private var stopped = false
     private var live: MilaConversation? = null
+    private var openedAt = 0L
+    // Activity renews the stall deadline. Silence and incoming volume samples never do.
+    private val deadline = LiveDeadline()
+    private fun watchProgress() {
+        if (stopped) return
+        val remaining = deadline.remaining(SystemClock.uptimeMillis())
+        if (remaining > 0) main.postDelayed(::watchProgress, remaining)
+        else {
+            val owner = live ?: return dismiss()
+            opening?.stop()
+            opening = null
+            owner.expire()
+        }
+    }
     private var disclosed: MilaProfile? = null
     private var opening: MilaVoiceStream? = null
     private var completed = false
@@ -76,8 +86,11 @@ internal class LiveCoordinator(private val context: Context, private val dismiss
     }
 
     fun show(trustedGesture: Boolean): View {
+        openedAt = SystemClock.elapsedRealtime()
         LiveSetup.closeWalk?.invoke()
         LiveSetup.interruptHome?.invoke()
+        // The system can open its assistant before the foreground Activity pauses.
+        LiveSetup.closeLive?.takeUnless { it === dismiss }?.invoke()
         LiveSetup.closeLive = dismiss
         panel.render("Uruchamiam", false)
         if (!localOnly && MilaVault.configured(context)) {
@@ -113,14 +126,16 @@ internal class LiveCoordinator(private val context: Context, private val dismiss
                 }
             }
         } else panel.post { if (!stopped) begin(true) }
-        main.postDelayed({ if (!stopped) dismiss() }, 120_000L)
+        deadline.progress(SystemClock.uptimeMillis())
+        watchProgress()
         return panel
     }
 
-    fun bounds(): Region = panel.bounds()
 
     private fun begin(trusted: Boolean = false) {
         if (stopped) return
+        // A fresh user gesture is progress even while the recognizer is starting.
+        deadline.progress(SystemClock.uptimeMillis())
         app.liveVoice.interruptClip()
         if ((context !is MilaFrontActivity && !SystemAssistant.isSelected(context)) ||
             context.getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked ||
@@ -201,8 +216,16 @@ internal class LiveCoordinator(private val context: Context, private val dismiss
         app.liveMic.onLevel = { if (!stopped) panel.level(it) }
         val owner = MilaConversation(context,profile,{ status ->
             if (!stopped) {
+                deadline.progress(SystemClock.uptimeMillis())
                 panel.render(status,false)
-                if (status == "Słucham" || status == "Słucham lokalnie") buzz(0,35,55,35)
+                if (status == "Słucham" || status == "Słucham lokalnie") {
+                    if (openedAt != 0L) {
+                        // Only elapsed duration. Never log the prompt or audio.
+                        Log.i("AccessLive","ready_ms=" + (SystemClock.elapsedRealtime()-openedAt))
+                        openedAt = 0L
+                    }
+                    buzz(0,35,55,35)
+                }
                 if (status == "Rozmowa przerwana") buzz(0,240,65,50)
             }
         },dismiss)
@@ -256,7 +279,7 @@ internal class LiveCoordinator(private val context: Context, private val dismiss
     }
 
     private fun navigate(key: String?, goal: String) {
-        if (goal.trim().lowercase() in setOf("anuluj", "stop", "zatrzymaj")) return dismiss()
+        if (milaStop(goal)) return dismiss()
         Log.i("AccessLive","task")
         panel.render("Sprawdzam", false)
         turn.start()

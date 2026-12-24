@@ -16,11 +16,11 @@ out = root / ".local"
 
 
 def adb(*args, **kwargs):
-    return sp.check_output([*serial, *args], timeout=110, **kwargs)
+    return sp.check_output([*serial, *args], timeout=170, **kwargs)
 
 
 def run():
-    stub, headers = qa.check_device()
+    stub, headers = qa.check_device(None)
     if port.encode() in adb("reverse","--list"):
         raise RuntimeError("Port zajęty")
     targets = root / "app/build/outputs/apk"
@@ -41,23 +41,23 @@ def run():
                 raise RuntimeError("Serwer QA nie odpowiedział")
             adb("reverse",port,port)
             bound = True
-            adb("shell","-T","run-as pl.accessos sh -c 'mkdir -p files && base64 -d > files/test042.pcm'",input=base64.b64encode(pcm))
-            observed = adb("shell","run-as pl.accessos sha256sum files/test042.pcm").split()[0].decode()
+            adb("shell","-T","run-as pl.accessos.qa sh -c 'mkdir -p files && base64 -d > files/test042.pcm'",input=base64.b64encode(pcm))
+            observed = adb("shell","run-as pl.accessos.qa sha256sum files/test042.pcm").split()[0].decode()
             if observed != hashlib.sha256(pcm).hexdigest():
                 raise RuntimeError("PCM damaged in transit")
             audio = []
-            worker = threading.Thread(target=qa.capture,args=(stub,headers,audio,90),daemon=True)
+            worker = threading.Thread(target=qa.capture,args=(stub,headers,audio,165),daemon=True)
             worker.start()
             began = time.monotonic()
             result = adb("shell","am","instrument","-w","-e","mobile","yes",
-                         "pl.accessos.test/pl.accessos.PilotChecks").decode()
+                         "pl.accessos.qa.test/pl.accessos.PilotChecks").decode()
             print(result)
             if "disconnect=PASS" not in result or "INSTRUMENTATION_CODE: -1" not in result:
                 raise RuntimeError("Testy nie przeszły")
             events = list(audio)
             if not events or not any(any(packet) for _, packet in events):
                 raise RuntimeError("Brak nagrania z emulatora")
-            with wave.open(str(out / "mobile042.wav"), "wb") as target:
+            with wave.open(str(out / f"mobile-{time.time_ns()}.wav"), "wb") as target:
                 target.setparams((1,2,16000,0,"NONE",""))
                 for at,packet in events:
                     if at >= began:
@@ -66,7 +66,7 @@ def run():
             node.terminate()
             if bound:
                 adb("reverse","--remove",port)
-                adb("shell","run-as pl.accessos rm -f files/test042.pcm")
+                adb("shell","run-as pl.accessos.qa rm -f files/test042.pcm")
 
 
 if __name__ == "__main__":

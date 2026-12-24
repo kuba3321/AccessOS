@@ -1,7 +1,7 @@
 import { createHash, timingSafeEqual } from 'node:crypto'
 import { once } from 'node:events'
 import { createServer } from 'node:http'
-import { speechText } from './eleven.mjs'
+import { elevenVoices, speechText } from './eleven.mjs'
 import { qwen, safeHistory } from './qwen.mjs'
 
 const ids = ['local', 'ada', 'ewa', 'iga', 'ola', 'zosia']
@@ -12,14 +12,23 @@ const shape = (obj, keys) => obj && typeof obj === 'object' && !Array.isArray(ob
   Object.keys(obj).length === keys.length && keys.every(k => Object.hasOwn(obj,k))
 
 export function settings(env) {
+  const digest = env.DEVICE_TOKEN_SHA256
+  if (!/^[a-f0-9]{64}$/.test(digest) || digest === sha256('A'.repeat(43)).toString('hex')) {
+    throw Error('Invalid configuration')
+  }
+  const hash = Buffer.from(digest, 'hex')
+  if (env.MAX_TURNS === '0') {
+    if (Object.hasOwn(env, 'QWEN_API_KEY') || Object.hasOwn(env, 'ELEVENLABS_API_KEY') ||
+        (env.MAX_SPEECH_CHARS !== undefined && env.MAX_SPEECH_CHARS !== '0')) throw Error('Invalid configuration')
+    return { maxTurns: 0, maxSpeechChars: 0, hash, voices: [] }
+  }
   const maxTurns = Number(env.MAX_TURNS)
   const maxSpeechChars = Number(env.MAX_SPEECH_CHARS)
-  const hash = env.DEVICE_TOKEN_SHA256
-  if (!/^[a-f0-9]{64}$/.test(hash) || hash === sha256('A'.repeat(43)).toString('hex') ||
-      !allowed(env.QWEN_API_KEY, 512) || env.QWEN_SCOPE !== 'international' ||
+  if (!allowed(env.QWEN_API_KEY, 512) || env.QWEN_SCOPE !== 'international' ||
       !Number.isSafeInteger(maxTurns) || maxTurns < 1 ||
       !Number.isSafeInteger(maxSpeechChars) || maxSpeechChars < 0) throw Error('Invalid configuration')
-  return { maxTurns, maxSpeechChars, hash: Buffer.from(hash, 'hex'), apiKey: env.QWEN_API_KEY }
+  return { maxTurns, maxSpeechChars, hash, apiKey: env.QWEN_API_KEY,
+    voices: maxSpeechChars ? elevenVoices(env) : [] }
 }
 
 function authenticated(req, hash) {
@@ -132,7 +141,8 @@ async function eleven(options) {
 
 export function makeServer({ hash, apiKey, maxTurns, maxSpeechChars, voices, turn = qwen, speech = eleven,
   turnMs = 20_000, speechMs = 30_000, log = entry => console.log(JSON.stringify(entry)) }) {
-  const available = ['local', ...voices.filter(v => maxSpeechChars && v !== 'local' && ids.includes(v))]
+  const checkOnly = maxTurns === 0
+  const available = ['local', ...voices.filter(v => !checkOnly && maxSpeechChars && v !== 'local' && ids.includes(v))]
   const slots = limits(maxTurns, maxSpeechChars)
   const record = statistics()
   return createServer({ headersTimeout: 8000, requestTimeout: 10_000 }, async (req, res) => {
@@ -147,10 +157,12 @@ export function makeServer({ hash, apiKey, maxTurns, maxSpeechChars, voices, tur
     }
     if (!authenticated(req, hash)) return fail(401)
     if (req.method === 'GET' && req.url === '/v1/voices') {
+      if (checkOnly) res.setHeader('X-Mila-Mode', 'check')
       res.writeHead(200, { 'Content-Type': 'application/json' })
       return res.end(JSON.stringify({ voices: available }))
     }
     if (req.method !== 'POST' || !['/v1/turn','/v1/speech'].includes(req.url)) return fail(404)
+    if (checkOnly) return fail(403)
     const route = req.url.slice(4)
     const isTurn = route === 'turn'
     const controller = new AbortController()
@@ -189,6 +201,9 @@ export function makeServer({ hash, apiKey, maxTurns, maxSpeechChars, voices, tur
       if (isTurn) {
         input.voices = input.voices.filter(v => available.includes(v))
         await sendTurn(turn, { input, signal, apiKey,
+          onRefusal: category => {
+            if (['source', 'claim', 'end', 'model'].includes(category)) info.refusal = category
+          },
           onUsage: ({ usd, input, output }) => Object.assign(info, { usd, input, output })
         }, send)
       } else {
@@ -216,9 +231,7 @@ export function makeServer({ hash, apiKey, maxTurns, maxSpeechChars, voices, tur
 
 if (import.meta.main) {
   try {
-    const config = settings(process.env)
-    const { elevenVoices } = await import('./eleven.mjs')
-    const server = makeServer({ ...config, voices: elevenVoices() })
+    const server = makeServer(settings(process.env))
     server.listen(Number(process.env.PORT ?? 8080), '0.0.0.0')
     process.once('SIGTERM', () => { server.close(); server.closeAllConnections() })
   } catch {

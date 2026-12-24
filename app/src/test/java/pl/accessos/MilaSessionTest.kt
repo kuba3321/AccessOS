@@ -7,6 +7,43 @@ class MilaSessionTest {
     private val session = MilaSession()
     private val voices = listOf("local","ada")
 
+    @Test fun busyAndExpiredCredentialsAreNotAnOfflineFailure() {
+        assertTrue(MilaHttpFailure(429).hint.contains("później"))
+        assertTrue(MilaHttpFailure(401).hint.contains("kod"))
+        assertTrue(MilaHttpFailure(403).hint.contains("bez internetu"))
+    }
+
+    @Test fun noFreeTextInsteadOfSourceAndNoUnrequestedEnd() {
+        for (q in listOf("Która jest?", "Ile mam baterii?", "A czy się ładuje?")) {
+            val id=session.begin(q)
+            assertThrows(IllegalArgumentException::class.java) {
+                session.event(id,MilaFrame("say","Jest dwunasta."),voices)
+            }
+        }
+        for (q in listOf("Co to jest tęcza?", "Nie kończ", "Co znaczy stop?", "Powiedział stop")) {
+            val id=session.begin(q)
+            assertThrows(IllegalArgumentException::class.java) { session.event(id,MilaFrame("end"),voices) }
+        }
+        assertEquals("time",MilaLanguage.offline("Która jest?"))
+        assertEquals("charging",MilaLanguage.offline("A czy się ładuje?"))
+        assertEquals("time",MilaLanguage.offline("Która teraz jest?"))
+        for (q in listOf("Która teraz jest?", "Jaka data jest w Kalendarzu?", "Czy ładuje się telefon mamy?")) {
+            assertTrue(q, MilaLanguage.needsRead(q))
+        }
+        val answer = "To sześćdziesiąt minut."
+        assertFalse(MilaLanguage.needsRead("Ile godzin ma doba?"))
+        assertFalse(MilaLanguage.permits("Ile godzin ma doba?", "time"))
+        val definition = "Czym jest godzina?"
+        assertFalse(MilaLanguage.permits(definition,"time"))
+        assertEquals(answer, session.event(session.begin(definition),MilaFrame("say", answer), voices))
+    }
+
+    @Test fun unrelatedCloudRunServiceCannotReceivePairingCode() {
+        assertFalse(MilaEndpoint.valid("https://obcy.run.app"))
+        if (BuildConfig.BUILD_TYPE == "debug" || BuildConfig.BUILD_TYPE == "mobileQa")
+            assertFalse(MilaEndpoint.provisionable)
+    }
+
     @Test fun streamIsBoundedAndOnlyCompletedPlaybackEntersMemory() {
         val a = session.begin("Co oznacza LTE?")
         assertEquals("Skrót sieci.", session.event(a, MilaFrame("say","Skrót sieci."), voices))
@@ -54,13 +91,13 @@ class MilaSessionTest {
 
     @Test fun rejectMixedOrInvalidCommandsAndDuplicateEnd() {
         fun rejected(vararg events: MilaFrame) {
-            val a=session.begin("Ile mam baterii?")
+            val a=session.begin("Opowiedz coś.")
             assertThrows(IllegalArgumentException::class.java) {
                 for (e in events) session.event(a,e,voices)
             }
         }
         rejected(MilaFrame("done"))
-        rejected(MilaFrame("read","battery"),MilaFrame("say","Nie."))
+        rejected(MilaFrame("say","Nie."),MilaFrame("read","battery"))
         rejected(MilaFrame("read","password"))
         rejected(MilaFrame("voice","ada"))
         rejected(MilaFrame("say","x".repeat(451)))
@@ -106,9 +143,20 @@ class MilaSessionTest {
     }
 
     @Test fun requireHttpsRunOriginAndRejectInjectedPaths() {
-        assertTrue(MilaEndpoint.valid("https://mila-123.europe-west1.run.app"))
+        val chosen = "https://mila-123.europe-central2.run.app"
+        assertTrue(MilaEndpoint.trusted(chosen, chosen))
+        assertFalse(MilaEndpoint.trusted("https://obcy.run.app", chosen))
+        assertFalse(MilaEndpoint.trusted("", ""))
         for (u in listOf("http://x.run.app","https://x.run.app/abc","https://x.run.app@evil.run.app",
             "https://x.run.app.example.com","https://x.run.app:8443","https://x.run.app?secret",
-            "https://localhost","https://x.run.app\n")) assertFalse(MilaEndpoint.valid(u))
+            "https://localhost","https://x.run.app\n")) assertFalse(MilaEndpoint.trusted(u,u))
+    }
+
+    @Test fun activeQuestionAtSecond119ExtendsWatchdogButSilenceDoesNot() {
+        val limit = LiveDeadline()
+        limit.progress(0)
+        limit.progress(119_000)
+        assertEquals(119_000L, limit.remaining(120_000))
+        assertEquals(0L, limit.remaining(239_500))
     }
 }

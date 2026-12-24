@@ -3,7 +3,15 @@ package pl.accessos
 internal object MilaEndpoint {
     // The operator enters an exact Cloud Run origin and a single, revocable device credential.
     private val run = Regex("""https://[a-z0-9][a-z0-9-]{0,62}(?:\.[a-z0-9][a-z0-9-]{0,62}){0,3}\.run\.app""")
-    fun valid(origin: String) = run.matches(origin)
+    fun trusted(origin: String, allowed: String) = origin == allowed && run.matches(origin)
+    fun valid(origin: String) = trusted(origin, BuildConfig.MILA_ORIGIN)
+    val provisionable get() = BuildConfig.BUILD_TYPE in setOf("pilot","release") && valid(BuildConfig.MILA_ORIGIN)
+}
+
+internal class LiveDeadline {
+    private var until = 0L
+    fun progress(now: Long) { until = now + 120_000L }
+    fun remaining(now: Long) = (until - now).coerceAtLeast(0L)
 }
 
 internal class MilaFrame(val type: String, val value: String = "")
@@ -51,6 +59,7 @@ internal class MilaSession {
                 done = true
             }
             "say" -> {
+                require(!MilaLanguage.needsRead(question))
                 val text = frame.value
                 require(chosen == null && text.isNotBlank() && text.length <= 450 &&
                     !text.any(Char::isISOControl) && parts.size < 4)
@@ -63,7 +72,8 @@ internal class MilaSession {
                 when (frame.type) {
                     "voice" -> require(frame.value in voices && voiceRequest(question) == frame.value)
                     "read" -> require(permits(question, frame.value))
-                    "end", "refuse" -> require(frame.value.isEmpty())
+                    "end" -> require(frame.value.isEmpty() && explicitEnd.matches(question.trim().lowercase()))
+                    "refuse" -> require(frame.value.isEmpty())
                     else -> throw IllegalArgumentException()
                 }
                 chosen = frame
@@ -90,6 +100,7 @@ internal class MilaSession {
     }
 
     companion object {
+        private val explicitEnd = Regex("""(?:mila,? )?(?:zakończ(?: rozmowę)?|koniec(?: rozmowy)?|stop|anuluj|zatrzymaj)(?: proszę)?[.!]?""")
         fun permits(question: String, field: String) = MilaLanguage.permits(question,field)
 
         private val names = mapOf("ada" to "ada", "adę" to "ada", "ady" to "ada",

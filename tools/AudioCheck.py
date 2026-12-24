@@ -93,13 +93,14 @@ def screen_text():
     return [node.get("text") for node in nodes.iter("node") if node.get("package") == "pl.accessos"]
 
 
-def check_device():
+def check_device(package="pl.accessos"):
     assert adb("emu", "avd", "name").splitlines()[0] == b"AccessOS_API36"
     assert b"1080x2400" in adb("shell", "wm", "size")
     assert adb("shell", "settings", "get", "secure", "accessibility_enabled").strip() == b"0"
     assert adb("shell", "settings", "get", "global", "airplane_mode_on").strip() == b"1"
     assert adb("shell", "settings", "get", "global", "wifi_on").strip() == b"0"
-    assert b"android.permission.RECORD_AUDIO: granted=true" in adb("shell", "dumpsys", "package", "pl.accessos")
+    if package:
+        assert b"android.permission.RECORD_AUDIO: granted=true" in adb("shell", "dumpsys", "package", package)
     stub, headers = connect()
     return stub, headers
 

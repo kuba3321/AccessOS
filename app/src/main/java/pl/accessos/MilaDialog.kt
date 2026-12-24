@@ -1,5 +1,33 @@
 package pl.accessos
 
+import java.util.Collections
+
+// Match a complete request. Preserve quotes, questions and corrections as such.
+private val separators = Regex("[ ,]+")
+private val interruptionRequest = Regex(
+    """(?:mila )?(?:proszę )?(stop|anuluj(?: to)?|zatrzymaj(?: się)?|przerwij(?: rozmowę)?|""" +
+        """przestań(?: mówić)?|zakończ(?: rozmowę)?|(?:dobra )?wystarczy|nie czytaj(?: już)?(?: tego)?|""" +
+        """(?:po|za)?czekaj(?: chwilę)?(?: bo nie zrozumiał(?:em|am))?)(?: proszę)?[.!]?"""
+)
+
+private fun interruptionVerb(text: String): String? {
+    if (text.length !in 1..500) return null
+    val phrase = text.trim().lowercase().replace(separators, " ")
+    val request = interruptionRequest.matchEntire(phrase)?.groupValues?.get(1) ?: return null
+    return request.removePrefix("dobra ").removePrefix("nie ").substringBefore(' ')
+}
+
+internal enum class MilaInterruption { STOP, PAUSE }
+
+internal fun milaInterruption(text: String): MilaInterruption? =
+    when (interruptionVerb(text)) {
+        null -> null
+        "czekaj", "zaczekaj", "poczekaj" -> MilaInterruption.PAUSE
+        else -> MilaInterruption.STOP
+    }
+
+internal fun milaStop(text: String) = milaInterruption(text) == MilaInterruption.STOP
+
 // One utterance. Durations use 40 ms of captured audio, independent of CPU speed.
 internal class MilaDialog(
     private val onPartial: (String) -> Unit,
@@ -69,9 +97,7 @@ internal class MilaDialog(
                 pending = text
             } else {
                 pending = ""
-                // Once Vosk has closed an untrusted segment, drop it before
-                // the next words can be appended to it.
-                if (endpoint && references.isNotEmpty() && !interrupted) discard()
+                if (endpoint && !interrupted && references.isNotEmpty() && echoSegment(text)) discard()
             }
         }
         // A Vosk segment can end before a short hesitation or a correction.
@@ -118,8 +144,9 @@ internal class MilaDialog(
 
     private fun allowed(text: String): Boolean {
         if (references.isEmpty()) return true
+        // Adding "Mila" or "proszę" does not make an echoed verb safe.
+        interruptionVerb(text)?.let { return it !in spoken }
         val heard = tokens(text)
-        if (text in STOP && text !in spoken) return true
         if (!canInterrupt || spoken.isEmpty() || heard.zipWithNext().any { it in phrases }) return false
         // AEC being enabled is not proof of effective echo cancellation.
         // Require independent lexical evidence as well as sustained energy.
@@ -131,9 +158,21 @@ internal class MilaDialog(
     private fun tokens(text: String) = WORD.findAll(text.lowercase().replace("%", " procent "))
         .map { it.value }.toList()
 
+    // Vosk can close just a fragment of a clip before the user says STOP.
+    // A shared word or a mixture of words from different clips is not enough.
+    private fun echoSegment(text: String): Boolean {
+        val heard = tokens(text)
+        if (heard.isEmpty() || CONTEXT.containsMatchIn(text.lowercase())) return false
+        return references.any {
+            val clip = tokens(it)
+            heard == clip || (heard.size >= 2 && Collections.indexOfSubList(clip, heard) >= 0)
+        }
+    }
+
     private companion object {
         val WORD = Regex("""[\p{L}\d]+""")
-        val STOP = setOf("stop", "anuluj", "zatrzymaj")
+        // Keep negation and quotation markers attached to the following words.
+        val CONTEXT = Regex("""["„”«»]|\b(?:nie|bez|(?:cyt|słow|powiedz|oznacz|znacz)\p{L}*)\b""")
         // Numeric answers can be written as digits but heard as words.
         val NUMBER = Regex("""^(\d|zero|jed|pierw|dw|dru|trz|czte|czwa|pię|sz[óe]|sied|o[sś]|dziew|dzies|sto|tysi)""")
     }

@@ -6,6 +6,63 @@ import org.junit.Test
 class MilaListenTest {
     private val capture = Capture { it.run() }
     private val events = mutableListOf<String>()
+    private lateinit var delivered: (Boolean) -> Unit
+    private val voice = object : Voice {
+        override fun say(text: String, speed: Float, started: () -> Unit, done: (Boolean) -> Unit) {
+            events += text
+            delivered = done
+        }
+        override fun stop() = Unit
+    }
+
+    @Test fun afterTheOfflineClipSpeakOnlyTheActionAndWaitForItBeforeClosing() {
+        offlineExit(voice, clipPlayed = true) { events += "closed" }
+        assertTrue(events.single().contains("Rozmawiaj bez internetu"))
+        assertFalse(events.single().contains("Nie mam połączenia"))
+        delivered(true)
+        assertEquals("closed", events.last())
+    }
+
+    @Test fun withoutTheOfflineClipExplainBothTheFailureAndHowToResume() {
+        offlineExit(voice, clipPlayed = null) { events += "closed" }
+        assertTrue(events.single().contains("Nie mam połączenia"))
+        assertTrue(events.single().contains("Rozmawiaj bez internetu"))
+        delivered(true)
+        assertEquals("closed", events.last())
+    }
+
+    @Test fun failedOfflineClipCannotTriggerAnotherVoiceOnAnUnknownRoute() {
+        offlineExit(voice, clipPlayed = false) { events += "closed" }
+        assertEquals(listOf("closed"), events)
+    }
+
+    private var alarm: (() -> Unit)? = null
+    private val idle = MilaIdle(Deadline { delay, fire ->
+        assertEquals(15_000L, delay)
+        alarm = fire
+        return@Deadline { alarm = null }
+    }, { events += "ready" }, { events += "expired" })
+
+    @Test fun delayedMicrophoneReadinessDoesNotConsumeTheQuestionWindow() {
+        idle.ready(captureReady = false)
+        assertNull(alarm)
+        assertTrue(events.isEmpty())
+        idle.ready(captureReady = true)
+        checkNotNull(alarm)()
+        assertEquals(listOf("ready", "expired"), events)
+    }
+
+    @Test fun queuedTimeoutCannotCloseAnActiveOrSubsequentQuestion() {
+        idle.ready(captureReady = true)
+        val late = checkNotNull(alarm)
+        idle.cancel()
+        late()
+        idle.ready(captureReady = true)
+        late()
+        checkNotNull(alarm)()
+        assertEquals(listOf("ready", "ready", "expired"), events)
+    }
+
     private val input = object : MilaInput {
         override val isolated = false
         override fun start() { events += "start" }
@@ -26,7 +83,17 @@ class MilaListenTest {
             events += "frame"
             true
         }
-        assertEquals(listOf("start", "read 0", "ready", "read 320", "frame", "halt", "close"), events)
+        assertEquals(listOf("start", "read 0", "read 320", "ready", "frame", "halt", "close"), events)
+    }
+
+    @Test fun shortReadFollowedByFailureDoesNotAnnounceAWorkingMicrophone() {
+        val broken = object : MilaInput by input {
+            override fun read(samples: ShortArray, offset: Int) = if (offset == 0) 320 else -3
+        }
+        assertThrows(IllegalStateException::class.java) {
+            readMila(capture, broken, { events += "ready" }) { fail("incomplete frame"); true }
+        }
+        assertEquals(listOf("start", "halt", "close"), events)
     }
 
     @Test fun stopInFirstReadDropsThatFrameAndAllFutureEvents() {

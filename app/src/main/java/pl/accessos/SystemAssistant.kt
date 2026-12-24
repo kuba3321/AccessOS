@@ -29,7 +29,7 @@ import java.lang.ref.WeakReference
 private const val NO_CONTEXT =
     VoiceInteractionSession.SHOW_WITH_ASSIST or VoiceInteractionSession.SHOW_WITH_SCREENSHOT
 
-private fun Context.unlocked(): Boolean {
+internal fun Context.unlocked(): Boolean {
     val keyguard = getSystemService(KeyguardManager::class.java) ?: return false
     return getSystemService(PowerManager::class.java)?.isInteractive == true &&
         !keyguard.isKeyguardLocked && !keyguard.isDeviceLocked
@@ -165,8 +165,7 @@ private class AssistantWindow(service: Context) : VoiceInteractionSession(servic
             Log.i("AccessLive", "show flags=$showFlags trusted=$trusted")
         }
         val overlay = window?.window ?: return hide()
-        overlay.clearFlags(LayoutParams.FLAG_DIM_BEHIND)
-        overlay.addFlags(LayoutParams.FLAG_NOT_TOUCH_MODAL)
+        overlay.clearFlags(LayoutParams.FLAG_DIM_BEHIND or LayoutParams.FLAG_NOT_TOUCH_MODAL)
         overlay.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
         overlay.setLayout(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
         if (Build.VERSION.SDK_INT >= 30) overlay.setDecorFitsSystemWindows(false)
@@ -182,9 +181,11 @@ private class AssistantWindow(service: Context) : VoiceInteractionSession(servic
 
     override fun onComputeInsets(outInsets: Insets) {
         outInsets.contentInsets.setEmpty()
-        outInsets.touchableInsets = Insets.TOUCHABLE_INSETS_REGION
-        val region = coordinator?.bounds()
-        if (region == null) outInsets.touchableRegion.setEmpty() else outInsets.touchableRegion.set(region)
+        // The middle of the transparent window is STOP, just as in MilaFrontActivity.
+        // Do not leave an interactive hole between the controls or during their transition.
+        outInsets.touchableInsets = if (coordinator != null) Insets.TOUCHABLE_INSETS_FRAME
+            else Insets.TOUCHABLE_INSETS_REGION
+        outInsets.touchableRegion.setEmpty()
     }
 
     // Ignore even unsolicited payloads. The separate lab reader validates its own sources.

@@ -47,9 +47,14 @@ open class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState != null) {
+            requestingPermission = savedInstanceState.getBoolean("requestingPermission")
+            pendingPermission = savedInstanceState.getBoolean("pendingPermission")
+            first = false
+        }
         volumeControlStream = AudioManager.STREAM_MUSIC
         val bridge = Bridge.paired(this)
-        home = HomeView(this, ::press, { text ->
+        home = HomeView(this, { press() }, { text ->
             if (foreground && emergency == null && !requestingPermission &&
                 !session.screen.active && requestAudio()) session.command(text)
         }, bridge?.source, {
@@ -61,9 +66,10 @@ open class MainActivity : Activity() {
             if (foreground && !session.screen.active && emergency == null && !requestingPermission && requestAudio()) {
                 session.preference(action)
             }
-        }) {
+        }, onLocal = { press(localOnly = true) }, onMicrophone = ::requestMicrophone) {
             startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
         }
+        home.localNext = savedInstanceState?.getBoolean("localNext") == true
         session = Session(app.microphone, app.voice, { state ->
             home.style((bridge as? LiveDialogue)?.style)
             home.render(state)
@@ -89,9 +95,17 @@ open class MainActivity : Activity() {
         home.render(session.screen)
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBoolean("requestingPermission", requestingPermission)
+        outState.putBoolean("pendingPermission", pendingPermission)
+        outState.putBoolean("localNext", home.localNext)
+        super.onSaveInstanceState(outState)
+    }
+
     override fun onResume() {
         super.onResume()
         foreground = true
+        if (home.mobile) home.guardStart()
         home.refreshSetup()
         app.voice.onRouteLost = ::interrupt
         LiveSetup.interruptHome = ::interrupt
@@ -99,7 +113,8 @@ open class MainActivity : Activity() {
         if (pendingPermission) {
             pendingPermission = false
             announcePermission()
-        } else if (LiveSetup.closeLive == null && (first || session.needsCloudNotice && !requestingPermission)) {
+        } else if (LiveSetup.closeLive == null && !requestingPermission && unlocked() &&
+            (first || session.needsCloudNotice)) {
             first = false
             if (requestAudio()) {
                 if (home.mobile) session.welcomeMobile() else session.welcome()
@@ -123,29 +138,39 @@ open class MainActivity : Activity() {
         return false
     }
 
-    private fun press() {
+    private fun press(localOnly: Boolean = false) {
         if (!foreground || requestingPermission) return
         if (emergency != null) {
             stopEmergency()
             session.stop()
         } else if (session.screen.active) {
             session.stop()
+        } else if (!unlocked()) {
+            return
         } else if (session.needsCloudNotice) {
             if (requestAudio()) session.welcome()
         } else if (checkSelfPermission(RECORD_AUDIO) != PERMISSION_GRANTED) {
-            feedback(Signal.PRESS)
-            requestingPermission = true
-            requestPermissions(arrayOf(RECORD_AUDIO), 1)
+            // A denial or a visit to Android settings must not change an explicit offline choice.
+            if (localOnly) home.localNext = true
+            requestMicrophone()
         } else if (home.mobile) {
             LiveSetup.closeLive?.invoke()
-            startActivity(Intent(this,MilaFrontActivity::class.java))
+            home.guardStart()
+            startActivity(Intent(this, MilaFrontActivity::class.java).putExtra("localOnly", localOnly || home.localNext))
+            home.localNext = false
         } else if (requestAudio()) session.start()
+    }
+
+    private fun requestMicrophone() {
+        if (!foreground || requestingPermission || session.screen.active || emergency != null || !unlocked()) return
+        feedback(Signal.PRESS)
+        requestingPermission = true
+        requestPermissions(arrayOf(RECORD_AUDIO), 41)
     }
 
     override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
         super.onRequestPermissionsResult(code, permissions, results)
-        if (code == 41) { home.refreshSetup(); return }
-        if (code != 1 || !requestingPermission) return
+        if (code != 41 || !requestingPermission) return
         requestingPermission = false
         if (!foreground) pendingPermission = true
         else announcePermission()
@@ -153,8 +178,9 @@ open class MainActivity : Activity() {
 
     // Permission may arrive late. Only a fresh press can start a new capture.
     private fun announcePermission() {
-        if (session.screen.active || !requestAudio()) return
-        if (checkSelfPermission(RECORD_AUDIO) == PERMISSION_GRANTED) session.permissionGranted()
+        home.refreshSetup()
+        if (session.screen.active || LiveSetup.closeLive != null || !unlocked() || !requestAudio()) return
+        if (checkSelfPermission(RECORD_AUDIO) == PERMISSION_GRANTED) session.permissionGranted(home.localNext)
         else session.denied()
     }
 

@@ -157,14 +157,16 @@ class Session @JvmOverloads constructor(
     fun denied() {
         if (screen.active) return
         begin()
-        error("Brak zgody", "Włącz mikrofon w uprawnieniach aplikacji. Potem naciśnij ponownie.", true)
+        error("Brak zgody", "Nie słucham. Włącz mikrofon w uprawnieniach aplikacji. Po powrocie naciśnij Mów.", true)
     }
 
-    fun permissionGranted() {
+    fun permissionGranted(localOnly: Boolean = false) {
         if (screen.active) return
         if (needsCloudNotice) return welcome()
         begin()
-        speak(Answer("Mikrofon dostępny", listOf("Mikrofon dostępny. Naciśnij jeszcze raz, żeby mówić.")), Screen())
+        val hint = if (localOnly) "Aby rozmawiać bez internetu, naciśnij Mów na środku ekranu."
+            else "Naciśnij Mów na środku ekranu."
+        speak(Answer("Mikrofon dostępny", listOf("Mikrofon dostępny. Jeszcze nie słucham. $hint")), Screen(), hint)
     }
 
     fun command(text: String) {

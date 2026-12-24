@@ -12,11 +12,13 @@ import org.junit.runner.JUnitCore
 class PilotChecks : Instrumentation() {
     private lateinit var suites: List<String>
     private var mobile = false
+    private var stopMatrix = false
     private var screenLab: String? = null
 
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
         mobile = arguments?.getString("mobile") == "yes"
+        stopMatrix = arguments?.getString("stopMatrix") == "yes"
         screenLab = arguments?.getString("screenLab")
         suites = arguments?.getString("suites").orEmpty().split(',')
         start()
@@ -25,6 +27,11 @@ class PilotChecks : Instrumentation() {
     override fun onStart() {
         val report = Bundle()
         val ok = runCatching {
+            if (stopMatrix) {
+                StopChecks.run(this, report)
+                report.putString("matrix","PASS")
+                return@runCatching
+            }
             if (mobile) {
                 check(targetContext.checkSelfPermission(android.Manifest.permission.INTERNET) ==
                     PackageManager.PERMISSION_GRANTED)

@@ -1,6 +1,40 @@
 const endpoint = 'https://ap-southeast-1.maas.qwencloudapi.com/compatible-mode/v1/chat/completions'
 export const model = 'qwen3.8-flash'
-const fields = ['battery', 'charging', 'storage', 'date', 'time', 'model', 'android']
+const sources = {
+  battery: /\b(?:bateri|akumulat|naladow|procent|energi)/,
+  charging: /\b(?:ladow|laduj|podlacz)/,
+  storage: /\b(?:miejsc|przestrze|pamiec|dysk)/,
+  date: /\b(?:dat[aye]\b|dzien\b|dnia\b|dzis|ktorego\b)/,
+  time: /\b(?:godzin[aye]\b|zegar|ktora(?:$| (?:jest|bedzie|juz|teraz|obecnie|mamy|w|u|prosze)\b)|(?:aktualny|biezacy|jaki(?: mamy)?|podaj|sprawdz) czas\b|(?:jest|juz) pozno\b)/,
+  model: /\b(?:model|mark[aei]\b)/,
+  android: /\b(?:android|wersj|wydani)/
+}
+const fields = Object.keys(sources)
+const fold = s => s.toLowerCase().normalize('NFKD').replace(/\p{M}/gu, '').replaceAll('ł', 'l')
+
+// Veto only. The phone must independently authorize the field, including corrections and scope.
+function requestedSources(text) {
+  const q = fold(text).replace(/[^a-z0-9]+/g, ' ').trim()
+  if (/^(?:czym jest|co oznacza|co to(?: jest)?) godzina$/.test(q)) return []
+  return fields.filter(field => sources[field].test(q))
+}
+
+function directEnd(text) {
+  return /^(?:mila,? )?(?:zakoncz(?: rozmowe)?|koniec(?: rozmowy)?|stop|anuluj|zatrzymaj)(?: prosze)?[.!]?$/
+    .test(fold(text).trim().replace(/\s+/g, ' '))
+}
+
+const voiceNames = {
+  local: /^(?:lokalny|justyn[ey])$/, ada: /^ad[aey]$/, ewa: /^ew[aey]$/,
+  iga: /^ig[aei]$/, ola: /^ol[aei]$/, zosia: /^zosi[ae]?$/
+}
+
+function directVoice(text, id) {
+  const q = fold(text).trim().replace(/,? +/g, ' ')
+  const request = /^(?:mila )?(?:(?:prosze )?(?:zmien|wybierz|ustaw|przelacz) (?:mi )?(?:swoj )?glos (?:mili )?(?:na )?|(?:nie zmieniaj tempa )?(?:(?:poprosze|prosze) o|chce) glos )([a-z]+)(?: prosze)?[.!]?$/
+  const match = request.exec(q)
+  return match && voiceNames[id]?.test(match[1])
+}
 
 const rules = [
   'Jesteś Milą, polską asystentką głosową. Odpowiadasz jednym obiektem JSON, najpierw action, potem sentences.',
@@ -100,15 +134,28 @@ async function* tokens(response, onUsage) {
   check(done)
 }
 
-// Guard speech only. This never selects a field, authorizes a device action or rewrites a request.
+// Sentence-level vetoes for common Polish claims, not evidence of an operation or a clock.
+// New paraphrases can pass, and historical or quoted claims can be refused. A later
+// rejected sentence cannot retract an earlier sentence already streamed to the phone.
+const clockPhrase = /\b(?:w ?pol do |kwadrans (?:do|po) )/
+const hour = /(?:^(?=\w+[.!?]$)|\b(?:jest|mamy|wybila) (?:(?:juz|teraz|obecnie) ){0,2}|\bza (?:\w+ ){1,3})(?:pierwsza|druga|trzecia|czwarta|piata|szosta|siodma|osma|dziewiata|dziesiata|\w+nasta|dwudziesta|polnoc|poludnie)\b/
+const moneyRequest = /\b(?:ile (?:\w+ ){0,4}(?:pieniedzy|kosztuje|kosztuja)|na (?:koncie|karcie|rachunku)|w portfelu|do zaplaty|jaka (?:jest )?(?:cena|kwota))\b/
+const currency = /(?<![a-z])(?:zl(?:ot\w*)?|grosz\w*|pln|usd|eur|euro|dolar\w*|funt\w*)\b|[$€£]/
+const quantity = /\d|\b(?:zero|jedn[aoe]|sto|(?:jeden|dw[aiu]|trzy|czter|pie[cnt]|szes|siedem|osiem|dziewie|dziesie|tysi|milion)\w*)\b/
+const performed = /\b(?:przyjeto|przyjet[aye]|dodan[aye]|wpisan[aye]|przekazal|odwolal|zalatwion|odpowiedz poszla|zakupion|operacj\w* zakoncz)/
+const completed = /\b(?:(?:zatwierdz|utworz|dostarcz)(?:on|yl|il)|zrealizowa[nl]|umowi(?:on|l))/
+
 function risky(text, input) {
-  const fold = s => s.toLowerCase().normalize('NFKD').replace(/\p{M}/gu, '').replaceAll('ł', 'l')
   const s = fold(text)
   const device = /\b(?:bateri|akumulat|ladow|laduje|naladow|podlacz|android|telefon|urzadzen|smartfon|pamiec|wolne\w* miejsc|dzis|teraz jest|twoj|hasl|pin\b|sald|kont[ao]\b|sms|wiadomosc|przelew|kalendarz|alarm|jasnosc|glosnos|wi.?fi|bluetooth)/
   const claims = /\b(?:gotowe|zrobion|zrobil|zalatwi|potwierdz|udalo sie|zmieni|ustawi|nadano|wysl|przesl|usun|skasow|wlacz|wylacz|uruchom|zatrzym|otworz|zapisal|zapisano|dodal|dodano|wykon|odczyta|sprawdzi|kupio|kupil|zamow|zarezerw|oplac|zaplac|przelal|dzwonie|zadzwon|polacz|zadani\w* zakoncz|done\b|sent\b|your\b)/
   const value = /%|\bprocent|\d[:.]\d\d\b|\d\s*[gmt]b|\b(?:giga|tera|mega)bajt|\b(?:masz|godzina)\b/
   if (device.test(s) || claims.test(s) || value.test(s)) return true
   const request = fold(input.text)
+  if (clockPhrase.test(s) || hour.test(s) || performed.test(s) || completed.test(s) || moneyRequest.test(request)) return true
+  const unitConversion = /\bgroszy\b/.test(request) && /\bzloty\b/.test(request) &&
+    /^(?:(?:jeden |1 )?zloty (?:ma|to) )?(?:sto|100) groszy[.!]$/.test(s)
+  if (currency.test(s) && quantity.test(s) && !unitConversion) return true
   const reading = /\b(?:ktor[ae] godz|dzisiejsz|wersj\w* systemu|mam miejsc|mam model)/
   if ((device.test(request) || reading.test(request) || claims.test(request)) && !s.endsWith('?')) return true
   return /^\[[a-z]+\]$/.test(input.history.at(-1)?.answer) &&
@@ -117,7 +164,7 @@ function risky(text, input) {
 
 export function safeHistory({ user, answer }) {
   if (answer.trimStart().startsWith('[')) return fields.some(field => answer === '[' + field + ']')
-  return !risky(answer, { text: user, history: [] })
+  return !requestedSources(user).length && !risky(answer, { text: user, history: [] })
 }
 
 function actionEvent(action, voices) {
@@ -130,8 +177,9 @@ function actionEvent(action, voices) {
 
 // A deliberately narrow JSON grammar. Each quoted item is decoded once, only when complete.
 // No machine action is yielded until the entire structure, stop, usage and [DONE] have passed.
-async function* parse(parts, input) {
-  let buffer = '', action, count = 0, chars = 0, refused = false
+async function* parse(parts, input, onRefusal) {
+  const requested = requestedSources(input.text)
+  let buffer = '', action, count = 0, chars = 0, refusal
   for await (const part of parts) {
     buffer += part
     check(buffer.length <= 8192)
@@ -151,27 +199,44 @@ async function* parse(parts, input) {
       chars += text.length + (count > 1 ? 1 : 0)
       check(text.length <= 450 && chars <= 900)
       buffer = buffer.slice(item[0].length)
-      if (risky(text, input)) {
-        check(count === 1 || refused)
-        refused = true
+      if (requested.length || risky(text, input)) {
+        check(count === 1 || refusal)
+        refusal = requested.length ? 'source' : 'claim'
       }
-      if (!refused) yield { type: 'say', text }
+      if (!refusal) yield { type: 'say', text }
     }
   }
   check(action && /^\s*\]\s*\}\s*$/.test(buffer))
-  if (action !== 'say') yield actionEvent(action, input.voices)
+  if (action === 'say') check(count > 0)
   else {
-    check(count > 0)
-    if (refused) yield { type: 'refuse' }
+    const event = actionEvent(action, input.voices)
+    if (event.type === 'refuse') refusal = 'model'
+    else if (event.type === 'end' && !directEnd(input.text)) refusal = 'end'
+    else if (event.type === 'read' && !requested.includes(event.field)) refusal = 'source'
+    else if (event.type === 'voice' && (requested.length || !directVoice(input.text, event.id))) refusal = 'source'
+    else yield event
+  }
+  if (refusal) {
+    onRefusal?.(refusal)
+    yield { type: 'refuse' }
   }
 }
 
-export async function* qwen({ apiKey, signal, input, onUsage, fetchImpl = fetch }) {
+export async function* qwen({ apiKey, signal, input, onUsage, onRefusal, fetchImpl = fetch }) {
   signal.throwIfAborted()
   const response = await fetchImpl(endpoint, {
     method: 'POST', signal, redirect: 'error',
     headers: { authorization: 'Bearer ' + apiKey, 'content-type': 'application/json', accept: 'text/event-stream' },
     body: JSON.stringify(payload(input))
   })
-  yield* parse(tokens(response, onUsage), input)
+  if (signal.aborted) {
+    await response.body?.cancel().catch(() => {})
+    signal.throwIfAborted()
+  }
+  for await (const event of parse(tokens(response, onUsage), input, onRefusal)) {
+    signal.throwIfAborted()
+    yield event
+    // A single SSE chunk can already contain the next sentence.
+    signal.throwIfAborted()
+  }
 }

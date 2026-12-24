@@ -77,12 +77,16 @@ class MilaSetupActivity : Activity() {
             else "Tryb lokalny. Do korzystania z Qwena potrzebny jest własny serwer.").apply {
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
-        label("Wpisz dokładny adres swojej usługi Cloud Run i kod wydany tylko dla tego telefonu. Nie wpisuj kluczy Qwen ani ElevenLabs.")
+        val ready = MilaEndpoint.provisionable
+        label(if (ready) "Sprawdź adres i wpisz kod wydany dla tego telefonu. Nie wpisuj kluczy Qwen ani ElevenLabs."
+            else "To wydanie działa lokalnie. Połączenie wymaga wersji ze sprawdzonym adresem serwera.")
         address = field("Adres serwera HTTPS", InputType.TYPE_TEXT_VARIATION_URI)
+        if (ready) address.setText(BuildConfig.MILA_ORIGIN)
         token = field("Kod telefonu, 43 znaki", InputType.TYPE_TEXT_VARIATION_PASSWORD)
         allow = consent("Zgadzam się na przekazanie kodu serwerowi oraz na przesyłanie tekstu moich pytań i maksymalnie sześciu poprzednich tur rozmowy przez ten serwer do Qwena przez punkt dostępu w Singapurze. Przetwarzanie może odbywać się także w innych krajach. Nagranie zostaje w telefonie.")
         speech = consent("Opcjonalnie zezwalam na odczyt głosem ElevenLabs. Tekst odpowiedzi, także wyniki odczytów telefonu, trafi wtedy przez serwer do ElevenLabs.")
         checkButton = button("Sprawdź połączenie i zapisz", ::connect)
+        cancel()
         button("Odłącz i usuń kod z telefonu") {
             cancel()
             LiveSetup.closeLive?.invoke()
@@ -98,6 +102,7 @@ class MilaSetupActivity : Activity() {
     }
 
     private fun connect() {
+        if (!MilaEndpoint.provisionable) return
         if (!allow.isChecked) {
             status.setText(R.string.mila_setup_2)
             return
@@ -123,6 +128,11 @@ class MilaSetupActivity : Activity() {
                     status.setText(R.string.mila_setup_5)
                     return@runOnUiThread
                 }
+                if (client.checkOnly) {
+                    status.text = "Połączenie sprawdzone. Serwer jest w trybie kontroli. " +
+                        if (MilaVault.configured(this)) "Zachowano poprzednie połączenie." else "Nie zapisano kodu."
+                    return@runOnUiThread
+                }
                 LiveSetup.closeLive?.invoke()
                 if (runCatching { MilaVault.save(this,profile) }.isFailure) {
                     status.setText(R.string.mila_setup_6)
@@ -139,7 +149,8 @@ class MilaSetupActivity : Activity() {
         checking?.stop()
         checking = null
         token.text.clear()
-        listOf(address,token,allow,speech,checkButton).forEach { it.isEnabled = true }
+        address.isEnabled = false
+        listOf(token,allow,speech,checkButton).forEach { it.isEnabled = MilaEndpoint.provisionable }
     }
     override fun onPause() {
         if (checking != null) status.setText(R.string.mila_setup_8)

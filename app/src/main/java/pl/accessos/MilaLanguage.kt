@@ -21,6 +21,13 @@ internal object MilaLanguage {
     private val nounForms = mapOf("daty" to "data", "godziny" to "godzina",
         "wersji" to "wersja", "modelu" to "model", "ładowania" to "ładowany")
 
+    private val definition = Regex("""(?:czym jest|co oznacza|co to(?: jest)?) (?:godzina|data|bateria|android|ładowanie)|ile godzin (?:ma|liczy|trwa) (?:doba|dzień|tydzień|rok)""")
+    private val currentFact = Regex("""\b(?:która (?:już |teraz )?jest|ile mam|czy mam|czy jestem|jaki mam|jaki mamy czas|godzin|dzisiaj|dat[ęya]\b|bateri|akumulator|naładowan|ładowan|ładuje|ładowark|wersj|miejs[ct]|pamięci|model telefonu)""")
+    fun needsRead(text: String): Boolean {
+        val q = text.lowercase().replace(punctuation, " ").trim()
+        return !definition.matches(q) && (currentFact.containsMatchIn(q) || offline(q) != null)
+    }
+
     fun offline(text: String): String? =
         request(text)?.let { PhoneScope.offline(it) }
 
@@ -29,8 +36,9 @@ internal object MilaLanguage {
 
     private fun request(text: String): String? {
         if (text.length !in 1..500) return null
-        val query = text.lowercase().replace(punctuation, " ").trim()
-        if (foreign.containsMatchIn(query)) return null
+        val query = text.lowercase().replace(punctuation, " ").trim().removePrefix("a ")
+        if (definition.matches(query) || foreign.containsMatchIn(query)) return null
+        if (query in setOf("która teraz jest", "która już jest", "jaki mamy czas")) return "która godzina"
         val excluded = declined.matchEntire(query) ?: contrast.matchEntire(query)
         val trailing = suffix.matchEntire(query)
         val (discarded, rest) = when {

@@ -170,13 +170,13 @@ internal class VoiceAction(context: Context, private val stop: Boolean, compact:
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-            if (stop) {
-                performClick()
-                return true
-            }
-            if (event.eventTime < enableAfterMs) return false
+        if (stop) {
+            if (event.actionMasked == MotionEvent.ACTION_DOWN) performClick()
+            return true
         }
-        return stop || super.onTouchEvent(event)
+        // Consume all events of an old gesture. Passing DOWN to the parent
+        // would turn a delayed Mów into a tap on the panel's STOP area.
+        if (event.downTime < enableAfterMs) return true
+        return super.onTouchEvent(event)
     }
 }

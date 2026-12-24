@@ -4,9 +4,6 @@ import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
-import android.graphics.Path
-import android.graphics.RectF
-import android.graphics.Region
 import android.os.Build
 import android.os.SystemClock
 import android.text.TextUtils
@@ -24,8 +21,8 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
-// Only the two rounded foreground controls participate in the session's
-// touchable region. The edge light is decorative, including at the corners.
+// The children own their controls. Unclaimed touches stop the conversation
+// across the full panel, including the transparent centre during navigation.
 internal class LivePanel(
     context: Context,
     private val onStop: () -> Unit,
@@ -136,9 +133,9 @@ internal class LivePanel(
     }
     private val stop = VoiceAction(context, true, true).apply {
         id = View.generateViewId()
-        accessibilityTraversalBefore = toggle.id
     }
     private val talk = VoiceAction(context, false, true).apply {
+        id = View.generateViewId()
         filterTouchesWhenObscured = true
         visibility = GONE
         setOnClickListener {
@@ -153,7 +150,7 @@ internal class LivePanel(
     }
     private val closeButton = context.iconAction(Glyph.CLOSE, "Zakończ rozmowę i zamknij panel") {
         lifetime.close(onDismiss)
-    }
+    }.apply { id = View.generateViewId() }
     private val actions = LinearLayout(context).apply {
         gravity = Gravity.CENTER
         addView(closeButton, LinearLayout.LayoutParams(dp(48), dp(48)))
@@ -173,6 +170,7 @@ internal class LivePanel(
         isClickable = false
         isSaveFromParentEnabled = false
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+        accessibilityPaneTitle = "Rozmowa z Milą"
         // Both buttons are real stop targets throughout the crossfade.
         stop.setOnClickListener { lifetime.close(onStop) }
         navStop.setOnClickListener { lifetime.close(onStop) }
@@ -183,6 +181,13 @@ internal class LivePanel(
         addView(capsule, LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
         addView(bar, LayoutParams(-1, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
         updateBar()
+    }
+
+    // The accessible action is the visible, labelled STOP, never a second full-screen node.
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) (if (nav) navStop else stop).performClick()
+        return true
     }
 
     fun close() = lifetime.close()
@@ -219,8 +224,15 @@ internal class LivePanel(
     private fun updateBar() {
         val waiting = confirm != null
         val stacked = (compact || waiting) && !folded
-        actions.layoutParams = LinearLayout.LayoutParams(-2,-2).apply {
+        stop.accessibilityTraversalBefore = if (waiting) talk.id else toggle.id
+        toggle.accessibilityTraversalBefore = if (waiting || folded) NO_ID else closeButton.id
+        val split = compact && waiting
+        actions.layoutParams = LinearLayout.LayoutParams(if (split) -1 else -2, -2).apply {
             gravity = if (stacked) Gravity.END else Gravity.CENTER_VERTICAL
+        }
+        for (button in listOf(talk, stop)) {
+            button.layoutParams = if (split) LinearLayout.LayoutParams(0, -2, 1f)
+                else LinearLayout.LayoutParams(-2, -2)
         }
         bar.orientation = if (stacked) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
         toggle.layoutParams = when {
@@ -287,7 +299,7 @@ internal class LivePanel(
             .setDuration(if (visible) 180 else 135).withEndAction {
                 if (!visible && (view === bar) == nav) {
                     view.visibility = GONE
-                    requestLayout() // recompute the session's touchable region
+                    requestLayout()
                 }
             }.start()
     }
@@ -355,25 +367,6 @@ internal class LivePanel(
         requestLayout()
     }
 
-    fun bounds(): Region {
-        // Keep the old control in the hit region until it actually disappears.
-        // Never use a bounding rectangle spanning the two controls.
-        val result = hitRegion(bar, 34)
-        result.op(hitRegion(capsule, 48), Region.Op.UNION)
-        return result
-    }
-
-    private fun hitRegion(control: View, radiusDp: Int): Region {
-        if (control.width <= 0 || control.height <= 0 || !control.isShown) return Region()
-        val point = IntArray(2)
-        control.getLocationInWindow(point)
-        val rect = RectF(point[0].toFloat(), point[1].toFloat(),
-            (point[0] + control.width).toFloat(), (point[1] + control.height).toFloat())
-        val radius = minOf(rect.height() / 2f, dp(radiusDp).toFloat())
-        val path = Path().apply { addRoundRect(rect, radius, radius, Path.Direction.CW) }
-        val clip = Region(point[0], point[1], point[0] + control.width, point[1] + control.height)
-        return Region().apply { setPath(path, clip) }
-    }
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()

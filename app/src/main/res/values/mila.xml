@@ -2,7 +2,7 @@
     <string name="mila_launch">Rozmawiaj z Milą Live</string>
     <string name="mila_option">AccessOS Live</string>
     <string name="mila_setup_2">Potrzebuję zgody na połączenie.</string>
-    <string name="mila_setup_3">Sprawdź adres kończący się na run.app bez ścieżki oraz kod telefonu.</string>
+    <string name="mila_setup_3">Sprawdź kod telefonu. Powinien mieć 43 znaki.</string>
     <string name="mila_setup_4">Sprawdzam dostęp bez wysyłania pytań.</string>
     <string name="mila_setup_5">Nie udało się połączyć. Sprawdź internet, adres i kod.</string>
     <string name="mila_setup_6">Nie udało się bezpiecznie zapisać ustawień.</string>
