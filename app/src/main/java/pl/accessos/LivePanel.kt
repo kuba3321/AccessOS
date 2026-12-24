@@ -149,7 +149,7 @@ internal class LivePanel(
             }
         }
     }
-    private val face = front?.let { MilaFrontFace(it, !it.localOnly && MilaVault.configured(it), stop, talk, bars) }
+    private val face = front?.let { MilaFrontFace(it, !it.localOnly && MilaVault.configured(it), stop, talk) }
     private val closeButton = context.iconAction(Glyph.CLOSE, "Zakończ rozmowę i zamknij panel") {
         lifetime.close(onDismiss)
     }.apply { id = View.generateViewId() }
@@ -213,6 +213,8 @@ internal class LivePanel(
         label.text = ""
         toggle.contentDescription = null
     }
+
+    fun discloseMic(scribe: Boolean) { face?.cloudMic = scribe }
 
     fun confirmStart(action: () -> Unit) {
         if (finished || nav) return
@@ -315,8 +317,7 @@ internal class LivePanel(
     // the most recent level and decays to silence if input stops completely.
     fun level(value: Float) {
         if (!finished) {
-            bars.level(value)
-            face?.level(value)
+            if (face == null) bars.level(value) else face.level(value)
         }
     }
 

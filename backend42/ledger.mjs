@@ -83,6 +83,23 @@ export function ledger(store, caps, clock=Date.now) {
       const {value}=await store.read()
       return matches(value.phone,key) ? value.phone : false
     },
+    reserveAudio:(device,seconds)=>update((s,now)=>{
+      if(device!=='owner'&&(!s.phone||s.phone!==device))return
+      if(!Number.isSafeInteger(seconds)||seconds<=0||seconds>10)return
+      const day=calendar.format(now)
+      for(const [k,period] of [['day',day],['month',day.slice(0,7)]]){
+        if(s[k]?.period>period)return
+        if(s[k]?.period!==period)s[k]=counter(period)
+        const limit=caps[k+'Audio']
+        const totals=s[k], user=totals[device==='owner'?'owner':'paired']??=counter(period)
+        for(const row of [totals,user]){
+          const next=(row.audioSeconds??0)+seconds
+          if(!Number.isSafeInteger(limit)||!Number.isSafeInteger(next)||next>limit)return
+          row.audioSeconds=next
+        }
+      }
+      return true
+    }),
     reserve:(device,route,chars)=>update((s,now)=>{
       if(device!=='owner'&&(!s.phone||s.phone!==device))return
       const day=calendar.format(now), month=day.slice(0,7)

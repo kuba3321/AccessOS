@@ -99,6 +99,7 @@ internal class MilaSession(private val online: Boolean = false) {
                     "voice", "end" -> require(checkedControl(id,frame,voices) === frame)
                     "read" -> require(!online && permits(question, frame.value))
                     "plan" -> require(online && MilaMemory.valid(frame.value))
+                    "resume" -> require(online && frame.value.isEmpty())
                     "refuse" -> require(frame.value.isEmpty())
                     else -> throw IllegalArgumentException()
                 }

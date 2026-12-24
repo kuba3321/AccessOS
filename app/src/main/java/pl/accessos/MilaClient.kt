@@ -23,7 +23,7 @@ import javax.net.ssl.HttpsURLConnection
 import kotlin.concurrent.thread
 
 // No provider credentials on the device. Never stringify credentials in a data-class dump.
-internal class MilaProfile(val origin: String, val bearer: String, val externalVoice: Boolean) {
+internal class MilaProfile(val origin: String, val bearer: String, val externalVoice: Boolean, val scribe: Boolean = false) {
     init {
         require(MilaEndpoint.valid(origin))
         require(bearer.matches(Regex("[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]")))
@@ -47,7 +47,7 @@ internal object MilaVault {
         val aes = Cipher.getInstance("AES/GCM/NoPadding")
         aes.init(Cipher.ENCRYPT_MODE,key)
         val plain = JSONObject().put("url",profile.origin).put("token",profile.bearer)
-            .put("tts",profile.externalVoice).put("scope","plans045").toString().toByteArray()
+            .put("stt047",profile.scribe).put("tts",profile.externalVoice).put("scope","plans045").toString().toByteArray()
         check(aes.iv.size == 12)
         val blob = Base64.encodeToString(aes.iv + aes.doFinal(plain),Base64.NO_WRAP)
         check(prefs(c).edit().putString("sealed",blob).commit())
@@ -60,7 +60,7 @@ internal object MilaVault {
         aes.init(Cipher.DECRYPT_MODE,store().getKey(ALIAS,null),GCMParameterSpec(128,encrypted,0,12))
         val data = JSONObject(String(aes.doFinal(encrypted,12,encrypted.size-12),Charsets.UTF_8))
         require(data.optString("scope") == "plans045") // Require fresh disclosure for diagnostic metadata.
-        return MilaProfile(data.getString("url"),data.getString("token"),data.getBoolean("tts"))
+        return MilaProfile(data.getString("url"),data.getString("token"),data.getBoolean("tts"), data.optBoolean("stt047",false))
     }
 
     @Synchronized fun clear(c: Context) {
@@ -88,7 +88,7 @@ internal object MilaWire {
             "read" -> "field"
             "plan" -> "steps"
             "voice" -> "id"
-            "done","end","refuse" -> null
+            "resume","done","end","refuse" -> null
             else -> throw IllegalArgumentException()
         }
         require(fields.size==if (key==null) 1 else 2)
@@ -226,13 +226,14 @@ internal class MilaClient(private var profile: MilaProfile?,
     fun turn(text:String, history:List<MilaExchange>, voices:List<String>, emit:(MilaFrame)->Unit) =
         sendTurn("/v1/turn",text,history,voices,emit)
 
-    fun plan(text:String, history:List<MilaExchange>, voices:List<String>, emit:(MilaFrame)->Unit) =
-        sendTurn("/v2/turn",text,history,voices,emit)
+    fun plan(text:String, history:List<MilaExchange>, voices:List<String>, canResume:Boolean=false, emit:(MilaFrame)->Unit) =
+        sendTurn("/v2/turn",text,history,voices,emit,canResume)
 
-    private fun sendTurn(path:String, text:String, history:List<MilaExchange>, voices:List<String>, emit:(MilaFrame)->Unit) {
+    private fun sendTurn(path:String, text:String, history:List<MilaExchange>, voices:List<String>, emit:(MilaFrame)->Unit, canResume:Boolean=false) {
         val pairs=JSONArray()
         history.forEach { pairs.put(JSONObject().put("user",it.user).put("answer",it.answer)) }
         val json=JSONObject().put("text",text).put("history",pairs).put("voices",JSONArray(voices))
+        if (canResume) json.put("canResume",true)
         request(path,json,"application/x-ndjson") { input ->
             val pending = ArrayList<MilaFrame>()
             MilaWire.stream(input) {
@@ -240,6 +241,7 @@ internal class MilaClient(private var profile: MilaProfile?,
                 if (path == "/v1/turn") emit(it) else {
                     // A broken stream must not start a voice, even for an apparently valid sentence.
                     require(pending.size < 5)
+                    require(it.type != "resume" || canResume)
                     pending += it
                 }
             }

@@ -15,3 +15,4 @@ captures/
 *.aab
 /wydania/Mila.html
 /wydania/Mila-15-glosow.zip
+node_modules/

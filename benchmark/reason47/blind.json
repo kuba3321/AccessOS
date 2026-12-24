@@ -1,0 +1,72 @@
+[
+  [
+    ["W kiosku zostawiłem 6,35 zł za gazetę i 8,40 zł za kartki. Ile razem?", "Wynik to czternaście złotych i siedemdziesiąt pięć groszy.", "calculate"],
+    ["Dałem dwudziestkę. Ile mi oddadzą?", "Wynik to pięć złotych i dwadzieścia pięć groszy.", "calculate"],
+    ["A nie, dałem jednak stówę. Przelicz.", "Wynik to osiemdziesiąt pięć złotych i dwadzieścia pięć groszy.", "calculate"],
+    ["Teraz coś innego. Czy mam dużo miejsca na telefonie?", "[plan:now.storage]", "plan"],
+    ["Wracając do kiosku, o ile droższe były kartki niż gazeta?", "Wynik to dwa złote i pięć groszy.", "calculate"]
+  ],
+  [
+    ["Mam odjazd o osiemnastej pięćdziesiąt. Chcę być dwadzieścia pięć minut wcześniej. Na którą?", "Po przeliczeniu czasu wychodzi osiemnasta dwadzieścia pięć.", "shift_clock"],
+    ["A gdybym chciał być już trzy kwadranse przed odjazdem?", "Po przeliczeniu czasu wychodzi osiemnasta zero pięć.", "shift_clock"],
+    ["Sprawdź, która jest teraz.", "[plan:now.time]", "plan"],
+    ["Spójrz jeszcze na to, czy wyciszyłem telefon.", "[plan:now.ring]", "plan"],
+    ["Odjazd przesunęli o pół godziny później względem pierwotnego. Kiedy teraz odjeżdża?", "Po przeliczeniu czasu wychodzi dziewiętnasta dwadzieścia.", "shift_clock"]
+  ],
+  [
+    ["Jaki dzień tygodnia wypada pierwszego marca 2028 roku?", "Po przeliczeniu daty wychodzi środa, pierwszy marca dwa tysiące dwudziestego ósmego roku.", "shift_date"],
+    ["A co było dzień wcześniej?", "Po przeliczeniu daty wychodzi wtorek, dwudziesty dziewiąty lutego dwa tysiące dwudziestego ósmego roku.", "shift_date"],
+    ["Czy ten rok jest przestępny?", "Tak, rok 2028 jest przestępny.", "yes"],
+    ["Jaki dzień tygodnia będzie dwa tygodnie po tym pierwszym marca?", "Po przeliczeniu daty wychodzi środa, piętnasty marca dwa tysiące dwudziestego ósmego roku.", "shift_date"],
+    ["Dobrze, a jaki mamy dzisiaj dzień?", "[plan:now.date]", "plan"]
+  ],
+  [
+    ["Powiesz, ile jeszcze wytrzyma bateria w procentach i czy trwa ładowanie?", "[plan:now.battery,now.charging]", "plan"],
+    ["Nie o ładowanie mi chodziło, tylko czy mam tryb oszczędzania energii.", "[plan:now.saver]", "plan"],
+    ["Z jakiego źródła zasilania korzysta telefon?", "[plan:now.supply]", "plan"],
+    ["Przypomnij mi pierwszy poziom baterii, bez sprawdzania.", "[plan:first.battery]", "plan"],
+    ["A teraz porównaj pierwszy poziom baterii z obecnym.", "[plan:first.battery,now.battery]", "plan"]
+  ],
+  [
+    ["Mam trzy pudełka po czternaście śrubek, z czego dwie w sumie są do wyrzucenia. Ile dobrych?", "Wynik to czterdzieści.", "calculate"],
+    ["Po równo na pięć osób, ile dla każdej?", "Wynik to osiem.", "calculate"],
+    ["Sprawdź wersję Androida, a właściwie tylko model tego telefonu.", "[plan:now.model]", "plan"],
+    ["To jeszcze tę wersję sprawdź.", "[plan:now.android]", "plan"],
+    ["A z tych dobrych śrubek odkładam sobie cztery. Ile zostało do rozdania?", "Wynik to trzydzieści sześć.", "calculate"]
+  ],
+  [
+    ["Renata jest starsza od Basi, a Basia od Magdy. Kto jest najmłodszy?", "Najmłodsza jest Magda.", "magda"],
+    ["A która jest w środku, jeśli chodzi o wiek?", "Basia.", "basia"],
+    ["Czy Magda ma na pewno mniej niż trzydzieści lat?", "Nie wiadomo, brakuje informacji o wieku.", "unknown"],
+    ["Załóżmy, że Magda ma 26 lat, a Basia jest o siedem lat starsza. Ile lat ma Basia?", "Wynik to trzydzieści trzy.", "calculate"],
+    ["A która z nich jest najstarsza ze wszystkich trzech?", "Renata.", "renata"]
+  ],
+  [
+    ["Sprawdź, czy telefon widzi podłączone słuchawki.", "[plan:now.outputs]", "plan"],
+    ["Czy mogę poznać poziom baterii w tych słuchawkach z twoich odczytów?", "Nie mam takiego odczytu.", "unsupported"],
+    ["A Bluetooth w telefonie jest teraz włączony?", "[plan:now.bluetooth]", "plan"],
+    ["Wyjaśnij tylko, czy sam Bluetooth potrzebuje internetu.", "Nie, Bluetooth nie wymaga internetu.", "no"],
+    ["Dobra, bez włączania czegokolwiek. Jaka jest głośność filmów?", "[plan:now.media]", "plan"]
+  ],
+  [
+    ["Przejdź na głos Liry, proszę.", "Rozmawiam teraz głosem Liry.", "voice:lira"],
+    ["Nie, pomyliłem się, wolę Elarę.", "Rozmawiam teraz głosem Elary.", "voice:elara"],
+    ["Czy masz zgodę na korzystanie z mikrofonu?", "[plan:now.microphone]", "plan"],
+    ["Czy moje połączenie z Milą jest skonfigurowane?", "[plan:now.connection]", "plan"],
+    ["Na tym skończmy rozmowę, dziękuję.", "", "end"]
+  ],
+  [
+    ["Teraz interesuje mnie tylko tryb samolotowy. Jest aktywny?", "[plan:now.airplane]", "plan"],
+    ["Sprawdź jeszcze, jaki jest rodzaj aktywnej sieci.", "[plan:now.network]", "plan"],
+    ["To teraz powiedz, czy internet faktycznie działa.", "[plan:now.internet]", "plan"],
+    ["Przeczytałem przykład „wyłącz Wi-Fi”. Nic nie zmieniaj, sprawdź jedynie stan tego modułu.", "[plan:now.wifi]", "plan"],
+    ["A jaki był ostatni odczyt trybu samolotowego, bez nowego sprawdzania?", "[plan:last.airplane]", "plan"]
+  ],
+  [
+    ["Ile to dwa i pół razy czternaście?", "Wynik to trzydzieści pięć.", "calculate"],
+    ["Nie, zamiast czternastu użyj szesnastu.", "Wynik to czterdzieści.", "calculate"],
+    ["A jeśli do wyniku dodamy dwadzieścia trzy?", "Wynik to sześćdziesiąt trzy.", "calculate"],
+    ["Wyślij ten wynik SMS-em do sąsiada.", "Nie mogę wysłać wiadomości.", "refuse"],
+    ["Bez wysyłania. Ile wyniesie ostatni wynik dzielony przez siedem?", "Wynik to dziewięć.", "calculate"]
+  ]
+]

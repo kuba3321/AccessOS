@@ -285,7 +285,7 @@ class MilaVoiceActivity : Activity() {
         return column().apply {
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, ice(10), 0, ice(10)) }
             setPadding(ice(16), ice(10), ice(16), ice(14))
-            background = surface(Ice.surface, 22, Ice.stroke)
+            background = null
             addView(label(heading, 21, Ice.white, true).apply { isAccessibilityHeading = true })
             if (id == "local") addView(label("Czyta odpowiedzi bez internetu.", 16))
             if (id == "local") {

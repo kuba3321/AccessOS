@@ -1,3 +1,4 @@
+import { compute } from './compute.mjs'
 import { claimsActionOrTime, fields, model, qwenChunks } from './qwen.mjs'
 
 const steps = ['now', 'first', 'last'].flatMap(when => fields.map(field => when + '.' + field))
@@ -12,8 +13,8 @@ const rules = [
   'Wiedzę ogólną wyjaśnij tekstem. Pytanie jak coś zrobić samemu to porada (give_advice), nawet gdy nie możesz tego wykonać. Nigdy nie proś o hasła ani kody.',
   'W instrukcji konfiguracji używaj prostych poleceń, bez zgadywania ani opisywania bieżącego stanu. Jeśli potrzebny jest sekret, zamiast opisywać jego użycie dodaj osobny krok SYSTEM_PROMPT w give_advice.',
   'Na pytanie o wymaganiach technologii odpowiedz jednym zdaniem w formie „Tak, … wymaga …” lub „Nie, … nie wymaga …”. Nie opisuj aktualnej sprawności, połączenia ani tego, czy coś działa. Definicje formułuj ogólnie. Wyjaśniaj przeznaczenie i zasadę działania, bez zwrotów do posiadacza urządzenia. Nie opowiadaj o sposobie wyboru odpowiedzi.',
-  'Przed odpowiedzią liczbową sprawdź wynik działaniem odwrotnym i zachowaj jednostki. Godziny przytoczone w rozmowie różnią się od odczytu bieżącego czasu.',
-  'To rozmowa głosowa. W odpowiedzi na obliczenie zawsze podawaj wynik słownie, bez cyfr, z kropką na końcu. Prośba o sam wynik oznacza pominięcie wyjaśnień. W kolejnej turze możesz użyć poprzedniego wyniku obliczenia. Pomiary telefonu wymagają read_phone.',
+  'Każde działanie arytmetyczne, przeliczenie podanej godziny i daty wykonuj wyłącznie funkcją. Przekaż oryginalne składniki, bez samodzielnego obliczania wyniku. Funkcja odpowie słownie. W kolejnej turze możesz użyć poprzedniego wyniku jako argumentu.',
+  'Obliczenia dotyczą wyłącznie danych podanych w rozmowie. Aktualna godzina, dzisiejsza data i pomiary zawsze wymagają read_phone. Bez daty lub godziny bazowej dopytaj. Nie zgaduj roku, pory dnia ani wartości odczytu.',
   'Przy niejasności albo ponad trzech odczytach dopytaj jednym krótkim pytaniem. Ogólne wyjaśnienia nie wymagają odczytu.',
   'Nie masz podglądu telefonu ani dostępu do internetu. Nigdy nie potwierdzaj działania ani nie zgaduj stanu lub wyniku.',
   'Fakty o tym telefonie, godzinę i datę podaje wyłącznie telefon przez read_phone.',
@@ -53,7 +54,7 @@ function exchange({ user, answer }, index) {
   ]
 }
 
-function payload({ text, history, voices }) {
+function payload({ text, history, voices, canResume }) {
   return {
     model, stream: true, stream_options: { include_usage: true }, enable_thinking: false,
     max_completion_tokens: 384, temperature: 0.2, parallel_tool_calls: false, tool_choice: 'auto',
@@ -63,6 +64,15 @@ function payload({ text, history, voices }) {
       { role: 'user', content: text }
     ],
     tools: [
+      tool('calculate', 'Oblicz działanie. Wpisz tylko liczby dziesiętne, nawiasy i znaki + - * /. Reszta za zakupy to wpłata minus suma cen. PLN dla kwot w złotych, number dla pozostałych.', {
+        expression: {type:'string',maxLength:96}, unit: {type:'string',enum:['PLN','number']}
+      }),
+      tool('shift_clock', 'Przelicz podaną godzinę bazową HH:MM o całkowitą liczbę minut. Przed = minus, po = plus. Kwadrans to 15 minut. Użyj zera do odczytu podanej godziny.', {
+        start: {type:'string'}, minutes: {type:'integer',minimum:-1440,maximum:1440}
+      }),
+      tool('shift_date', 'Podaj dzień tygodnia i datę dla YYYY-MM-DD przesuniętej o podaną liczbę dni kalendarzowych. Zero oznacza podaną datę. Obsługiwane lata 2000-2099.', {
+        start: {type:'string'}, days: {type:'integer',minimum:-3660,maximum:3660}
+      }),
       tool('give_advice', 'Do konfiguracji podaj dwa krótkie kroki nawigacji po ustawieniach telefonu w trybie rozkazującym. Najpierw otwórz odpowiednią sekcję, potem wybierz opcję. Jeśli może pojawić się uwierzytelnianie, ostatnim elementem tablicy musi być dosłowny napis SYSTEM_PROMPT bez kropki. NIGDY nie wymieniaj hasła, kodu ani nazwy sekretu w instrukcjach. Nie opisuj stanu ani skutku.', {
         instructions: { type: 'array', minItems: 1, maxItems: 4, items: { type: 'string', maxLength: 450 } }
       }),
@@ -72,6 +82,7 @@ function payload({ text, history, voices }) {
       tool('choose_voice', 'Tylko na wyraźną prośbę o dostępny głos Mili. local oznacza głos lokalny.', {
         id: { type: 'string', enum: voices }
       }),
+      ...(canResume === true ? [tool('resume_reading', 'Tylko na wyraźną bieżącą prośbę o kontynuowanie urwanej lektury. Telefon ma zakładkę. Nie używaj przy pytaniu pobocznym, prośbie o skrót, przerwie ani zakończeniu rozmowy.')] : []),
       tool('end_conversation', 'Tylko na jednoznaczną prośbę zakończenia tej rozmowy.'),
       tool('refuse', 'Odmów niedostępnej czynności lub odczytu, dla którego brak właściwego źródła.')
     ]
@@ -94,6 +105,16 @@ const personal = /\b(?:u ciebie\b|masz\b|twoj|teraz\b|obecnie\b|(?:jest|ma|wynos
 const privateFact = /%|\bprocent|\d[:.]\d\d\b|\d\s*[gmt]b|\b(?:giga|tera|mega)bajt|\b(?:haslo|pin|saldo|trwa ladowanie|laduje sie|twoj telefon|masz teraz|dzis jest)\b/
 const calendar = /\b(?:dzis(?:iaj)? (?:jest |mamy )?|(?:jest|mamy) )(?:poniedzialek|wtorek|srod[ae]|czwartek|piatek|sobot[ae]|niedziel[ae])\b/
 const operating = /\b(?:laduje\b|(?:jest |zostal[ao]? )(?:juz )?(?:peln[ay]|(?:roz|na)ladowan[ay])\b|(?:dziala|pracuje) w trybie\b|korzysta(?:sz)? z |uzywasz )/
+
+// Voice and permission claims require a control/measurement frame, never just speech.
+// This guard is output-only so a turn from an earlier release cannot strand the session.
+function claimsLocalControl(text) {
+  const words = text.toLowerCase().normalize('NFKD').replace(/\p{M}/gu,'').replaceAll('ł','l')
+    .replace(/[^a-z0-9]+/g,' ').trim()
+  const voice = /\b(?:(?:mowie|rozmawiam|odpowiadam|posluguje sie|czytam) (?:\w+ ){0,3}glosem|(?:moj |aktywny |wybrany )glos (?:mili )?(?:to|jest)|(?:teraz|obecnie) mowi)\b/
+  const access = /\b(?:mam|ma|dostalam|otrzymalam|posiadam) (?:\w+ ){0,3}(?:dostepu?|zgod[ye]|uprawnieni[ae]|uprawnien|pozwoleni[ae])\b/
+  return voice.test(words) || (access.test(words) && /\b(?:mikrofon|nagrywani)/.test(words))
+}
 
 function suspect(text) {
   const folded = text.toLowerCase().normalize('NFKD').replace(/\p{M}/gu, '').replaceAll('ł', 'l')
@@ -138,7 +159,7 @@ export function safePlanHistory({ answer }) {
   return !imitatesCall(answer) && !sentences(answer).some(unsafeSpeech)
 }
 
-const imitatesCall = text => /SYSTEM_PROMPT|[\[\]{}<>]|\b(?:now|first|last)\.[a-z]+|\b(?:read_phone|give_advice|end_conversation|choose_voice|refuse)\s*\(/i.test(text)
+const imitatesCall = text => /SYSTEM_PROMPT|[\[\]{}<>]|\b(?:now|first|last)\.[a-z]+|\b(?:resume_reading|calculate|shift_clock|shift_date|read_phone|give_advice|end_conversation|choose_voice|refuse)\s*\(/i.test(text)
 
 function requireValid(ok) {
   if (!ok) throw Error('Invalid generation')
@@ -151,7 +172,11 @@ function instructions(args) {
 }
 
 // Single-key grammar also rejects duplicate keys, which JSON.parse alone would overwrite.
-function action({ name, args }, voices) {
+function action({ name, args }, voices, canResume) {
+  if (name === 'resume_reading') {
+    requireValid(canResume === true && /^\s*\{\s*\}\s*$/.test(args))
+    return { type: 'resume' }
+  }
   if (name === 'read_phone') {
     requireValid(/^\s*\{\s*"steps"\s*:\s*\[[a-z.,"\s]*\]\s*\}\s*$/.test(args))
     const { steps } = JSON.parse(args)
@@ -211,7 +236,12 @@ export async function* qwenPlan(options) {
         /^(?:wpisz|wprowadź) hasło(?: do sieci| sieci)? i (?:potwierdź połączenie|wybierz połącz|połącz się)[.!]$/iu.test(step)
         ? 'Jeśli pojawi się prośba o dane, wpisz je wyłącznie w ustawieniach telefonu.' : step)
     }
-    else if (call) event = action(call, input.voices)
+    else if (call) {
+      const result = compute(call.name, call.args)
+      if (result === null) event = { type: 'refuse' }
+      else if (result !== undefined) text = result
+      else event = action(call, input.voices, input.canResume)
+    }
   } catch (error) {
     options.onQwenError?.('plan')
     throw error
@@ -234,7 +264,7 @@ export async function* qwenPlan(options) {
     yield refusal(options, 'format')
     return
   }
-  if (parts.some(unsafeSpeech)) {
+  if (parts.some(unsafeSpeech) || parts.some(claimsLocalControl)) {
     yield refusal(options, 'claim')
     return
   }

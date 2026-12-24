@@ -104,12 +104,14 @@ internal class LiveCoordinator(private val context: Context, private val dismiss
                     return@post
                 }
                 app.liveVoice.onRouteLost = dismiss
-                val speech = if (profile.externalVoice) " Przy głosie ElevenLabs serwis ten otrzyma tekst odpowiedzi, odmów i potwierdzeń zmiany głosu." else ""
-                app.liveVoice.say("Twój serwer i Qwen przez punkt w Singapurze otrzymają tekst pytań, historię rozmowy i nazwy odczytów. Wartości odczytów zostają w telefonie.$speech Aby rozpocząć, dotknij Mów. Stop kończy rozmowę.",1f,{}) { ok ->
+                val speech = if (profile.externalVoice) " ElevenLabs dostanie tekst wypowiedzi Mili." else ""
+                val asr = if (profile.scribe) "ElevenLabs Scribe otrzyma głos i dźwięki tła. " else ""
+                app.liveVoice.say("${asr}Serwer i Qwen przez Singapur otrzymają pytania, historię i nazwy odczytów.$speech Jeśli się zgadzasz, dotknij Mów. Stop kończy rozmowę.",1f,{}) { ok ->
                     if (!stopped) {
                         if (!ok) dismiss()
                         else {
                             disclosed = profile
+                            panel.discloseMic(profile.scribe)
                             panel.confirmStart { begin() }
                             buzz(0,40,100,160)
                         }
@@ -168,7 +170,7 @@ internal class LiveCoordinator(private val context: Context, private val dismiss
         if (approved != null) {
             val current = runCatching { MilaVault.read(context) }.getOrNull()
             if (current == null || current.origin != approved.origin || current.bearer != approved.bearer ||
-                current.externalVoice != approved.externalVoice) return dismiss()
+                current.scribe != approved.scribe || current.externalVoice != approved.externalVoice) return dismiss()
             return conversation(approved)
         }
         if (!localOnly && MilaVault.configured(context)) return dismiss()
@@ -211,7 +213,7 @@ internal class LiveCoordinator(private val context: Context, private val dismiss
 
     private fun conversation(profile: MilaProfile?) {
         micActive = true
-        app.liveMic.prepareModel()
+        if (profile?.scribe != true) app.liveMic.prepareModel()
         panel.render("Uruchamiam rozmowę", false)
         app.liveMic.onLevel = { if (!stopped) panel.level(it) }
         val owner = MilaConversation(context,profile,{ status ->

@@ -20,8 +20,8 @@ android {
         applicationId = "pl.accessos"
         minSdk = 28
         targetSdk = 36
-        versionCode = 19
-        versionName = "0.4.6"
+        versionCode = 20
+        versionName = "0.4.7"
         buildConfigField("String", "MILA_ORIGIN", "\"$origin\"")
         manifestPlaceholders["appLabel"] = "AccessOS"
         manifestPlaceholders["liveLabel"] = "Mila Live"
@@ -77,6 +77,7 @@ android {
 }
 
 dependencies {
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("com.alphacephei:vosk-android:0.3.75")
     implementation("net.java.dev.jna:jna:5.18.1@aar")
     implementation(files(rootProject.file(".local/downloads/sherpa.aar")))

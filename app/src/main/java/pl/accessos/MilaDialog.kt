@@ -47,9 +47,19 @@ internal class MilaDialog(
     private val phrases = mutableSetOf<Pair<String, String>>()
     private var numeric = false
     private var canInterrupt = true
+    private var independentFrames = 0
 
     // Null means keep listening, "" means audible but unclear. A provisional
     // hypothesis may cancel playback but can never become the user's request.
+    fun cloudFinal(text: String): String? {
+        if (text.isNotBlank() && allowed(text, afterTail = independentFrames >= 10)) {
+            notifySpeech(text, final=true)
+            return text
+        }
+        return if (references.isEmpty() || interrupted) "" else null
+    }
+
+    var cloudMode = false
     fun frame(rms: Double, playing: String?, isolated: Boolean, words: String?,
         endpoint: Boolean, flush: () -> String): String? {
         if (playing != null) {
@@ -63,6 +73,7 @@ internal class MilaDialog(
         if (loud) {
             if (voiced < 3 && quiet >= 3) voiced = 0
             voiced++
+            if (cloudMode) independentFrames = if (lastClip == null) independentFrames + 1 else 0
             quiet = 0
             // Associate the guard with the recorded speech, not the moment
             // a delayed recognizer result happens to arrive.
@@ -109,6 +120,7 @@ internal class MilaDialog(
                 if (endpoint && !interrupted && references.isNotEmpty() && echoSegment(text)) discard()
             }
         }
+        if (cloudMode) return null
         // A Vosk segment can end before a short hesitation or a correction.
         // Retain its exact text until a full pause. Never concatenate partials.
         // After roughly a second of speech allow a longer hesitation (1.04 s).
@@ -132,6 +144,7 @@ internal class MilaDialog(
 
     private fun discard() {
         voiced = 0
+        independentFrames = 0
         quiet = 0
         committed = ""
         pending = ""
@@ -155,17 +168,17 @@ internal class MilaDialog(
         }
     }
 
-    private fun allowed(text: String): Boolean {
+    private fun allowed(text: String, afterTail: Boolean = false): Boolean {
         if (references.isEmpty()) return true
         // Adding "Mila" or "proszę" does not make an echoed verb safe.
         interruptionVerb(text)?.let { return it !in spoken }
         val heard = tokens(text)
-        if (!canInterrupt || spoken.isEmpty() || heard.zipWithNext().any { it in phrases }) return false
+        if ((!canInterrupt && !afterTail) || spoken.isEmpty() || heard.zipWithNext().any { it in phrases }) return false
         // AEC being enabled is not proof of effective echo cancellation.
         // Require independent lexical evidence as well as sustained energy.
         val unique = heard.toSet()
         val distinct = unique.count { it !in spoken && !(numeric && NUMBER.containsMatchIn(it)) }
-        return distinct >= 2 && distinct * 2 > unique.size
+        return distinct >= (if (canInterrupt) 2 else 3) && distinct * 2 > unique.size
     }
 
     private fun tokens(text: String) = WORD.findAll(text.lowercase().replace("%", " procent "))

@@ -60,11 +60,12 @@ internal class MilaConversation(
     private val profile: MilaProfile?,
     private val state: (String) -> Unit,
     private val dismiss: () -> Unit,
-    private val microphone: MilaEar = MilaListen(context),
+    private val microphone: MilaEar = if (profile?.scribe == true) MilaCloudEar(context,profile) else MilaListen(context),
     private val client: (MilaProfile) -> MilaClient = { MilaClient(it) },
     private val level: (Float) -> Unit = {}
 ) {
     private val session = MilaSession(online = profile != null)
+    private val bookmark = MilaBookmark()
     private val memory = MilaMemory()
     private var candidate: MilaReading? = null
     private var lookup: AtomicBoolean? = null
@@ -102,18 +103,20 @@ internal class MilaConversation(
     fun start(beforeListen: (() -> Unit) -> Unit = { it() }) {
         check(!closed && !opening && captureId == 0L)
         opening = true
+        var cueReady = false
+        var catalogReady = profile?.externalVoice != true || MilaVoices.selected(context) == "local"
         fun arm() {
-            if (closed || ending) return
-            beforeListen {
-                if (!closed && !ending && opening) {
-                    opening = false
-                    listen()
-                }
+            if (!closed && !ending && opening && cueReady && catalogReady) {
+                opening = false
+                listen()
             }
         }
+        // The local cue and catalog lookup can run in parallel after explicit consent.
+        // Never start the recorder until both the cue and external voice check succeeded.
+        beforeListen { cueReady = true; arm() }
         if (profile?.externalVoice == true) {
             val usingLocal = MilaVoices.selected(context) == "local"
-            if (usingLocal) arm() else state("Sprawdzam dostępność głosu")
+            if (!usingLocal) state("Sprawdzam dostępność głosu")
             val call = client(profile)
             catalog = call
             thread(isDaemon = true) {
@@ -128,7 +131,7 @@ internal class MilaConversation(
                     } else {
                         if (MilaVoices.selected(context) !in MilaVoices.available(context)) {
                             fail("Brak próbki wybranego głosu. W ustawieniach wybierz Justynę.")
-                        } else arm()
+                        } else { catalogReady = true; arm() }
                     }
                 }
             }
@@ -153,7 +156,10 @@ internal class MilaConversation(
                     if (session.current(work)) {
                         metrics.interrupted++
                         val cutAt = SystemClock.elapsedRealtime()
-                        if (started && !waiting) session.breakSpeech(work)
+                        if (started && !waiting) {
+                            if (!localResult) bookmark.pause(queue.toList())
+                            session.breakSpeech(work)
+                        }
                         interrupt()
                         android.util.Log.i("MilaTiming", "cancel_ms=" + (SystemClock.elapsedRealtime() - cutAt))
                     }
@@ -161,7 +167,10 @@ internal class MilaConversation(
                 }
             },
             { if (valid()) heard(it.trim()) },
-            { if (valid()) fail("Nie mam dostępu do mikrofonu. Spróbuj ponownie.") }
+            { if (valid()) {
+                if (profile?.scribe == true) fail("Nie mogę rozpoznać mowy online. Sprawdź połączenie lub wybierz rozpoznawanie na telefonie.",connection=true)
+                else fail("Nie mam dostępu do mikrofonu. Spróbuj ponownie.")
+            } }
         )
     }
 
@@ -191,7 +200,7 @@ internal class MilaConversation(
         unclear = 0
         // A pause leaves the current conversation open for the next question.
         // It must never enter provider history or trigger another answer.
-        if (control == MilaInterruption.PAUSE) return listen()
+        if (control == MilaInterruption.PAUSE) { state("Wstrzymano"); return listen() }
         android.util.Log.i("MilaTiming", "final")
         val id = session.begin(text)
         work = id
@@ -216,6 +225,7 @@ internal class MilaConversation(
             return
         }
         val history = session.takeContext()
+        val canResume = bookmark.available
         val options = voices
         val call = client(profile)
         request = call
@@ -223,10 +233,10 @@ internal class MilaConversation(
             if (session.current(id) && !playing && !complete && metrics.lastStartMs < 0) {
                 speak(id,"Już sprawdzam.", "wait")
             }
-        }, 2_000)
+        }, 2_650)
         thread(name = "Mila-turn", isDaemon = true) {
             try {
-                call.plan(text, history, options) { frame -> handler.post { accept(id,frame) } }
+                call.plan(text, history, options, canResume) { frame -> handler.post { accept(id,frame) } }
             } catch (problem: Exception) {
                 handler.post {
                     if (!session.current(id)) return@post
@@ -253,6 +263,10 @@ internal class MilaConversation(
                     }
                     "plan" -> return execute(id, command.value)
                     "read" -> return execute(id, "now." + command.value)
+                    "resume" -> {
+                        check(bookmark.available)
+                        queue.addAll(bookmark.take())
+                    }
                     "end" -> return dismiss()
                     "refuse" -> queue.addLast(session.clarification(id) ?: if (profile == null)
                         "Lokalnie mogę sprawdzić podstawowe dane telefonu. Zapytaj na przykład o baterię."
@@ -326,6 +340,7 @@ internal class MilaConversation(
         fun active() = n == audioId && session.current(id)
         fun audible() {
             if (!active()) return
+            if (!localResult && cue == null && (session.command(id)?.type in listOf(null,"resume"))) bookmark.start(text)
             microphone.speaking(text)
             started = true
             if (cue == null && metrics.lastStartMs < 0) {
@@ -343,14 +358,17 @@ internal class MilaConversation(
                 dismiss()
                 return
             }
+            bookmark.completed()
             playing = false
             waiting = false
             reading = null
             synth = null
+            if (localResult) (microphone as? MilaCloudEar)?.shield(false)
             microphone.speaking(null)
             drain(id)
         }
         val selected = pendingVoice ?: if (!localResult && profile?.externalVoice == true) MilaVoices.selected(context) else "local"
+        if (localResult) (microphone as? MilaCloudEar)?.shield(true)
         val clip = cue?.let { MilaVoices.clip(context,selected,it) }
         if (selected == "local" || (cue != null && clip == null)) {
             voice.say(text, 1f, ::audible, ::done)
@@ -378,6 +396,7 @@ internal class MilaConversation(
         reading?.stop()
         reading = null
         voice.interruptClip()
+        if (localResult) (microphone as? MilaCloudEar)?.shield(false)
         microphone.speaking(null)
         synth?.stop()
         synth = null
@@ -385,6 +404,7 @@ internal class MilaConversation(
 
     private fun interrupt() {
         session.interrupt()
+        bookmark.completed()
         lookup?.set(false)
         lookup = null
         candidate = null
@@ -427,6 +447,7 @@ internal class MilaConversation(
         idle.cancel()
         session.close()
         memory.clear()
+        bookmark.clear()
         ++captureId
         microphone.stop()
         interrupt()

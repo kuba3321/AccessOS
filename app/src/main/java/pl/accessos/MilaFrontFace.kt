@@ -4,59 +4,74 @@ import android.view.Gravity
 import android.view.View
 import android.widget.LinearLayout
 
-/** Full-screen entry only. The system assistant keeps its transparent overlay.
- * Both layouts share the same STOP, consent gate and microphone trace. */
+/** Full screen. Unclaimed touches still reach LivePanel's immediate STOP. */
 internal class MilaFrontFace(
     owner: android.content.Context,
     private val online: Boolean,
     stop: VoiceAction,
-    private val talk: VoiceAction,
-    private val trace: View
+    private val talk: VoiceAction
 ) : LinearLayout(owner) {
     private val config = resources.configuration
-    private val short = config.screenHeightDp < 600
+    private val short = config.screenHeightDp < 560
     private val compact = short || config.screenWidthDp < 355 || config.fontScale > 1.3f
     private val art = MilaSculpture(owner)
-    private val status = owner.type("", if (compact) 24 else 36, strong = true).apply {
+    private val status = owner.type("", if (compact) 22 else 36, strong = true).apply {
         id = generateViewId()
         letterSpacing = -.032f
         isAccessibilityHeading = true
-        // Mila already speaks. Don't talk over her at each step.
         accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_NONE
     }
     private val detail = owner.type("", 17, Ice.quiet)
-    private fun area() = LinearLayout(context).apply {
-        orientation = VERTICAL
-        gravity = Gravity.CENTER
-        setPadding(context.ice(16), 0, context.ice(16), 0)
-    }
+    private fun gap(weight: Float) = addView(android.widget.Space(context), LayoutParams(-1, 0, weight))
     init {
         orientation = VERTICAL
         gravity = Gravity.CENTER_HORIZONTAL
         background = context.milaBackground()
-        stop.accessibilityTraversalBefore = status.id
-        val upper = area()
-        val lower = area()
-        addView(upper, LayoutParams(-1, 0, 1f))
-        addView(stop, LayoutParams(-2, -2))
-        addView(lower, LayoutParams(-1, 0, 1f))
         if (!short) {
-            upper.addView(owner.modeLabel().apply {
-                showMode(if (online) "Online" else "Lokalnie")
-                accessibilityTraversalAfter = status.id
-            }, LayoutParams(-2, -2).apply { bottomMargin = owner.ice(12) })
+            val header = LinearLayout(context).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(owner.ice(24), owner.ice(14), owner.ice(10), 0)
+                addView(owner.type("Mila", 24, strong = true).apply {
+                    gravity = Gravity.START
+                    letterSpacing = -.025f
+                }, LayoutParams(0, -2, 1f))
+                addView(owner.modeLabel().apply { showMode(if (online) "Online" else "Lokalnie") })
+            }
+            header.getChildAt(0).id = generateViewId()
+            stop.accessibilityTraversalBefore = header.getChildAt(0).id
+            addView(header, LayoutParams(-1, -2))
+        } else stop.accessibilityTraversalBefore = status.id
+        gap(.85f)
+        if (!short) {
+            addView(art, LayoutParams(-1, 0, 1.65f))
+            gap(.28f)
         }
-        if (!compact && config.screenHeightDp >= 720) {
-            // Reserve room for a two-line heading above the fixed centre action.
-            val height = ((config.screenHeightDp - 540) / 2).coerceIn(92, 182)
-            upper.addView(art, LayoutParams(-1, owner.ice(height)))
+        addView(status, LayoutParams(-1, -2).apply { setMargins(owner.ice(16), 0, owner.ice(16), 0) })
+        addView(detail, LayoutParams(-1, -2).apply {
+            setMargins(owner.ice(20), owner.ice(12), owner.ice(20), 0)
+        })
+        gap(1.65f)
+        addView(talk, LayoutParams(-2, -2).apply { bottomMargin = owner.ice(12) })
+        stop.apply {
+            text = "Zakończ rozmowę"
+            contentDescription = "Stop. Zakończ rozmowę"
+            setSingleLine(false)
+            textSize = if (compact) 16f else 19f
+            setPadding(owner.ice(20), owner.ice(10), owner.ice(20), owner.ice(10))
+            setCompoundDrawablesRelative(IceIcon(owner, Glyph.STOP, Ice.ink, 20), null, null, null)
+            addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+                val labelWidth = paint.measureText(text.toString()).toInt() + owner.ice(32)
+                val desired = ((width - labelWidth) / 2).coerceIn(owner.ice(12), owner.ice(90))
+                if (paddingLeft != desired) setPadding(desired, paddingTop, desired, paddingBottom)
+            }
         }
-        upper.addView(status, LayoutParams(-1, -2))
-        lower.addView(talk, LayoutParams(-2, -2))
-        lower.addView(trace, LayoutParams(owner.ice(116), owner.ice(58)))
-        lower.addView(detail, LayoutParams(-1, -2).apply { topMargin = owner.ice(12) })
+        addView(stop, LayoutParams(-1, -2).apply {
+            val side = owner.ice(if (compact) 14 else 24)
+            setMargins(side, 0, side, owner.ice(if (short) 6 else 20))
+        })
     }
 
+    var cloudMic = false
     fun level(value: Float) = art.level(value)
 
     fun update(caption: String, waiting: Boolean) {
@@ -65,13 +80,15 @@ internal class MilaFrontFace(
         status.setTextColor(if (stage == MilaStage.ERROR) Ice.warm else Ice.white)
         art.stage(status.text.toString())
         talk.visibility = if (waiting) VISIBLE else GONE
-        trace.visibility = if (!short && !waiting && stage.audio) VISIBLE else GONE
-        detail.visibility = if (short && waiting) GONE else VISIBLE
+        detail.visibility = if (short) GONE else VISIBLE
         detail.text = when {
-            stage == MilaStage.ERROR -> "Wróć do ekranu głównego. Sprawdź połączenie lub wybierz rozmowę bez internetu."
+            stage == MilaStage.ERROR -> "Wróć do ekranu głównego i sprawdź połączenie."
+            waiting && cloudMic -> "Mów oznacza zgodę na dźwięk dla ElevenLabs Scribe i tekst dla Qwena."
             waiting -> context.getString(R.string.mila_confirm)
-            short -> "STOP kończy rozmowę."
-            stage == MilaStage.LISTEN -> "Możesz mówić. Dotknij środka ekranu, żeby zakończyć rozmowę."
+            stage == MilaStage.LISTEN -> "Możesz mówić"
+            stage == MilaStage.THINK -> "Już sprawdzam"
+            stage == MilaStage.TASK -> "Sprawdzam szczegóły"
+            stage == MilaStage.SPEAK -> "Możesz mi przerwać"
             else -> context.getString(R.string.mila_close)
         }
     }

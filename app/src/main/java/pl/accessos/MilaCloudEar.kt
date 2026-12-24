@@ -1,0 +1,168 @@
+package pl.accessos
+
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import okhttp3.*
+import okio.ByteString.Companion.toByteString
+import org.json.JSONObject
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+
+/** Gate silence locally, keep a short pre-roll so quiet initial consonants survive. */
+internal class CloudGate {
+    private val pre = ArrayDeque<ByteArray>()
+    private var voiced = 0
+    private var quiet = 0
+    private var noise = 45.0
+    var sending = false
+        private set
+    fun frame(rms: Double, privateAudio: Boolean, pcm: ByteArray, send: (ByteArray)->Unit): Boolean {
+        if (privateAudio) {
+            pre.clear()
+            voiced = 0
+            quiet = 0
+            return sending
+        }
+        val high = rms > maxOf(150.0,noise*2.8)
+        if (!high) noise += (rms.coerceAtMost(240.0)-noise)*0.06
+        if (!sending) {
+            if (pre.size == 6) pre.removeFirst()
+            pre.addLast(pcm)
+            voiced = if (high) voiced+1 else 0
+            if (voiced < 3) return false
+            sending = true
+            while(pre.isNotEmpty()) send(pre.removeFirst())
+        } else {
+            send(pcm)
+            if (high) { voiced++; quiet=0 } else quiet++
+        }
+        return quiet >= if (voiced >= 32) 19 else 14
+    }
+}
+
+/** One consented foreground session and one socket. A commit must finish before the next utterance. */
+internal class MilaCloudEar(context: Context, private val profile: MilaProfile) : MilaEar {
+    private val mic = (context.applicationContext as AccessApp).liveMic
+    private val ui = Handler(Looper.getMainLooper())
+    private val worker = Executors.newSingleThreadExecutor()
+    private val stopper = Executors.newSingleThreadExecutor()
+    private val events = ArrayBlockingQueue<String>(64)
+    private var active: Capture? = null
+    @Volatile private var output: String? = null
+    @Volatile private var privateEpoch = 0L
+    @Volatile private var privateUntil = 0L
+    @Volatile private var failed = false
+    @Volatile private var closed = false
+    private var connected = false
+    private val socket = http.newWebSocket(Request.Builder()
+        .url(profile.origin + "/v3/listen")
+        .header("Authorization","Bearer " + profile.bearer).build(), object: WebSocketListener() {
+        override fun onMessage(webSocket: WebSocket, text: String) {
+            if (!closed && (text.length > 4096 || !events.offer(text))) failStream()
+        }
+        override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) = failStream()
+        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+            webSocket.close(1000,null)
+            failStream()
+        }
+    })
+    private fun failStream() { failed = true; events.offer("{}") }
+
+    override fun speaking(text: String?) { output = text }
+    fun shield(playing: Boolean) {
+        privateUntil = if (playing) Long.MAX_VALUE else SystemClock.elapsedRealtime()+600
+        privateEpoch++
+    }
+    override fun stop() {
+        if (closed) return
+        closed = true
+        active?.cancel()
+        active = null
+        socket.cancel()
+        events.clear()
+        worker.shutdownNow()
+        stopper.shutdown()
+        ui.removeCallbacksAndMessages(null)
+    }
+
+    override fun start(onReady: () -> Unit, onPartial: (String) -> Unit, onSpeech: () -> Unit,
+        onFinal: (String) -> Unit, onError: () -> Unit) {
+        if (closed) return
+        active?.cancel()
+        val capture = Capture(stopper)
+        active = capture
+        fun post(action: () -> Unit) {
+            ui.post { if (!closed && active === capture && !capture.cancelled) action() }
+        }
+        worker.execute {
+            try {
+                check(!failed && !closed)
+                if (!connected) {
+                    check(JSONObject(events.poll(10,TimeUnit.SECONDS) ?: error("timeout")).getString("type") == "ready")
+                    connected = true
+                }
+                var answer: String? = null
+                val input = DuplexRecorder()
+                var gate = CloudGate()
+                fun newDialog() = MilaDialog({ post { onPartial(it) } }, { post(onSpeech) }).apply { cloudMode=true }
+                var dialog = newDialog()
+                fun send(bytes: ByteArray) {
+                    check(!closed && !failed && !capture.cancelled && socket.queueSize()<64000 && socket.send(bytes.toByteString()))
+                }
+                readMila(capture,input,{ post(onReady) }) { samples ->
+                    check(!failed && !closed)
+                    val rms = milaRms(samples)
+                    val clip = output
+                    if (clip == null) mic.onLevel?.let { cb -> post { cb((rms / 4800).coerceAtMost(1.0).toFloat()) } }
+                    val bytes = ByteArray(samples.size * 2)
+                    ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().put(samples)
+                    val shield = SystemClock.elapsedRealtime() < privateUntil
+                    val commit = gate.frame(rms,shield,bytes,::send)
+                    var partial: String? = null
+                    while (true) {
+                        val msg = JSONObject(events.poll() ?: break)
+                        check(msg.getString("type") == "partial")
+                        partial = msg.getString("text")
+                    }
+                    if (!shield) dialog.frame(rms,clip,input.isolated,partial,false,{ "" })
+                    if (commit) {
+                        val before = privateEpoch
+                        check(!closed && socket.send("commit"))
+                        val until=SystemClock.elapsedRealtime()+6000
+                        var text: String
+                        while(true) {
+                            val msg = JSONObject(events.poll((until-SystemClock.elapsedRealtime()).coerceAtLeast(1),TimeUnit.MILLISECONDS)
+                                ?: error("asr timeout"))
+                            val type = msg.getString("type")
+                            if (type=="final") { text=msg.getString("text").trim(); break }
+                            check(type=="partial" && !closed && SystemClock.elapsedRealtime()<until)
+                        }
+                        if (shield || before != privateEpoch || SystemClock.elapsedRealtime() < privateUntil) {
+                            // Drop queued AudioRecord buffers that could include a protected system reading.
+                            post { start(onReady,onPartial,onSpeech,onFinal,onError) }
+                            return@readMila true
+                        }
+                        answer = dialog.cloudFinal(text)
+                        if (answer==null) {
+                            gate=CloudGate()
+                            dialog=newDialog()
+                        }
+                    }
+                    answer != null
+                }
+                answer?.let { text -> post { onFinal(text) } }
+            } catch (_: Exception) { post(onError) }
+        }
+    }
+
+    private companion object {
+        val http = OkHttpClient.Builder().connectTimeout(6,TimeUnit.SECONDS)
+            .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false)
+            .pingInterval(10,TimeUnit.SECONDS).build()
+    }
+}

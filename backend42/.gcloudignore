@@ -2,6 +2,10 @@
 !Dockerfile
 !.dockerignore
 !server.mjs
+!asr.mjs
+!compute.mjs
+!package.json
+!package-lock.json
 !ledger.mjs
 !qwen.mjs
 !plan.mjs

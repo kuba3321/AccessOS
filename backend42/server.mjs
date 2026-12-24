@@ -1,3 +1,4 @@
+import { attachAsr } from './asr.mjs'
 import { ledger, storage } from './ledger.mjs'
 import { createHash, timingSafeEqual } from 'node:crypto'
 import { once } from 'node:events'
@@ -31,10 +32,11 @@ export function settings(env) {
       !Number.isSafeInteger(maxSpeechChars) || maxSpeechChars < 0) throw Error('Invalid configuration')
   if(env.K_SERVICE && !env.USAGE_BUCKET)throw Error('Missing accounting')
   const book=env.USAGE_BUCKET && ledger(storage(env.USAGE_BUCKET),{
+    dayAudio:Number(env.DAY_AUDIO_SECONDS),monthAudio:Number(env.MONTH_AUDIO_SECONDS),
     dayTurns:maxTurns, dayChars:maxSpeechChars,
     monthTurns:Number(env.MONTH_TURNS),monthChars:Number(env.MONTH_CHARS)
   })
-  return { ...(book ? {book} : {}), maxTurns, maxSpeechChars, hash, apiKey: env.QWEN_API_KEY,
+  return { ...(book ? {book} : {}), ...(book && env.DAY_AUDIO_SECONDS && env.ELEVENLABS_API_KEY ? {scribeKey:env.ELEVENLABS_API_KEY} : {}), maxTurns, maxSpeechChars, hash, apiKey: env.QWEN_API_KEY,
     voices: maxSpeechChars ? elevenVoices(env) : [] }
 }
 
@@ -49,7 +51,8 @@ function valid(input, route, available) {
   if (route === 'speech') return shape(input, ['text','voice']) && allowed(input.text,450) &&
     input.voice !== 'local' && available.includes(input.voice)
   const validEntry = route === 'plan' ? safePlanHistory : safeHistory
-  return shape(input, ['text','history','voices']) && allowed(input.text,500) &&
+  const resume = route === 'plan' && input?.canResume === true
+  return shape(input, resume ? ['text','history','voices','canResume'] : ['text','history','voices']) && allowed(input.text,500) &&
     Array.isArray(input.history) && input.history.length <= 6 &&
     input.history.every(h => shape(h, ['user','answer']) && allowed(h.user,500) && allowed(h.answer,900) && validEntry(h)) &&
     Array.isArray(input.voices) && input.voices.length <= ids.length &&
@@ -147,7 +150,7 @@ async function eleven(options) {
   return (await import('./eleven.mjs')).eleven(options)
 }
 
-export function makeServer({ hash, apiKey, book, maxTurns, maxSpeechChars, voices, turn = qwen, plan = qwenPlan, speech = eleven,
+export function makeServer({ hash, apiKey, book, scribeKey, maxTurns, maxSpeechChars, voices, turn = qwen, plan = qwenPlan, speech = eleven,
   turnMs = 20_000, speechMs = 30_000, log = entry => console.log(JSON.stringify(entry)) }) {
   const checkOnly = maxTurns === 0
   const available = ['local', ...voices.filter(v => !checkOnly && maxSpeechChars && v !== 'local' && ids.includes(v))]
@@ -155,7 +158,7 @@ export function makeServer({ hash, apiKey, book, maxTurns, maxSpeechChars, voice
   const attempts = []
   let firstRequest=true
   const record = statistics()
-  return createServer({ headersTimeout: 8000, requestTimeout: 10_000 }, async (req, res) => {
+  const server=createServer({ headersTimeout: 8000, requestTimeout: 10_000 }, async (req, res) => {
     const start = performance.now()
     res.setHeader('Cache-Control', 'no-store')
     res.setHeader('X-Content-Type-Options', 'nosniff')
@@ -289,6 +292,21 @@ export function makeServer({ hash, apiKey, book, maxTurns, maxSpeechChars, voice
       }
     }
   })
+  // Only accept Scribe in this revision. A different audio recipient needs new consent.
+  if(book && scribeKey && !checkOnly)attachAsr(server,{
+    scribeKey,log,reserve:book.reserveAudio,
+    async authorize(req){
+      if(authenticated(req,hash))return 'owner'
+      const raw=req.headersDistinct.authorization
+      if(raw?.length!==1 || !/^Bearer [a-zA-Z0-9_-]{43}$/.test(raw[0]))return null
+      const now=Date.now()
+      while(attempts.length && attempts[0]<now-60000)attempts.shift()
+      if(attempts.length>=30)return null
+      attempts.push(now)
+      return await book.authorize(raw[0].slice(7))
+    }
+  })
+  return server
 }
 
 if (import.meta.main) {

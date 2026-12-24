@@ -23,7 +23,7 @@ internal class VoiceShelf(samples: List<String>) {
 }
 
 internal enum class MilaStage(val audio: Boolean = false) {
-    READY, LISTEN(true), THINK, TASK, SPEAK(true), ERROR
+    READY, LISTEN(true), THINK, TASK, SPEAK(true), PAUSED, ERROR
 }
 
 // Local UI captions only. No user text or audio is classified here.
@@ -32,9 +32,10 @@ internal fun milaStage(caption: String) = when {
     caption.startsWith("Analizuję") -> MilaStage.THINK
     caption.startsWith("Sprawdzam") || caption.startsWith("Wykonuję") -> MilaStage.TASK
     caption.startsWith("Odpowiadam") || caption.startsWith("Odczytuję") -> MilaStage.SPEAK
+    caption.startsWith("Wstrzym") || caption.startsWith("Przerwano") -> MilaStage.PAUSED
     caption == "Rozmowa przerwana" || caption.startsWith("Nie udało się") -> MilaStage.ERROR
     else -> MilaStage.READY
 }
 
-internal const val MILA_GUIDE_SUMMARY = "Mów otwiera rozmowę. Po sygnale zapytaj o baterię. " +
-    "STOP na środku kończy rozmowę. Gdy nie ma sieci, wybierz Rozmawiaj bez internetu."
+internal const val MILA_GUIDE_SUMMARY = "Mów otwiera rozmowę. STOP to przycisk Zakończ rozmowę na dole. " +
+    "Możesz też dotknąć środka ekranu. Gdy nie ma sieci, wybierz Rozmawiaj bez internetu."

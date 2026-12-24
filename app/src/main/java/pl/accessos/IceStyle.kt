@@ -21,16 +21,16 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 internal object Ice {
-    const val night = 0xff070e1c.toInt()
-    const val horizon = 0xff14263f.toInt()
-    const val surface = 0xff142237.toInt()
-    const val stroke = 0xff32435e.toInt()
-    const val white = 0xfff4f9ff.toInt()
-    const val quiet = 0xffb4c7d9.toInt()
-    const val frost = 0xff83f4da.toInt()
-    const val ink = 0xff061b25.toInt()
-    const val warm = 0xffffb19f.toInt()
-    const val iris = 0xffc0baff.toInt()
+    const val night = 0xff0d0d0f.toInt()
+    const val horizon = 0xff111114.toInt()
+    const val surface = 0xff19191c.toInt()
+    const val stroke = 0xff36363c.toInt()
+    const val white = 0xfff8f8fa.toInt()
+    const val quiet = 0xffbcbbc2.toInt()
+    const val frost = 0xffefeff2.toInt()
+    const val ink = 0xff0d0d0f.toInt()
+    const val warm = 0xffffb7ae.toInt()
+    const val iris = 0xffd0ced8.toInt()
     val medium: Typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
 }
 
@@ -48,17 +48,12 @@ internal fun Context.milaBackground() = GradientDrawable(
 )
 
 private fun Context.voiceActionBackground(stop: Boolean): Drawable {
-    val tint = if (stop) intArrayOf(0xffffc6aa.toInt(), Ice.warm) else
-        intArrayOf(Ice.frost, 0xff93e5ff.toInt())
-    val fill = GradientDrawable(GradientDrawable.Orientation.TL_BR, tint).apply {
-        cornerRadius = ice(48).toFloat()
-        setStroke(ice(1), 0x55ffffff)
-    }
-    return RippleDrawable(ColorStateList.valueOf(0x44ffffff), fill, surface(Ice.white, 48))
+    val fill = surface(if (stop) Ice.warm else Ice.frost, 24)
+    return RippleDrawable(ColorStateList.valueOf(0x29000000), fill, surface(Ice.white, 24))
 }
 
 internal fun Context.touch(fill: Int = Ice.surface, radius: Int = 16) = RippleDrawable(
-    ColorStateList.valueOf(0x4484f0d8), surface(fill, radius), surface(Ice.white, radius)
+    ColorStateList.valueOf(0x3cffffff), surface(fill, radius), surface(Ice.white, radius)
 )
 
 internal fun Context.type(value: String, size: Int, color: Int = Ice.white, strong: Boolean = false) =

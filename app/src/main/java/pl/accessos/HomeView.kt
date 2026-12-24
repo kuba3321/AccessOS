@@ -200,7 +200,7 @@ class HomeView @JvmOverloads constructor(
         when {
             mobile -> {
                 shortcuts.apply {
-                    background = context.surface(Ice.surface, 26, Ice.stroke)
+                    background = null
                     setPadding(dp(4), dp(4), dp(4), dp(4))
                 }
                 fun rowAction(button: Button, title: Int, icon: Glyph, action: () -> Unit) {
@@ -244,11 +244,11 @@ class HomeView @JvmOverloads constructor(
 
     private fun header() = row().apply {
         setPadding(dp(18), dp(6), dp(8), 0)
-        if (!compact) addView(ImageView(context).apply {
-            setImageDrawable(IceIcon(context, Glyph.MARK, Ice.frost, 29))
+        if (!compact && !mobile) addView(ImageView(context).apply {
+            setImageDrawable(IceIcon(context, Glyph.VOICE, Ice.frost, 25))
             importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
         }, layout(dp(32), dp(48)))
-        addView(text("AccessOS", 20, strong = true).apply {
+        addView(text(if (mobile) "Mila" else "AccessOS", 24, strong = true).apply {
             gravity = Gravity.START or Gravity.CENTER_VERTICAL
             letterSpacing = -.025f
             setPadding(dp(6), 0, 0, 0)
@@ -351,7 +351,7 @@ class HomeView @JvmOverloads constructor(
             setTextColor(Ice.white)
             setPadding(dp(16), dp(10), dp(12), dp(10))
             compoundDrawablePadding = dp(8)
-            background = context.touch(Ice.surface, 17)
+            background = context.touch(0, 17)
             setCompoundDrawablesRelative(null, null, IceIcon(context, Glyph.NEXT, Ice.quiet, 20), null)
             setOnClickListener { if (!previous.active && page == ownerPage) action() }
         }, layout().apply { topMargin = dp(7) })
@@ -371,13 +371,13 @@ class HomeView @JvmOverloads constructor(
         section("Zmień głos")
         note("Jeśli masz dostęp do głosów online, poproś o zmianę głosu na Elarę, Hekate lub Lirę. W ustawieniach możesz posłuchać próbek.")
         section("Zatrzymaj i zacznij od nowa")
-        note("STOP na środku kończy rozmowę. Jeśli stracisz połączenie, wybierz rozmowę bez internetu albo sprawdź połączenie w ustawieniach.")
+        note("Wybierz Zakończ rozmowę na dole lub dotknij środka ekranu. Jeśli stracisz połączenie, wybierz rozmowę bez internetu albo sprawdź połączenie w ustawieniach.")
     }
 
     private fun buildSettings() {
         val lab = !mobile && context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
         val disclosure = "Mila słucha kolejnych pytań do końca rozmowy. Stop natychmiast wyłącza mikrofon. " +
-            "Bez serwera dostępne są podstawowe informacje z telefonu. Przed rozmową online usłyszysz, kto otrzyma tekst." +
+            "Bez serwera dostępne są podstawowe informacje z telefonu. Przed rozmową online usłyszysz, kto otrzyma głos i tekst." +
             if (lab) " W trybie testowym po sparowaniu tekst i etykiety z Pracowni mogą trafić na komputer." else ""
         section("Rozmowa")
         live.apply {

@@ -61,3 +61,16 @@ test('a clock moving backwards cannot reopen yesterday or the previous month',as
  t+=2000
  assert.equal(await a.reserve('owner','turn',0),false)
 })
+test('ASR reservations are durable, separate from turns and bounded across devices',async()=>{
+ const store=memory()
+ const fresh=()=>ledger(store,{...caps,dayAudio:20,monthAudio:25},()=>now)
+ const phone=await fresh().exchange(await fresh().invite())
+ const device=await fresh().authorize(phone)
+ assert.ok(await fresh().reserveAudio(device,10))
+ assert.ok(await fresh().reserveAudio('owner',10))
+ assert.equal(await fresh().reserveAudio('owner',10),false)
+ assert.equal(await fresh().reserveAudio('owner',-1),false)
+ assert.equal((await store.read()).value.day.turns,0)
+ assert.equal((await store.read()).value.day.audioSeconds,20)
+ assert.equal(await ledger(store,caps,()=>now).reserveAudio('owner',10),false)
+})

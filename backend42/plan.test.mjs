@@ -73,7 +73,7 @@ test('one v2 request preserves references and corrections, joins calls and emits
   assert.ok(previous.id && body.messages[3].tool_call_id === previous.id)
   assert.doesNotMatch(opts.body, /\[plan:/)
   const tools = Object.fromEntries(body.tools.map(t => [t.function.name, t.function.parameters]))
-  assert.deepEqual(Object.keys(tools).sort(), ['choose_voice', 'end_conversation', 'give_advice', 'read_phone', 'refuse'])
+  assert.deepEqual(Object.keys(tools).sort(), ['calculate', 'choose_voice', 'end_conversation', 'give_advice', 'read_phone', 'refuse', 'shift_clock', 'shift_date'])
   assert.equal(tools.give_advice.additionalProperties, false)
   assert.deepEqual(tools.give_advice.required, ['instructions'])
   assert.equal(tools.give_advice.properties.instructions.maxItems, 4)
@@ -566,4 +566,76 @@ test('the generation contract separates general requirements from private setup'
   const advice = tools.find(t=>t.function.name==='give_advice').function
   assert.match(advice.description,/ostatnim elementem/)
   assert.match(advice.description,/SYSTEM_PROMPT/)
+})
+test('deterministic tools speak only the computed result and preserve safe history', async t => {
+  const cases=[
+    ['calculate',{expression:'50-47.80',unit:'PLN'},'Wynik to dwa złote i dwadzieścia groszy.'],
+    ['calculate',{expression:'(2+7)*3',unit:'number'},'Wynik to dwadzieścia siedem.'],
+    ['shift_clock',{start:'18:00', minutes:15},'Po przeliczeniu czasu wychodzi osiemnasta piętnaście.'],
+    ['shift_date',{start:'2028-02-28',days:1},'Po przeliczeniu daty wychodzi wtorek, dwudziesty dziewiąty lutego dwa tysiące dwudziestego ósmego roku.']
+  ]
+  const {post,calls}=await local(t,()=>{const [name,args]=cases[calls.length-1];return tool(name,JSON.stringify(args))+finish})
+  const history=[]
+  for(const [, ,text] of cases){
+    const user='Oblicz ten wynik.'
+    const reply=await post({...input,text:user,history})
+    assert.deepEqual(await frames(reply),[{type:'say',text},{type:'done'}])
+    history.push({user,answer:text})
+  }
+  const {safePlanHistory}=await import('./plan.mjs')
+  assert.ok(history.every(safePlanHistory))
+})
+test('invalid arguments cannot become a spoken answer',async t=>{
+  const cases=[['calculate','{"expression":"4/0","unit":"number"}'],
+    ['calculate','{"expression":"1","expression":"2","unit":"number"}'],
+    ['calculate','{"expression":"1","unit":"SMS"}'],
+    ['calculate','{"expression":"1","unit":"number","say":"done"}'],
+    ['shift_date','{"start":"2027-02-29","days":1}'],
+    ['shift_clock','{"start":"24:00","minutes":1}']]
+  const {post,calls}=await local(t,()=>tool(...cases[calls.length-1])+finish)
+  for(const _ of cases)assert.deepEqual(await frames(await post()),[{type:'refuse'},{type:'done'}])
+})
+test('resume_reading requires local capability and an empty tool call, with no bookmark text', async () => {
+  const calls=[]
+  const run = (canResume, args='{}')=>Array.fromAsync(qwenPlan({
+    input:{...input,canResume,text:'Czytaj dalej proszę.'},
+    apiKey:'fixture',signal:AbortSignal.timeout(2000),onUsage(){},
+    fetchImpl:async (_,params)=>{
+      calls.push(JSON.parse(params.body))
+      return stream(tool('resume_reading',args)+finish)
+    }
+  }))
+  for(const flag of [undefined,false,1,'true',null]){
+    await assert.rejects(run(flag))
+    assert.ok(!calls.at(-1).tools.some(t=>t.function.name==='resume_reading'))
+    assert.deepEqual(calls.at(-1),calls[0])
+  }
+  assert.deepEqual(await run(true),[{type:'resume'}])
+  const enabled=calls.at(-1)
+  const resume=enabled.tools.find(t=>t.function.name==='resume_reading')
+  assert.deepEqual(resume.function.parameters,{type:'object',additionalProperties:false,properties:{},required:[]})
+  assert.deepEqual({...enabled,tools:enabled.tools.filter(t=>t!==resume)},calls[0])
+  for(const invalid of ['{"text":"Dokończ."}','null','[]',''])await assert.rejects(run(true,invalid))
+  const {safePlanHistory}=await import('./plan.mjs')
+  assert.equal(safePlanHistory({answer:'resume_reading().'}),false)
+})
+test('voice identity and microphone permissions need validated actions or Android readings',async t=>{
+  const claims=['Mówię już głosem Liry.', 'Od teraz rozmawiam głosem Hekate.',
+    'Twój aktywny głos to Justyna.', 'Mój głos to Lira.', 'Teraz mówi Hekate.',
+    'Nie mam już dostępu do mikrofonu.', 'Mam zgodę na korzystanie z mikrofonu.',
+    'Nie, nie mam uprawnień do nagrywania dźwięku.', 'Mila ma dostęp do mikrofonu.']
+  const {post,calls}=await local(t,()=>answer(claims[calls.length-1]))
+  for(const claim of claims)assert.deepEqual(await frames(await post()),[{type:'refuse'},{type:'done'}],claim)
+})
+test('general voice settings and microphone setup stay available',async t=>{
+  const advice=['Wybierz głos z listy.', 'Sprawdź dostęp do mikrofonu w ustawieniach aplikacji.',
+    'Mikrofon wymaga zgody użytkownika.', 'Nie mam dostępu do konta bankowego.']
+  const {post,calls}=await local(t,()=>answer(advice[calls.length-1]))
+  for(const text of advice)assert.deepEqual(await frames(await post()),[{type:'say',text},{type:'done'}],text)
+})
+
+test('only an advertised in-session bookmark permits resume through HTTP', async t=>{
+  const {post}=await local(t,tool('resume_reading','{}')+finish)
+  assert.deepEqual(await frames(await post({...input,canResume:true})),[{type:'resume'},{type:'done'}])
+  assert.equal((await post({...input,canResume:'yes'})).status,400)
 })
