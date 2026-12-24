@@ -8,7 +8,7 @@ from Permission043 import click
 def run():
     stub, headers = qa.check_device(pkg)
     assert not qa.adb("reverse", "--list").strip()
-    assert "versionName=0.4.4" in shell("dumpsys", "package", pkg)
+    assert any("versionName="+x in shell("dumpsys","package",pkg) for x in ("0.4.4","0.4.5"))
     baseline = shell("dumpsys", "battery")
     assert "AC powered: true" in baseline and "UPDATES STOPPED" not in baseline
     folder = qa.local / ("phone44-" + str(time.time_ns()))

@@ -32,11 +32,70 @@ async function server(t, options = {}) {
   await once(gateway, 'listening')
   t.after(() => { gateway.closeAllConnections(); gateway.close() })
   const post = (body, route = '/turn', init = {}) =>
-    fetch('http://127.0.0.1:' + gateway.address().port + '/v1' + route, {
+    fetch('http://127.0.0.1:' + gateway.address().port + (route.startsWith('/v2/') ? '' : '/v1') + route, {
       method: 'POST', headers, body: JSON.stringify(body), ...init
     })
   return { post, log, gateway }
 }
+
+test('v2 requires auth and respects check-only mode even before parsing', async t => {
+  const { post, log } = await server(t, { maxTurns: 0 })
+  assert.equal((await post(turn, '/v2/turn', { headers: {} })).status, 401)
+  assert.equal((await post(null, '/v2/turn')).status, 403)
+  assert.equal((await post(turn, '/v2/turn')).status, 403)
+  assert.equal((await post(speech, '/v2/speech')).status, 404)
+  assert.deepEqual(log, [])
+})
+
+test('v2 validates context, shares the v1 budget, keeps its own samples and never logs questions or plans', async t => {
+  const received = []
+  async function* plan({ input }) {
+    received.push(input)
+    yield { type: 'plan', steps: 'first.battery,now.battery' }
+  }
+  const { post, log } = await server(t, { maxTurns: 2, plan })
+  const user = 'Czy zostało coś w akumulatorze?'
+  const marker = '[plan:now.battery,now.charging]'
+  const request = answer => ({ ...turn, history: [{ user, answer }] })
+  for (const bad of [null, { ...turn, text: '' }, { ...turn, fact: '50%' }, { ...turn, voices: ['iga'] },
+    ...['[plan:]', '[plan:last.fake]', '[plan:now.wifi,now.wifi]', '[plan:now.time] 13:15', '[battery]',
+      'Bateria ma 50 procent.', 'Internet działa.', 'Mila działa lokalnie.', 'Jest dwunasta.'].map(request)]) {
+    assert.equal((await post(bad, '/v2/turn')).status, 400, JSON.stringify(bad))
+  }
+  assert.equal((await post(request(marker))).status, 400)
+  assert.deepEqual(received, [])
+  assert.equal((await post(turn)).status, 200)
+  const result = await post(request(marker), '/v2/turn')
+  assert.equal(result.status, 200)
+  assert.deepEqual(await frames(result), [{ type: 'plan', steps: 'first.battery,now.battery' }, { type: 'done' }])
+  assert.deepEqual(received, [{ ...request(marker), voices: ['local', 'ola'] }])
+  assert.equal((await post(turn)).status, 429)
+  assert.equal((await post(turn, '/v2/turn')).status, 429)
+  assert.deepEqual(log.map(item => item.samples), [1, 1])
+  assert.doesNotMatch(JSON.stringify(log), /ola|Syntetyczna|fixture|battery|akumulator/)
+})
+
+test('v2 disconnect aborts waiting provider and excludes concurrent v1 calls', { timeout: 5000 }, async t => {
+  const started = Promise.withResolvers()
+  const logged = Promise.withResolvers()
+  const controller = new AbortController()
+  const { post } = await server(t, { maxTurns: 2, log: logged.resolve,
+    plan: async function* ({ signal }) {
+      started.resolve()
+      await once(signal, 'abort')
+      yield { type: 'plan', steps: 'now.battery' }
+    } })
+  const pending = post(turn, '/v2/turn', { signal: controller.signal })
+  await Promise.race([started.promise, pending.then(result => assert.fail('Unexpected ' + result.status))])
+  assert.equal((await post(turn)).status, 429)
+  controller.abort()
+  await assert.rejects(pending, { name: 'AbortError' })
+  const stats = await logged.promise
+  assert.equal(stats.outcome, 'cancel')
+  assert.equal(stats.firstMs, undefined)
+  assert.equal((await post(turn)).status, 200)
+  assert.equal((await post(turn)).status, 429)
+})
 
 test('live configuration requires explicit Qwen scope, key, non-test token hash and finite allowances', () => {
   for (const [k,v] of [

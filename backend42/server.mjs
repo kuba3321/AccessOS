@@ -3,6 +3,7 @@ import { once } from 'node:events'
 import { createServer } from 'node:http'
 import { elevenVoices, speechText } from './eleven.mjs'
 import { qwen, safeHistory } from './qwen.mjs'
+import { qwenPlan, safePlanHistory } from './plan.mjs'
 
 const ids = ['local', 'ada', 'ewa', 'iga', 'ola', 'zosia']
 const sha256 = s => createHash('sha256').update(s).digest()
@@ -41,9 +42,10 @@ function authenticated(req, hash) {
 function valid(input, route, available) {
   if (route === 'speech') return shape(input, ['text','voice']) && allowed(input.text,450) &&
     input.voice !== 'local' && available.includes(input.voice)
+  const validEntry = route === 'plan' ? safePlanHistory : safeHistory
   return shape(input, ['text','history','voices']) && allowed(input.text,500) &&
     Array.isArray(input.history) && input.history.length <= 6 &&
-    input.history.every(h => shape(h, ['user','answer']) && allowed(h.user,500) && allowed(h.answer,900) && safeHistory(h)) &&
+    input.history.every(h => shape(h, ['user','answer']) && allowed(h.user,500) && allowed(h.answer,900) && validEntry(h)) &&
     Array.isArray(input.voices) && input.voices.length <= ids.length &&
     input.voices.every(v => ids.includes(v)) && new Set(input.voices).size === input.voices.length &&
     input.voices.some(v => available.includes(v))
@@ -70,7 +72,7 @@ async function parseBody(req) {
 
 // Time from request arrival to first response packet for successfully completed streams.
 export function statistics() {
-  const window = { turn: [], speech: [] }
+  const window = { turn: [], plan: [], speech: [] }
   return (route, outcome, ms) => {
     const samples = window[route]
     if (outcome === 'ok' && Number.isFinite(ms)) {
@@ -139,7 +141,7 @@ async function eleven(options) {
   return (await import('./eleven.mjs')).eleven(options)
 }
 
-export function makeServer({ hash, apiKey, maxTurns, maxSpeechChars, voices, turn = qwen, speech = eleven,
+export function makeServer({ hash, apiKey, maxTurns, maxSpeechChars, voices, turn = qwen, plan = qwenPlan, speech = eleven,
   turnMs = 20_000, speechMs = 30_000, log = entry => console.log(JSON.stringify(entry)) }) {
   const checkOnly = maxTurns === 0
   const available = ['local', ...voices.filter(v => !checkOnly && maxSpeechChars && v !== 'local' && ids.includes(v))]
@@ -161,10 +163,11 @@ export function makeServer({ hash, apiKey, maxTurns, maxSpeechChars, voices, tur
       res.writeHead(200, { 'Content-Type': 'application/json' })
       return res.end(JSON.stringify({ voices: available }))
     }
-    if (req.method !== 'POST' || !['/v1/turn','/v1/speech'].includes(req.url)) return fail(404)
+    if (req.method !== 'POST' || !['/v1/turn','/v2/turn','/v1/speech'].includes(req.url)) return fail(404)
     if (checkOnly) return fail(403)
-    const route = req.url.slice(4)
-    const isTurn = route === 'turn'
+    const route = req.url === '/v2/turn' ? 'plan' : req.url.slice(4)
+    const isTurn = route !== 'speech'
+    const budget = isTurn ? 'turn' : 'speech'
     const controller = new AbortController()
     const { signal } = controller
     let acquired = false, firstMs, outcome = 'error'
@@ -196,13 +199,13 @@ export function makeServer({ hash, apiKey, maxTurns, maxSpeechChars, voices, tur
         input.text = speechText(input.text)
         if (!allowed(input.text, 450)) return fail(400)
       }
-      if (!slots.take(route, input.text.length)) return fail(429)
+      if (!slots.take(budget, input.text.length)) return fail(429)
       acquired = true
       if (isTurn) {
         input.voices = input.voices.filter(v => available.includes(v))
-        await sendTurn(turn, { input, signal, apiKey,
+        await sendTurn(route === 'plan' ? plan : turn, { input, signal, apiKey,
           onRefusal: category => {
-            if (['source', 'claim', 'end', 'model'].includes(category)) info.refusal = category
+            if (['source', 'claim', 'end', 'model', 'format'].includes(category)) info.refusal = category
           },
           onUsage: ({ usd, input, output }) => Object.assign(info, { usd, input, output })
         }, send)
@@ -221,7 +224,7 @@ export function makeServer({ hash, apiKey, maxTurns, maxSpeechChars, voices, tur
     } finally {
       clearTimeout(deadline)
       if (acquired) {
-        slots.release(route)
+        slots.release(budget)
         log({ route, outcome, firstMs, elapsedMs: Math.round(performance.now() - start),
           ...record(route, outcome, firstMs), ...info })
       }

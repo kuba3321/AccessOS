@@ -8,6 +8,114 @@ import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
 class MilaVoiceTest {
+    @Test fun failedPreviewSignalsOnlyInForeground() {
+        assertNull(previewFailureFeedback(36, false))
+        assertEquals(android.view.HapticFeedbackConstants.REJECT, previewFailureFeedback(30, true))
+        assertEquals(android.view.HapticFeedbackConstants.LONG_PRESS, previewFailureFeedback(28, true))
+    }
+    @Test fun allFifteenNamesIdentifyTheirOriginalRecordingAndNeverBecomeServiceVoices() {
+        val auditions = MilaAuditions({ listOf("1.pcm", "2.pcm", "3.pcm") }, { null }, { _, _ -> error("Bez zapisu") })
+        val ids = listOf("ada", "ewa", "iga", "ola", "zosia")
+        val expected = "Luna Selena Elara Diana Kalisto Hekate Lira Wega Astra Leda Miranda Rea Talasa Dione Asteria".split(" ")
+        val actual = ids.flatMap { id -> auditions.variants(id).map { auditions.name(id, it) } }
+        assertEquals(expected, actual)
+        assertEquals(15, actual.toSet().size)
+        assertEquals(listOf("local"), MilaVoiceCatalog(actual.toSet(), actual.toSet()).available)
+        assertEquals("Justyna", MilaVoices.name("local"))
+        assertEquals("Ada", MilaVoices.name("ada"))
+        assertTrue(expected.all { it in auditions.summary() })
+    }
+
+    @Test fun restoredNumbersAreSpokenByNameAndTheNextSampleHasItsOwnSaveAction() {
+        val prefs = mutableMapOf("ada" to 1, "zosia" to 3)
+        val auditions = MilaAuditions({ listOf("1.pcm", "2.pcm", "3.pcm") },
+            { prefs[it] }, { id, n -> if (n == null) prefs.remove(id) else prefs[id] = n })
+        assertEquals("Cofnij wybór głosu Luna", auditions.action("ada", null))
+        assertEquals("Zapamiętaj głos Selena", auditions.action("ada", 2))
+        assertTrue(auditions.summary().contains("Luna"))
+        assertTrue(auditions.summary().contains("Asteria"))
+        assertTrue(auditions.toggle("ada", 2))
+        assertEquals(mapOf("ada" to 2, "zosia" to 3), prefs)
+        assertFalse(auditions.summary().contains("Luna"))
+        assertTrue(auditions.summary().contains("Selena"))
+        assertEquals("Cofnij wybór głosu Selena", auditions.action("ada", null))
+    }
+
+    @Test fun offlineFavoritesSurviveRestartAndDoNotEnableAnExternalConversation() {
+        val saved = mutableMapOf<String, Int>()
+        fun open() = MilaAuditions({ listOf("1.pcm", "2.pcm", "3.pcm") },
+            { saved[it] }, { id, number -> if (number == null) saved.remove(id) else saved[id] = number })
+        val first = open()
+        for (profile in listOf("ada", "ewa", "iga", "ola", "zosia")) {
+            assertEquals(listOf(1, 2, 3), first.variants(profile))
+            assertNull(first.favorite(profile))
+            assertTrue(first.toggle(profile, 2))
+        }
+        val again = open()
+        assertEquals(2, again.favorite("ewa"))
+        assertTrue(again.toggle("ewa", 3))
+        assertEquals(3, open().favorite("ewa"))
+        assertTrue(again.toggle("ewa", 3))
+        assertNull(open().favorite("ewa"))
+        assertEquals(2, open().favorite("iga"))
+        assertEquals(listOf("local"), MilaVoiceCatalog(emptySet(), saved.keys).available)
+    }
+
+    @Test fun noFavoriteIsSubstitutedWhenTheOriginalSampleDisappears() {
+        val stored = mutableMapOf("ada" to 3, "iga" to 30)
+        val auditions = MilaAuditions({ listOf("1.pcm", "03.pcm", "4.pcm", "preview.pcm") },
+            { stored[it] }, { _, _ -> error("Nie zmieniaj wyboru") })
+        assertEquals(listOf(1), auditions.variants("ada"))
+        assertTrue(auditions.variants("../ola").isEmpty())
+        assertEquals(3, auditions.favorite("ada"))
+        assertNull(auditions.favorite("iga"))
+        assertFalse(auditions.toggle("local", 1))
+        assertFalse(auditions.toggle("ada", 2))
+        assertFalse(auditions.toggle("ada", 5))
+    }
+
+    @Test fun comparisonReadsOnlyNumberedSamplesAndCannotLoadCuesOrEmptyFiles() {
+        val pcm = ByteArray(640000) { 35 }
+        val opened = mutableListOf<String>()
+        val assets = { path: String -> opened.add(path); pcm.inputStream() }
+        assertNull(MilaVoices.readVariant("ada", 0, assets))
+        assertNull(MilaVoices.readVariant("../ada", 1, assets))
+        assertNull(MilaVoices.readVariant("local", 2, assets))
+        assertNull(MilaVoices.read("ada", "3", assets))
+        assertArrayEquals(pcm, MilaVoices.readVariant("ada", 3, assets))
+        assertEquals(listOf("mila45/ada/3.pcm"), opened)
+        assertNull(MilaVoices.readVariant("ewa", 2) { ByteArray(48000).inputStream() })
+        assertNull(MilaVoices.readVariant("iga", 3) { throw java.io.IOException() })
+    }
+
+    @Test fun anExistingPreferenceCanStillBeRemovedWithoutTheAssets() {
+        var stored: Int? = 2
+        val auditions = MilaAuditions({ emptyList() }, { stored }, { _, number -> stored = number })
+        assertTrue(auditions.toggle("ewa", 2))
+        assertNull(stored)
+        assertFalse(auditions.toggle("ewa", 2))
+    }
+
+    @Test fun stoppingTheNextIntroductionKeepsUndoForTheSavedSample() {
+        var stored: Int? = 1
+        val auditions = MilaAuditions({ listOf("1.pcm", "2.pcm") }, { stored }, { _, n -> stored = n })
+        assertEquals(2, auditions.candidate("ada", heard = 2))
+        // A new announcement starts. STOP drops the callback that would mark Ada 2 as heard.
+        val undo = auditions.candidate("ada", heard = null)
+        assertEquals(1, undo)
+        assertTrue(auditions.toggle("ada", requireNotNull(undo)))
+        assertNull(stored)
+        assertNull(auditions.candidate("ada", heard = null))
+    }
+
+    @Test fun pendingRecheckImmediatelyDisablesPreviouslyConfirmedVoices() {
+        val map = MilaVoiceMap()
+        map.update(listOf("ada"))
+        map.update(null)
+        assertTrue(map.catalog(setOf("ada")).unconfirmed)
+        assertEquals(listOf("local"), map.catalog(setOf("ada")).available)
+    }
+
     @Test fun afterRestartKeepTheChoiceAndUpdateOnlyWhenTheServerConfirmsTheVoice() {
         val saved = MilaVoices.saved("ada")
         val map = MilaVoiceMap()

@@ -25,10 +25,34 @@ async function* synthetic({ input, signal }) {
   }
 }
 
+const question = 'Pytasz o internet czy o Bluetooth?'
+const plans = new Map([
+  ['ile mam baterii i czy się ładuje', 'now.battery,now.charging'],
+  ['a czy się ładuje', 'now.charging'],
+  ['czy ładowarka działa', 'now.supply'],
+  ['czy mam włączone wifi', 'now.wifi'],
+  ['jednak tylko godzina', 'now.time']
+])
+
+async function* syntheticPlan(options) {
+  const { text, history } = options.input
+  const q = text.toLowerCase().trim().replace(/[.?!]+$/, '').replaceAll('wi-fi', 'wifi')
+  const answer = history.at(-1)?.answer
+  if (plans.has(q)) yield { type: 'plan', steps: plans.get(q) }
+  else if (q === 'a ile było na początku' && answer?.startsWith('[plan:now.battery')) {
+    yield { type: 'plan', steps: 'first.battery' }
+  } else if (q === 'jak z połączeniem') yield { type: 'say', text: question }
+  else if (q === 'o internet' && answer === question) yield { type: 'plan', steps: 'now.internet' }
+  else if (q === 'wyłącz wifi') yield { type: 'refuse' }
+  else for await (const event of synthetic(options)) {
+    yield event.type === 'read' ? { type: 'plan', steps: 'now.' + event.field } : event
+  }
+}
+
 export function stub(port) {
   const server = makeServer({
     hash: createHash('sha256').update('A'.repeat(43)).digest(), maxTurns: 100, maxSpeechChars: 0,
-    voices: [], turn: synthetic, speech: () => { throw Error() }, log: () => {}
+    voices: [], turn: synthetic, plan: syntheticPlan, speech: () => { throw Error() }, log: () => {}
   })
   return server.listen(port, '127.0.0.1')
 }

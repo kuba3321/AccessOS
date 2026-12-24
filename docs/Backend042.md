@@ -1,5 +1,7 @@
 # AccessOS 0.4.4 • serwer rozmowy bez komputera
 
+> Archiwalna ścieżka v1. Od 0.4.5 obowiązuje [kontrakt v2](Cloud045.md). Pakiet wdrożeniowy zawiera sześć plików, w tym plan.mjs. W rozmowie online także diagnostyka wymaga modelu.
+
 ## Powiązanie prywatnego pilota
 
 Bez parametru `MilaOrigin` [skrypt pilota](../tools/PrivatePilot.ps1) tworzy prywatny APK do pracy lokalnej. Po wdrożeniu kontrolnym sprawdź przydzielony adres HTTPS w Cloud Run. Zbuduj aktualizację za pomocą tego skryptu z parametrem `-MilaOrigin` równym dokładnemu adresowi usługi w domenie run.app, bez ścieżki i ukośnika na końcu. Ten adres jest publiczny. Nie przekazuj w parametrze tokenów, kodu ani kluczy. Dla tej samej instalacji zachowaj podpis. Inny host, przekierowanie lub błąd kodu nie mogą spowodować zapisu profilu. Wersja QA dopuszcza wyłącznie transport podany przez test. Przed pierwszym rzeczywistym zapytaniem oceń koszt, zakres zgody i sposób wyłączenia dostępu.

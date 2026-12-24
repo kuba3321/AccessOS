@@ -12,12 +12,14 @@ import org.junit.runner.JUnitCore
 class PilotChecks : Instrumentation() {
     private lateinit var suites: List<String>
     private var mobile = false
+    private var cloud045 = false
     private var inputDiagnostics = false
     private var stopMatrix = false
     private var screenLab: String? = null
 
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
+        cloud045 = arguments?.getString("cloud045") == "yes"
         mobile = arguments?.getString("mobile") == "yes"
         inputDiagnostics = arguments?.getString("inputDiagnostics") == "yes"
         stopMatrix = arguments?.getString("stopMatrix") == "yes"
@@ -29,6 +31,10 @@ class PilotChecks : Instrumentation() {
     override fun onStart() {
         val report = Bundle()
         val ok = runCatching {
+            if (cloud045) {
+                check(runCatching { CloudChecks045.run(this,report) }.isSuccess) { "Cloud QA failed" }
+                return@runCatching
+            }
             if (stopMatrix) {
                 StopChecks.run(this, report)
                 report.putString("matrix","PASS")

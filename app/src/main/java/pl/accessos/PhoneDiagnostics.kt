@@ -29,25 +29,30 @@ internal interface DiagnosticSource {
 internal class PhoneDiagnostics(private val source: DiagnosticSource) {
     constructor(context: Context) : this(DeviceTools(context))
 
-    fun spoken(field: String): String = when (field) {
-        "supply" -> report { supply(source.powerSupply()) }
-        "saver" -> report {
+    fun spoken(field: String): String {
+        require(field in diagnosticNames)
+        return report { measured(field) }
+    }
+
+    fun measured(field: String): String = when (field) {
+        "supply" -> supply(source.powerSupply())
+        "saver" -> {
             if (source.powerSaving()) "Oszczędzanie energii jest włączone." else "Oszczędzanie energii jest wyłączone."
         }
-        "wifi" -> report { wifi() }
-        "network" -> report { transport(source.activeNetwork()) }
-        "internet" -> report { internet(source.activeNetwork()) }
-        "airplane" -> report {
+        "wifi" -> wifi()
+        "network" -> transport(source.activeNetwork())
+        "internet" -> internet(source.activeNetwork())
+        "airplane" -> {
             if (source.airplaneMode()) "Tryb samolotowy jest włączony." else "Tryb samolotowy jest wyłączony."
         }
-        "ring" -> report { ringer(source.ringVolume()) }
-        "media" -> report {
+        "ring" -> ringer(source.ringVolume())
+        "media" -> {
             val volume = source.mediaVolume()
             val level = scale(volume)
             if (volume.muted || volume.value == 0) "Multimedia są wyciszone. Poziom $level."
             else "Głośność multimediów to $level."
         }
-        "bluetooth" -> report {
+        "bluetooth" -> {
             when (source.adapterState()) {
                 "on" -> "Bluetooth jest włączony."
                 "off" -> "Bluetooth jest wyłączony."
@@ -57,12 +62,12 @@ internal class PhoneDiagnostics(private val source: DiagnosticSource) {
                 else -> error("Unknown adapter state")
             }
         }
-        "outputs" -> report { outputs(source.audioOutputs()) }
-        "microphone" -> report {
+        "outputs" -> outputs(source.audioOutputs())
+        "microphone" -> {
             if (source.microphoneGranted()) "Mam zgodę na korzystanie z mikrofonu."
             else "Nie mam zgody na mikrofon. Możesz ją nadać w uprawnieniach aplikacji."
         }
-        "connection" -> report {
+        "connection" -> {
             when (source.connectionMode()) {
                 ConnectionMode.LOCAL -> "Nie ma zapisanego profilu połączenia. Działam lokalnie."
                 ConnectionMode.CONFIGURED -> "Profil połączenia jest zapisany. Nie sprawdzałam, czy serwer odpowiada."
@@ -74,14 +79,15 @@ internal class PhoneDiagnostics(private val source: DiagnosticSource) {
 
     private inline fun report(read: () -> String): String = try {
         read()
-    } catch (_: DiagnosticChanged) {
-        "Stan telefonu zmienił się podczas odczytu. Zapytaj jeszcze raz."
-    } catch (_: SecurityException) {
-        "Nie mam uprawnień, żeby to sprawdzić."
-    } catch (_: UnsupportedOperationException) {
-        "Ten telefon nie obsługuje tego odczytu."
-    } catch (_: Exception) {
-        "Nie udało mi się tego sprawdzić. Spróbuj ponownie."
+    } catch (e: Exception) {
+        failure(e)
+    }
+
+    fun failure(e: Exception) = when (e) {
+        is DiagnosticChanged -> "Stan telefonu zmienił się podczas odczytu. Zapytaj jeszcze raz."
+        is SecurityException -> "Nie mam uprawnień, żeby to sprawdzić."
+        is UnsupportedOperationException -> "Ten telefon nie obsługuje tego odczytu."
+        else -> "Nie udało mi się tego sprawdzić. Spróbuj ponownie."
     }
 
     private fun supply(power: PowerSupply): String {

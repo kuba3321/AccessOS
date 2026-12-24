@@ -3,9 +3,12 @@ package pl.accessos
 import android.app.Activity
 import android.os.Bundle
 import android.text.InputType
+import android.view.Gravity
 import android.view.View
+import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import android.widget.*
 import kotlin.concurrent.thread
 
@@ -18,29 +21,69 @@ class MilaSetupActivity : Activity() {
     private lateinit var speech: CheckBox
     private lateinit var allow: CheckBox
     private lateinit var checkButton: Button
+    private lateinit var form: LinearLayout
+    private lateinit var disconnect: Button
+    private lateinit var stop: VoiceAction
+    private lateinit var panel: ScrollView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        title = "Połączenie Mili"
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Ice.night)
+            setOnApplyWindowInsetsListener { _, insets ->
+                @Suppress("DEPRECATION")
+                if (android.os.Build.VERSION.SDK_INT >= 30) {
+                    val safe = insets.getInsets(WindowInsets.Type.systemBars() or
+                        WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
+                    setPadding(safe.left, safe.top, safe.right, safe.bottom)
+                } else {
+                    setPadding(insets.systemWindowInsetLeft, insets.systemWindowInsetTop,
+                        insets.systemWindowInsetRight, insets.systemWindowInsetBottom)
+                }
+                insets
+            }
+        }
+        val heading = type(title.toString(), 22, strong = true).apply {
+            id = View.generateViewId()
+            isAccessibilityHeading = true
+            gravity = Gravity.START
+        }
+        stop = VoiceAction(this, true, true).apply {
+            contentDescription = "STOP. Przerwij sprawdzanie połączenia"
+            accessibilityTraversalBefore = heading.id
+            setOnClickListener {
+                if (checking != null) {
+                    cancel()
+                    report(R.string.mila_setup_8)
+                }
+            }
+        }
+        root.addView(LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(ice(6), ice(8), ice(12), ice(8))
+            addView(iconAction(Glyph.BACK, "Wróć do ustawień") { cancel(); finish() })
+            addView(heading, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(stop)
+        }, -1, -2)
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(ice(22), ice(36), ice(22), ice(40))
+            setPadding(ice(20), ice(12), ice(20), ice(32))
         }
-        val panel = ScrollView(this).apply {
-            setBackgroundColor(Ice.night)
-            fitsSystemWindows = true
-            addView(column)
-        }
-        fun label(value: String, size: Float = 17f) = TextView(this).apply {
-            text = value
-            textSize = size
-            setTextColor(Ice.white)
-            setPadding(0, ice(10), 0, ice(12))
-            column.addView(this)
+        form = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        panel = ScrollView(this).apply { addView(column) }
+        root.addView(panel, LinearLayout.LayoutParams(-1, 0, 1f))
+        fun label(value: String, parent: LinearLayout = column) = type(value, 17, Ice.quiet).apply {
+            gravity = Gravity.START
+            setLineSpacing(ice(3).toFloat(), 1f)
+            setPadding(0, ice(12), 0, ice(12))
+            parent.addView(this)
         }
         fun field(title: String, mode: Int) = EditText(this).apply {
             id = View.generateViewId()
-            label(title).labelFor = id
+            label(title, form).labelFor = id
             setSingleLine()
             inputType = InputType.TYPE_CLASS_TEXT or mode or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
             imeOptions = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
@@ -48,8 +91,10 @@ class MilaSetupActivity : Activity() {
             importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
             if (android.os.Build.VERSION.SDK_INT >= 30) importantForContentCapture = View.IMPORTANT_FOR_CONTENT_CAPTURE_NO
             setTextColor(Ice.white)
-            minimumHeight = ice(54)
-            column.addView(this)
+            minimumHeight = ice(56)
+            setPadding(ice(13), ice(10), ice(13), ice(10))
+            background = surface(Ice.surface, 15, Ice.quiet)
+            form.addView(this)
         }
         fun consent(value: String) = CheckBox(this).apply {
             text = value
@@ -58,9 +103,10 @@ class MilaSetupActivity : Activity() {
             minimumHeight = ice(64)
             isSaveEnabled = false
             filterTouchesWhenObscured = true
-            column.addView(this)
+            setPadding(ice(8), ice(14), 0, ice(14))
+            form.addView(this)
         }
-        fun button(value: String, action: () -> Unit) = Button(this).apply {
+        fun button(value: String, parent: LinearLayout = column, action: () -> Unit) = Button(this).apply {
             text = value
             setTextColor(Ice.frost)
             isAllCaps = false
@@ -69,25 +115,36 @@ class MilaSetupActivity : Activity() {
             minimumHeight = ice(56)
             filterTouchesWhenObscured = true
             setOnClickListener { action() }
-            column.addView(this, LinearLayout.LayoutParams(-1,-2).apply { topMargin = ice(10) })
+            parent.addView(this, LinearLayout.LayoutParams(-1,-2).apply { topMargin = ice(10) })
         }
 
-        label("Połączenie Mili", 26f).isAccessibilityHeading = true
-        status = label(if (MilaVault.configured(this)) "Połączenie zapisane. Możesz je odłączyć lub zastąpić."
-            else "Tryb lokalny. Do korzystania z Qwena potrzebny jest własny serwer.").apply {
-            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-        }
         val ready = MilaEndpoint.provisionable
+        val configured = MilaVault.configured(this)
+        status = label(when {
+            ready && configured -> "Połączenie zapisane. Możesz je odłączyć lub zastąpić."
+            configured -> "Na telefonie jest zapisany kod. Możesz go usunąć."
+            else -> "Tryb lokalny. Pytania o telefon działają bez internetu."
+        }).apply {
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+            background = surface(Ice.surface, 20, Ice.stroke)
+            setPadding(ice(18), ice(18), ice(18), ice(18))
+            setTextColor(Ice.frost)
+            typeface = Ice.medium
+        }
         label(if (ready) "Sprawdź adres i wpisz kod wydany dla tego telefonu. Nie wpisuj kluczy Qwen ani ElevenLabs."
             else "To wydanie działa lokalnie. Połączenie wymaga wersji ze sprawdzonym adresem serwera.")
+        column.addView(form, -1, -2)
         address = field("Adres serwera HTTPS", InputType.TYPE_TEXT_VARIATION_URI)
         if (ready) address.setText(BuildConfig.MILA_ORIGIN)
         token = field("Kod telefonu, 43 znaki", InputType.TYPE_TEXT_VARIATION_PASSWORD)
-        allow = consent("Zgadzam się na przekazanie kodu serwerowi oraz na przesyłanie tekstu moich pytań i maksymalnie sześciu poprzednich tur rozmowy przez ten serwer do Qwena przez punkt dostępu w Singapurze. Przetwarzanie może odbywać się także w innych krajach. Nagranie zostaje w telefonie.")
-        speech = consent("Opcjonalnie zezwalam na odczyt głosem ElevenLabs. Tekst odpowiedzi, także wyniki odczytów telefonu, trafi wtedy przez serwer do ElevenLabs.")
-        checkButton = button("Sprawdź połączenie i zapisz", ::connect)
-        cancel()
-        button("Odłącz i usuń kod z telefonu") {
+        allow = consent("Zgadzam się na przekazanie kodu serwerowi oraz na przesyłanie tekstu moich pytań i maksymalnie sześciu poprzednich tur rozmowy, w tym nazw wykonanych odczytów, przez ten serwer do Qwena przez punkt dostępu w Singapurze. Przetwarzanie może odbywać się także w innych krajach. Nagranie zostaje w telefonie.")
+        speech = consent("Opcjonalnie zezwalam na odczyt głosem ElevenLabs. Tekst odpowiedzi modelu, odmów i potwierdzeń zmiany głosu trafi wtedy przez serwer do ElevenLabs. Wyniki odczytów telefonu są wypowiadane lokalnie.")
+        checkButton = button("Sprawdź połączenie i zapisz", form, ::connect).apply {
+            setTextColor(Ice.ink)
+            background = touch(Ice.frost, 18)
+        }
+        disconnect = button("Odłącz i usuń kod z telefonu") {
+            if (checking != null || !MilaVault.configured(this)) return@button
             cancel()
             LiveSetup.closeLive?.invoke()
             val cleared = runCatching { MilaVault.clear(this) }.isSuccess
@@ -96,50 +153,69 @@ class MilaSetupActivity : Activity() {
             allow.isChecked = false
             speech.isChecked = false
             status.text = if (cleared) "Kod usunięty. Unieważnij go też na serwerze." else "Nie udało się potwierdzić usunięcia. Unieważnij kod na serwerze."
-        }
-        button("Wróć do ustawień") { finish() }
-        setContentView(panel)
+            refresh()
+            panel.scrollTo(0, 0)
+        }.apply { setTextColor(Ice.warm) }
+        button("Wróć do ustawień") { cancel(); finish() }
+        cancel()
+        setContentView(root)
+    }
+
+    private fun report(message: Int) {
+        status.setText(message)
+        panel.scrollTo(0, 0)
+    }
+
+    private fun refresh() {
+        val ui = ConnectionPresentation(MilaEndpoint.provisionable, MilaVault.configured(this), checking != null)
+        form.visibility = if (ui.form) View.VISIBLE else View.GONE
+        stop.visibility = if (ui.stop) View.VISIBLE else View.GONE
+        disconnect.visibility = if (ui.disconnect) View.VISIBLE else View.GONE
+        address.isEnabled = false
+        listOf(token, allow, speech, checkButton).forEach { it.isEnabled = ui.enabled }
     }
 
     private fun connect() {
-        if (!MilaEndpoint.provisionable) return
+        if (!MilaEndpoint.provisionable || checking != null) return
         if (!allow.isChecked) {
-            status.setText(R.string.mila_setup_2)
+            report(R.string.mila_setup_2)
             return
         }
         val profile = runCatching {
             MilaProfile(address.text.toString().trim(), token.text.toString().trim(), speech.isChecked)
         }.getOrNull()
         if (profile == null) {
-            status.setText(R.string.mila_setup_3)
+            report(R.string.mila_setup_3)
             return
         }
         cancel()
         val client = MilaClient(profile)
         checking = client
-        listOf(address,token,allow,speech,checkButton).forEach { it.isEnabled = false }
-        status.setText(R.string.mila_setup_4)
+        getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(token.windowToken, 0)
+        refresh()
+        report(R.string.mila_setup_4)
         thread(isDaemon = true) {
             val voices = runCatching { client.voices() }.getOrNull()
             runOnUiThread {
                 if (checking !== client) return@runOnUiThread
                 cancel()
                 if (voices == null) {
-                    status.setText(R.string.mila_setup_5)
+                    report(R.string.mila_setup_5)
                     return@runOnUiThread
                 }
                 if (client.checkOnly) {
-                    status.setText(if (MilaVault.configured(this)) R.string.mila_check_unchanged else R.string.mila_check_empty)
+                    report(if (MilaVault.configured(this)) R.string.mila_check_unchanged else R.string.mila_check_empty)
                     return@runOnUiThread
                 }
                 LiveSetup.closeLive?.invoke()
                 if (runCatching { MilaVault.save(this,profile) }.isFailure) {
-                    status.setText(R.string.mila_setup_6)
+                    report(R.string.mila_setup_6)
                     return@runOnUiThread
                 }
                 MilaVoices.updateServer(this, if (profile.externalVoice) voices else emptyList())
                 if (MilaVoices.selected(this) !in MilaVoices.available(this)) MilaVoices.choose(this,"local")
-                status.setText(R.string.mila_setup_7)
+                refresh()
+                report(R.string.mila_setup_7)
             }
         }
     }
@@ -148,11 +224,10 @@ class MilaSetupActivity : Activity() {
         checking?.stop()
         checking = null
         token.text.clear()
-        address.isEnabled = false
-        listOf(token,allow,speech,checkButton).forEach { it.isEnabled = MilaEndpoint.provisionable }
+        refresh()
     }
     override fun onPause() {
-        if (checking != null) status.setText(R.string.mila_setup_8)
+        if (checking != null) report(R.string.mila_setup_8)
         cancel()
         super.onPause()
     }

@@ -1,6 +1,10 @@
-param([string]$MilaOrigin = '')
+param([string]$MilaOrigin = '', [switch]$VoicePreviews)
 # Run locally as the owner. Never copy the signing material to QA or version control.
 . "$PSScriptRoot\Environment.ps1"
+if ($VoicePreviews) {
+    & python "$root\tools\Voices045.py" install
+    if ($LASTEXITCODE) { throw 'Preview verification failed' }
+}
 $folder = Join-Path $root ".local\private43"
 $vault = Join-Path $folder "signing.dpapi"
 $store = Join-Path $folder "pilot.p12"
@@ -21,7 +25,7 @@ try {
         & keytool.exe -genkeypair -storetype PKCS12 -keystore $store -alias pilot -storepass:env MILA_SIGN_PASSWORD -keyalg RSA -keysize 3072 -dname "CN=AccessOS Private Pilot" -validity 10000
         if ($LASTEXITCODE) { throw 'Signing setup failed' }
     }
-    & .\gradlew.bat --offline --no-daemon --no-configuration-cache --max-workers=3 "-PmilaOrigin=$MilaOrigin" :app:assemblePilot
+    & .\gradlew.bat --offline --no-daemon --no-configuration-cache --max-workers=3 "-PmilaOrigin=$MilaOrigin" "-PvoicePreviews=$($VoicePreviews.IsPresent.ToString().ToLowerInvariant())" :app:assemblePilot
     if ($LASTEXITCODE) { throw 'Build failed' }
 } finally {
     Remove-Item Env:MILA_SIGN_PASSWORD -ErrorAction SilentlyContinue
@@ -30,4 +34,8 @@ try {
 $pilot = "$root\app\build\outputs\apk\pilot\app-pilot.apk"
 & "$env:ANDROID_HOME\build-tools\36.0.0\apksigner.bat" verify --verbose $pilot
 if ($LASTEXITCODE) { throw 'Signature check failed' }
+if ($VoicePreviews) {
+    & python "$root\tools\Voices045.py" verify $pilot
+    if ($LASTEXITCODE) { throw 'Unexpected previews in pilot' }
+}
 Get-FileHash $pilot

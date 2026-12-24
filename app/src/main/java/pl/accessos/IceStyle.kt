@@ -21,14 +21,15 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 internal object Ice {
-    const val night = 0xff0c0f13.toInt()
-    const val surface = 0xff171c22.toInt()
-    const val stroke = 0xff333d47.toInt()
-    const val white = 0xfff1f5fb.toInt()
-    const val quiet = 0xffadb9c6.toInt()
-    const val frost = 0xffa4d8ff.toInt()
-    const val ink = 0xff0a1a28.toInt()
-    const val warm = 0xffffb9ae.toInt()
+    const val night = 0xff08121d.toInt()
+    const val surface = 0xff112333.toInt()
+    const val stroke = 0xff2a4054.toInt()
+    const val white = 0xfff4f9ff.toInt()
+    const val quiet = 0xffb4c7d9.toInt()
+    const val frost = 0xff84f0d8.toInt()
+    const val ink = 0xff061b25.toInt()
+    const val warm = 0xffffb19f.toInt()
+    const val iris = 0xffc0baff.toInt()
     val medium: Typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
 }
 
@@ -41,7 +42,7 @@ internal fun Context.surface(fill: Int, radius: Int, edge: Int? = null) = Gradie
 }
 
 internal fun Context.touch(fill: Int = Ice.surface, radius: Int = 16) = RippleDrawable(
-    ColorStateList.valueOf(0x447cb6dd), surface(fill, radius), surface(Ice.white, radius)
+    ColorStateList.valueOf(0x4484f0d8), surface(fill, radius), surface(Ice.white, radius)
 )
 
 internal fun Context.type(value: String, size: Int, color: Int = Ice.white, strong: Boolean = false) =
@@ -54,7 +55,7 @@ internal fun Context.type(value: String, size: Int, color: Int = Ice.white, stro
         if (strong) typeface = Ice.medium
     }
 
-internal enum class Glyph { MARK, MIC, STOP, SETUP, BACK, NEXT, DOWN, UP, CLOSE, INFO }
+internal enum class Glyph { MARK, MIC, STOP, SETUP, BACK, NEXT, DOWN, UP, CLOSE, INFO, PHONE, VOICE, LOCAL }
 
 // A single optical grid for the wordmark and the controls. Icons never carry
 // a label by themselves; the hosting view supplies text or an accessible name.
@@ -114,6 +115,24 @@ internal class IceIcon(context: Context, private val kind: Glyph, tint: Int, siz
                 canvas.drawPath(path, pen)
             }
             Glyph.CLOSE -> { line(6, 6, 18, 18); line(6, 18, 18, 6) }
+            Glyph.PHONE -> {
+                canvas.drawRoundRect(5f, 2f, 19f, 22f, 3f, 3f, pen)
+                line(10, 18, 14, 18)
+            }
+            Glyph.VOICE -> {
+                line(3, 10, 3, 14)
+                line(7, 6, 7, 18)
+                line(12, 3, 12, 21)
+                line(17, 7, 17, 17)
+                line(21, 10, 21, 14)
+            }
+            Glyph.LOCAL -> {
+                canvas.drawRoundRect(4f, 10f, 20f, 21f, 3f, 3f, pen)
+                canvas.drawArc(7f, 2f, 17f, 14f, 180f, 180f, false, pen)
+                line(7, 8, 7, 10)
+                line(17, 8, 17, 10)
+                line(12, 14, 12, 17)
+            }
             Glyph.INFO -> {
                 canvas.drawCircle(12f, 12f, 9f, pen)
                 line(12, 11, 12, 17)
@@ -140,13 +159,13 @@ internal class VoiceAction(context: Context, private val stop: Boolean, compact:
     var enableAfterMs = 0L
     init {
         val pad = context.ice(if (compact) 12 else 30)
-        val height = context.ice(if (compact) 48 else 68)
+        val height = context.ice(if (compact) 52 else 72)
         isAllCaps = false
         text = if (stop) "STOP" else "Mów"
         contentDescription = if (stop) "Stop. Zatrzymaj" else "Mów. Uruchom mikrofon"
         setTextColor(Ice.ink)
         typeface = Ice.medium
-        textSize = if (compact) 15f else 21f
+        textSize = if (compact) 15f else 23f
         letterSpacing = if (stop) 0.035f else 0f
         setSingleLine()
         setPadding(pad, 0, pad, 0)
@@ -155,13 +174,13 @@ internal class VoiceAction(context: Context, private val stop: Boolean, compact:
         )
         compoundDrawablePadding = context.ice(if (compact) 6 else 10)
         stateListAnimator = null
-        background = context.touch(if (stop) Ice.white else Ice.frost, 48)
+        background = context.touch(if (stop) Ice.warm else Ice.frost, 48)
         isSoundEffectsEnabled = false
         isHapticFeedbackEnabled = false
         minHeight = height
         minimumHeight = height
-        minWidth = 0
-        minimumWidth = 0
+        minWidth = if (compact) context.ice(48) else context.ice(206)
+        minimumWidth = minWidth
     }
 
     override fun performClick(): Boolean {

@@ -1,4 +1,10 @@
-# AccessOS 0.4.4 · Sprawdź telefon
+# AccessOS 0.4.5 · Mila i Qwen
+
+[Obejrzyj rozmowę na tym PC](dowody/0.4.5/Mila.html) · [Odbiór i ograniczenia](dowody/0.4.5/README.md) · [Decyzja o planach](docs/adr/0015-plany-qwen.md) · [Serwer](docs/Cloud045.md) · [15 próbek na tym PC](dowody/0.4.5/Glosy.html) · [Głosy](docs/Voices045.md) · [Interfejs](docs/Design045.md)
+
+W rozmowie online Qwen wybiera narzędzia i kolejność odczytów. Wartości wypowiada telefon. STOP przerywa rozmowę lokalnie. Prawdziwe API sprawdzono na sześciu pytaniach tekstowych podanych do APK testowego, z serwerem na komputerze. Podpisany pilot bez adresu docelowej usługi działa lokalnie i zachowuje **Sprawdź telefon**. Filmy i nagrania na stronie dowodów pozostają na komputerze właściciela.
+
+## AccessOS 0.4.4 · Sprawdź telefon
 
 W prywatnym pilocie wybierz **Sprawdź telefon**, aby usłyszeć odpowiedź bez mikrofonu i internetu. Z włączonym mikrofonem możesz zapytać „Czemu nie mam internetu?”, „Nie słyszę dzwonka” albo „Czy ładowarka działa?”. Naciśnięcie środka ekranu przerywa odtwarzanie. Mila opisuje stan urządzenia. Ustawienia pozostają bez zmian.
 

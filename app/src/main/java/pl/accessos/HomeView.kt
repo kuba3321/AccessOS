@@ -6,8 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
-import android.graphics.Canvas
-import android.graphics.Paint
+import android.animation.ValueAnimator
 import android.os.Build
 import android.os.SystemClock
 import android.text.TextUtils
@@ -19,9 +18,6 @@ import android.view.WindowInsets
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.*
-import kotlin.math.abs
-import kotlin.math.exp
-import kotlin.math.min
 
 class HomeView @JvmOverloads constructor(
     context: Context,
@@ -46,10 +42,6 @@ class HomeView @JvmOverloads constructor(
     private fun layout(w: Int = -1, h: Int = -2, weight: Float = 0f) = LinearLayout.LayoutParams(w, h, weight)
     private fun LinearLayout.gap(height: Int, weight: Float = 0f) =
         addView(Space(context), layout(-1, dp(height), weight))
-    private fun LinearLayout.divider() = addView(View(context).apply {
-        setBackgroundColor(Ice.stroke)
-        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
-    }, layout(-1, 1))
     private fun text(value: String, size: Int, color: Int = Ice.white, strong: Boolean = false) =
         context.type(value, size, color, strong)
 
@@ -69,12 +61,14 @@ class HomeView @JvmOverloads constructor(
     private val options = vertical()
     private var page = Page.HOME
     private var restorePreferences = false
-    private val title = text("", if (lowLandscape) 28 else 35, strong = true).apply {
+    private val title = text("", if (lowLandscape || compact) 28 else 38, strong = true).apply {
         letterSpacing = -0.035f
         isAccessibilityHeading = true
     }
     private val detail = text("", 17, Ice.quiet).apply { setLineSpacing(dp(3).toFloat(), 1f) }
-    private val signature = Signature(context)
+    private val signature = MilaSculpture(context)
+    private val badge = context.modeLabel().apply { id = View.generateViewId() }
+    private val shortcuts = vertical()
     private val talk = VoiceAction(context, false)
     private val stop = VoiceAction(context, true).apply { visibility = GONE }
     private val settings = Button(context)
@@ -134,7 +128,10 @@ class HomeView @JvmOverloads constructor(
         heading.addView(upper, LayoutParams(-1, -2))
         lower.isFillViewport = true
         lower.addView(column, LayoutParams(-1, -2))
-        if (mobile) talk.filterTouchesWhenObscured = true
+        if (mobile) {
+            talk.filterTouchesWhenObscured = true
+            stop.accessibilityTraversalBefore = badge.id
+        }
         talk.setOnClickListener { if (!previous.active) onPress() }
         stop.setOnClickListener { if (previous.active) onPress() }
         home.setPadding(0, dp(4), 0, dp(4))
@@ -167,7 +164,8 @@ class HomeView @JvmOverloads constructor(
             column.setPadding(dp(20), dp(20), dp(20), dp(16))
         }
         upper.gap(0, 1f)
-        upper.addView(signature, if (lowLandscape) layout(dp(135), dp(48)) else layout(dp(196), dp(76)))
+        val artHeight = if (lowLandscape) 56 else ((screenHeight - 560) / 2).coerceIn(60, 156)
+        upper.addView(signature, layout(-1, dp(artHeight)))
         upper.gap(12)
         upper.addView(title, layout())
         upper.gap(10)
@@ -196,38 +194,38 @@ class HomeView @JvmOverloads constructor(
         }, layout())
         column.addView(help, layout())
         column.addView(progress, layout(-1, dp(12)).apply { setMargins(dp(24), 0, dp(24), 0) })
-        example.setPadding(0, dp(5), 0, dp(8))
+        example.setPadding(0, dp(7), 0, dp(8))
         column.addView(example, layout())
         if (lowLandscape) column.gap(4) else column.gap(8, 1f)
         when {
             mobile -> {
-                offline.apply {
-                    setText(R.string.mila_local_action)
-                    isAllCaps = false
-                    setTextColor(Ice.white)
-                    textSize = 17f
-                    background = context.touch()
-                    minimumHeight = dp(52)
-                    filterTouchesWhenObscured = true
-                    setOnClickListener { if (!previous.active) onLocal() }
+                fun rowAction(button: Button, title: Int, icon: Glyph, action: () -> Unit) {
+                    button.apply {
+                        setText(title)
+                        isAllCaps = false
+                        textSize = 17f
+                        typeface = Ice.medium
+                        setTextColor(Ice.white)
+                        minimumHeight = dp(62)
+                        gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                        background = context.touch(Ice.surface, 19)
+                        setPadding(dp(18), dp(12), dp(14), dp(12))
+                        compoundDrawablePadding = dp(14)
+                        setCompoundDrawablesRelative(
+                            IceIcon(context, icon, Ice.frost, 24), null,
+                            IceIcon(context, Glyph.NEXT, Ice.quiet, 19), null)
+                        filterTouchesWhenObscured = true
+                        setOnClickListener { if (!previous.active && page == Page.HOME) action() }
+                    }
+                    shortcuts.addView(button, layout().apply { topMargin = dp(8) })
                 }
-                column.addView(offline,layout())
-                column.gap(8)
-                column.addView(shortcut().apply {
-                    setText(R.string.mila_phone)
-                    filterTouchesWhenObscured = true
-                    setOnClickListener { if (!previous.active) open(Page.PHONE) }
-                },layout())
-                column.gap(8)
-                column.addView(shortcut().apply {
-                    setText(R.string.mila_voices)
-                    setOnClickListener { if (!previous.active) context.startActivity(Intent(context,MilaVoiceActivity::class.java)) }
-                },layout())
-                column.gap(8)
-                column.addView(shortcut().apply {
-                    setText(R.string.mila_settings)
-                    setOnClickListener { if (!previous.active) open(Page.SETUP) }
-                },layout())
+                rowAction(offline, R.string.mila_local_action, Glyph.LOCAL, onLocal)
+                rowAction(shortcut(), R.string.mila_phone, Glyph.PHONE) { open(Page.PHONE) }
+                rowAction(shortcut(), R.string.mila_voices, Glyph.VOICE) {
+                    context.startActivity(Intent(context, MilaVoiceActivity::class.java))
+                }
+                rowAction(shortcut(), R.string.mila_settings, Glyph.SETUP) { open(Page.SETUP) }
+                column.addView(shortcuts, layout())
             }
             source == null -> buildShortcuts(onCommand)
             !source.realtime -> buildDialogue(onCommand, onReset)
@@ -249,7 +247,8 @@ class HomeView @JvmOverloads constructor(
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
         }, layout(0, -2, 1f))
-        addView(text(if (mobile) "Mila Live" else "●  " + (source?.label ?: "Offline"), 13,
+        if (mobile) addView(badge, layout(-2))
+        else addView(text("●  " + (source?.label ?: "Offline"), 13,
             if (source?.isCloud == true) Ice.warm else Ice.frost, true).apply {
             setPadding(dp(4), 0, dp(6), 0)
             maxLines = 2
@@ -305,8 +304,12 @@ class HomeView @JvmOverloads constructor(
             else -> buildDiagnostics()
         }
         pages.scrollTo(0, 0)
-        pages.alpha = .75f
-        pages.animate().alpha(1f).setDuration(150).start()
+        pages.animate().cancel()
+        pages.alpha = 1f
+        if (ValueAnimator.areAnimatorsEnabled()) {
+            pages.alpha = .75f
+            pages.animate().alpha(1f).setDuration(150).start()
+        }
     }
 
     private fun section(name: String) {
@@ -328,7 +331,6 @@ class HomeView @JvmOverloads constructor(
 
     private fun setting(label: String, action: () -> Unit) {
         val ownerPage = page
-        options.divider()
         options.addView(Button(context).apply {
             text = label
             filterTouchesWhenObscured = true
@@ -337,11 +339,12 @@ class HomeView @JvmOverloads constructor(
             isAllCaps = false
             minimumHeight = dp(58)
             setTextColor(Ice.white)
-            setPadding(dp(4), dp(9), dp(4), dp(9))
-            background = context.touch(0, 12)
+            setPadding(dp(16), dp(10), dp(12), dp(10))
+            compoundDrawablePadding = dp(8)
+            background = context.touch(Ice.surface, 17)
             setCompoundDrawablesRelative(null, null, IceIcon(context, Glyph.NEXT, Ice.quiet, 20), null)
             setOnClickListener { if (!previous.active && page == ownerPage) action() }
-        }, layout())
+        }, layout().apply { topMargin = dp(7) })
     }
 
     private fun buildSettings() {
@@ -349,7 +352,7 @@ class HomeView @JvmOverloads constructor(
         val disclosure = "Mila słucha kolejnych pytań do końca rozmowy. Stop natychmiast wyłącza mikrofon. " +
             "Bez serwera dostępne są podstawowe informacje z telefonu. Przed rozmową online usłyszysz, kto otrzyma tekst." +
             if (lab) " W trybie testowym po sparowaniu tekst i etykiety z Pracowni mogą trafić na komputer." else ""
-        options.gap(24)
+        section("Rozmowa")
         live.apply {
             setText(if (mobile) R.string.mila_role else R.string.mila_option)
             textSize = 20f
@@ -357,6 +360,7 @@ class HomeView @JvmOverloads constructor(
             setTextColor(Ice.white)
             isSaveEnabled = false
             minimumHeight = dp(56)
+            switchPadding = dp(10)
             setOnClickListener {
                 if (isChecked) {
                     isChecked = false
@@ -410,6 +414,7 @@ class HomeView @JvmOverloads constructor(
             section("Sposób mówienia")
             buildPreferences(options, true)
         }
+        if (mobile) section("Ćwiczenia")
         if (mobile) setting("Ćwiczenia offline z przykładowym mailem") {
             context.startActivity(Intent(context,PracticeActivity::class.java))
         }
@@ -611,6 +616,13 @@ class HomeView @JvmOverloads constructor(
         progress.visibility = GONE
         if (mobile) {
             val configured = MilaVault.configured(context)
+            badge.showMode(homeMode(configured, localNext, state.active))
+            signature.stage(when (state.phase) {
+                Phase.SPEAKING -> "Odpowiadam"
+                Phase.THINKING -> "Sprawdzam"
+                else -> ""
+            })
+            shortcuts.visibility = if (state.active) GONE else VISIBLE
             val online = !localNext && configured
             val permission = context.checkSelfPermission(RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
             talk.contentDescription = when {
@@ -621,10 +633,10 @@ class HomeView @JvmOverloads constructor(
             offline.visibility = if (configured && !state.active) VISIBLE else GONE
             if (state.phase == Phase.IDLE && !state.settings) {
                 title.setText(R.string.mila_title)
-                detail.setText(R.string.mila_hint)
+                detail.setText(if (online) R.string.mila_online_hint else R.string.mila_hint)
             }
             help.setText(if (state.active) R.string.mila_stop else if (online)
-                R.string.mila_cloud else R.string.mila_offline)
+                R.string.mila_cloud else R.string.mila_example_label)
             example.setText(if (state.active) R.string.mila_empty else R.string.mila_example)
             return
         }
@@ -716,34 +728,6 @@ class HomeView @JvmOverloads constructor(
                     else -> Ice.white
                 })
             }
-        }
-    }
-}
-
-// A fixed, two-peak signature on the landing page. Only the live panel
-// visualises microphone amplitude. Idle artwork never simulates a recording.
-private class Signature(context: Context) : View(context) {
-    private val pen = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Ice.frost }
-    private val envelope = FloatArray(43) { i ->
-        val x = i / 42.0
-        fun peak(mid: Double, width: Double): Double {
-            val t = (x - mid) / width
-            return exp(-t * t)
-        }
-        (0.25 * peak(.215, .065) + .98 * peak(.403, .068) +
-            .67 * peak(.578, .078) + .32 * peak(.745, .052)).toFloat()
-    }
-    init { importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO }
-
-    override fun onDraw(canvas: Canvas) {
-        val step = width / envelope.size.toFloat()
-        val r = step * .26f
-        val mid = height * .5f
-        envelope.forEachIndexed { index, value ->
-            val x = step * (index + .5f)
-            val h = r + value * (mid - r)
-            pen.alpha = (60 + 195 * (1f - abs(index / 21f - 1f))).toInt()
-            canvas.drawRoundRect(x - r, mid - h, x + r, mid + h, r, r, pen)
         }
     }
 }

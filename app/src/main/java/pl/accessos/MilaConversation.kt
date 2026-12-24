@@ -5,6 +5,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import kotlin.concurrent.thread
+import java.util.concurrent.atomic.AtomicBoolean
 
 internal interface MilaEar {
     fun start(onReady: () -> Unit, onPartial: (String) -> Unit, onSpeech: () -> Unit,
@@ -18,6 +19,7 @@ internal class MilaMetrics {
     var interrupted = 0
     var failures = 0
     var lastStartMs = -1L
+    var lastDecisionMs = -1L
 }
 
 // null means there was no prerecorded clip. A failed clip can mean route loss.
@@ -61,7 +63,10 @@ internal class MilaConversation(
     private val microphone: MilaEar = MilaListen(context),
     private val client: (MilaProfile) -> MilaClient = { MilaClient(it) }
 ) {
-    private val session = MilaSession()
+    private val session = MilaSession(online = profile != null)
+    private val memory = MilaMemory()
+    private var candidate: MilaReading? = null
+    private var lookup: AtomicBoolean? = null
     private val handler = Handler(Looper.getMainLooper())
     private val voice = (context.applicationContext as AccessApp).liveVoice
     private val queue = ArrayDeque<String>()
@@ -188,15 +193,14 @@ internal class MilaConversation(
         localResult = false
         time = SystemClock.elapsedRealtime()
         metrics.lastStartMs = -1
-        state("Sprawdzam")
+        metrics.lastDecisionMs = -1
+        state(if (profile == null) "Sprawdzam" else "Analizuję")
         voices = if (profile?.externalVoice == true) MilaVoices.available(context) else listOf("local")
         listen() // Keep capturing while the model and player are busy.
         if (!session.current(id)) return
-        val choice = MilaSession.voiceRequest(text)
-        // The narrow diagnostic path works even with an unreachable server.
-        val diagnostic = DiagnosticLanguage.field(text)
-        if (choice != null || profile == null || diagnostic != null || DiagnosticLanguage.clarify(text) != null) {
-            val field = diagnostic ?: MilaLanguage.offline(text)
+        if (profile == null) {
+            val choice = MilaSession.voiceRequest(text)
+            val field = DiagnosticLanguage.field(text) ?: MilaLanguage.offline(text)
             val action = when {
                 choice in voices -> MilaFrame("voice",checkNotNull(choice))
                 field != null -> MilaFrame("read",field)
@@ -217,7 +221,7 @@ internal class MilaConversation(
         }, 2_000)
         thread(name = "Mila-turn", isDaemon = true) {
             try {
-                call.turn(text, history, options) { frame -> handler.post { accept(id,frame) } }
+                call.plan(text, history, options) { frame -> handler.post { accept(id,frame) } }
             } catch (problem: Exception) {
                 handler.post {
                     if (!session.current(id)) return@post
@@ -233,6 +237,7 @@ internal class MilaConversation(
         try {
             session.event(id,frame,voices)?.let { queue.addLast(it) }
             if (frame.type == "done") {
+                metrics.lastDecisionMs = SystemClock.elapsedRealtime() - time
                 complete = true
                 request = null
                 val command = session.command(id)
@@ -241,31 +246,8 @@ internal class MilaConversation(
                         pendingVoice = command.value
                         queue.addLast("Teraz mówi " + MilaVoices.name(command.value) + ".")
                     }
-                    "read" -> {
-                        val field = command.value
-                        if (field in diagnosticNames) {
-                            localResult = true
-                            // System service lookups must not block a touch on STOP.
-                            complete = false
-                            var pending = true
-                            fun deliver(result: String) {
-                                if (!pending || !session.current(id)) return
-                                pending = false
-                                queue.addLast(result)
-                                if (waiting && !started) stopSound()
-                                complete = true
-                                drain(id)
-                            }
-                            handler.postDelayed({ deliver("Telefon nie odpowiedział na czas. Spróbuj ponownie.") }, 4_000)
-                            thread(name="Mila-local",isDaemon=true) {
-                                val result = runCatching { PhoneDiagnostics(context).spoken(field) }
-                                    .getOrNull()?.takeIf { it.isNotBlank() } ?: "Nie udało mi się tego odczytać. Spróbuj ponownie."
-                                handler.post { deliver(result) }
-                            }
-                            return
-                        }
-                        queue.addLast(PhoneTools(context).spoken(field))
-                    }
+                    "plan" -> return execute(id, command.value)
+                    "read" -> return execute(id, "now." + command.value)
                     "end" -> return dismiss()
                     "refuse" -> queue.addLast(session.clarification(id) ?: if (profile == null)
                         "Lokalnie mogę sprawdzić podstawowe dane telefonu. Zapytaj na przykład o baterię."
@@ -279,6 +261,41 @@ internal class MilaConversation(
         }
     }
 
+    // Every system value is rendered on this phone. Neither the provider nor a
+    // remote speech service receives any of these results, even on a mixed turn.
+    private fun execute(id: Long, steps: String) {
+        localResult = true
+        complete = false
+        state("Wykonuję")
+        val pending = AtomicBoolean(true)
+        lookup = pending
+        fun deliver(result: MilaReading?, problem: String) {
+            if (!pending.getAndSet(false) || !session.current(id)) return
+            lookup = null
+            candidate = result
+            if (result == null) queue.addLast(problem) else queue.addAll(result.speech)
+            if (waiting && !started) stopSound()
+            complete = true
+            drain(id)
+        }
+        handler.postDelayed({ deliver(null,"Telefon nie odpowiedział na czas. Spróbuj ponownie.") }, 4_000)
+        thread(name="Mila-local",isDaemon=true) {
+            try {
+                val result = memory.prepare(steps) { field ->
+                    check(pending.get())
+                    if (field in diagnosticNames) PhoneDiagnostics(context).measured(field)
+                    else PhoneTools(context).spoken(field)
+                }
+                handler.post { deliver(result, "") }
+            } catch (e: Exception) {
+                if (pending.get()) {
+                    val message = PhoneDiagnostics(context).failure(e)
+                    handler.post { deliver(null, message) }
+                }
+            }
+        }
+    }
+
     private fun drain(id: Long) {
         if (!session.current(id) || playing) return
         if (queue.isNotEmpty()) return speak(id,queue.removeFirst())
@@ -287,7 +304,10 @@ internal class MilaConversation(
         if (selected != null && !MilaVoices.choose(context,selected))
             return fail("Nie udało mi się zmienić głosu. Zachowuję poprzedni.")
         pendingVoice = null
-        check(session.played(id))
+        val completed = candidate
+        check(session.played(id, remember = !localResult || completed?.remember == true))
+        if (completed != null) memory.commit(completed)
+        candidate = null
         metrics.completed++
         complete = false
         ready()
@@ -356,6 +376,9 @@ internal class MilaConversation(
 
     private fun interrupt() {
         session.interrupt()
+        lookup?.set(false)
+        lookup = null
+        candidate = null
         pendingVoice = null
         complete = false
         queue.clear()
@@ -394,6 +417,7 @@ internal class MilaConversation(
     private fun teardown() {
         idle.cancel()
         session.close()
+        memory.clear()
         ++captureId
         microphone.stop()
         interrupt()

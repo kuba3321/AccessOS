@@ -58,7 +58,7 @@ def run():
             result = adb("shell","am","instrument","-w","-e","mobile","yes",
                          "pl.accessos.qa.test/pl.accessos.PilotChecks").decode()
             print(result)
-            if "wifi_pcm=PASS" not in result or "local_no_http=PASS" not in result or "disconnect=PASS" not in result or "INSTRUMENTATION_CODE: -1" not in result:
+            if "plans_v2=PASS" not in result or "wifi_pcm=PASS" not in result or "local_no_http=PASS" not in result or "disconnect=PASS" not in result or "INSTRUMENTATION_CODE: -1" not in result:
                 raise RuntimeError("Testy nie przeszły")
             events = list(audio)
             if not events or not any(any(packet) for _, packet in events):

@@ -18,7 +18,7 @@ internal class MilaFrame(val type: String, val value: String = "")
 internal class MilaExchange(val user: String, val answer: String)
 
 /** Owned by one foreground window. All operations run on the main looper. */
-internal class MilaSession {
+internal class MilaSession(private val online: Boolean = false) {
     private val turns = mutableListOf<MilaExchange>()
     val history get() = turns.toList()
     private var epoch = 0L
@@ -49,7 +49,18 @@ internal class MilaSession {
         turns.clear()
     }
 
-    // Only speech fragments can be presented before a complete, validated response.
+    // A proposed side effect without explicit local authorization becomes a spoken
+    // refusal. Never reinterpret it as permission and never end an otherwise valid turn.
+    fun checkedControl(id: Long, frame: MilaFrame, voices: List<String>): MilaFrame {
+        require(current(id))
+        val authorized = when (frame.type) {
+            "voice" -> frame.value in voices && voiceRequest(question) == frame.value
+            "end" -> frame.value.isEmpty() && explicitEnd.matches(question.trim().lowercase())
+            else -> true
+        }
+        return if (authorized) frame else MilaFrame("refuse")
+    }
+
     fun event(id: Long, frame: MilaFrame, voices: List<String>): String? {
         if (!current(id)) return null
         require(!done)
@@ -59,7 +70,7 @@ internal class MilaSession {
                 done = true
             }
             "say" -> {
-                require(!MilaLanguage.needsRead(question))
+                require(online || !MilaLanguage.needsRead(question))
                 val text = frame.value
                 require(chosen == null && text.isNotBlank() && text.length <= 450 &&
                     !text.any(Char::isISOControl) && parts.size < 4)
@@ -70,9 +81,9 @@ internal class MilaSession {
             else -> {
                 require(chosen == null && parts.isEmpty())
                 when (frame.type) {
-                    "voice" -> require(frame.value in voices && voiceRequest(question) == frame.value)
-                    "read" -> require(permits(question, frame.value))
-                    "end" -> require(frame.value.isEmpty() && explicitEnd.matches(question.trim().lowercase()))
+                    "voice", "end" -> require(checkedControl(id,frame,voices) === frame)
+                    "read" -> require(!online && permits(question, frame.value))
+                    "plan" -> require(online && MilaMemory.valid(frame.value))
                     "refuse" -> require(frame.value.isEmpty())
                     else -> throw IllegalArgumentException()
                 }
@@ -81,18 +92,19 @@ internal class MilaSession {
         }
         return null
     }
-    fun clarification(id: Long): String? = if (current(id)) DiagnosticLanguage.clarify(question) else null
+    fun clarification(id: Long): String? = if (!online && current(id)) DiagnosticLanguage.clarify(question) else null
     fun command(id: Long) = if (current(id) && done) chosen else null
 
-    fun played(id: Long): Boolean {
+    fun played(id: Long, remember: Boolean = true): Boolean {
         if (!current(id) || !done) return false
         // Never put local tool values or rejected input in the next provider request.
         val answer = when (chosen?.type) {
+            "plan" -> "[plan:" + chosen!!.value + "]"
             "read" -> chosen!!.value.takeUnless { it in diagnosticNames }?.let { "[$it]" }
             null -> parts.joinToString(" ")
             else -> null
         }
-        if (answer != null) {
+        if (remember && answer != null) {
             if (turns.size == 6) turns.removeAt(0)
             turns.add(MilaExchange(question, answer))
         }

@@ -19,7 +19,6 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import kotlin.math.abs
 import kotlin.math.roundToInt
-import kotlin.math.sqrt
 
 // The children own their controls. Unclaimed touches stop the conversation
 // across the full panel, including the transparent centre during navigation.
@@ -121,7 +120,7 @@ internal class LivePanel(
         background = context.touch(0, 30)
         minimumHeight = dp(48)
         setPadding(dp(8), 0, dp(4), 0)
-        addView(bars, LinearLayout.LayoutParams(dp(36), dp(34)))
+        if (context !is MilaFrontActivity) addView(bars, LinearLayout.LayoutParams(dp(36), dp(34)))
         addView(label, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(10) })
         addView(chevron, LinearLayout.LayoutParams(dp(24), dp(28)))
         setOnClickListener {
@@ -131,10 +130,11 @@ internal class LivePanel(
             }
         }
     }
-    private val stop = VoiceAction(context, true, true).apply {
+    private val front = context as? MilaFrontActivity
+    private val stop = VoiceAction(context, true, front == null).apply {
         id = View.generateViewId()
     }
-    private val talk = VoiceAction(context, false, true).apply {
+    private val talk = VoiceAction(context, false, front == null).apply {
         id = View.generateViewId()
         filterTouchesWhenObscured = true
         visibility = GONE
@@ -148,15 +148,18 @@ internal class LivePanel(
             }
         }
     }
+    private val face = front?.let { MilaFrontFace(it, !it.localOnly && MilaVault.configured(it), stop, talk, bars) }
     private val closeButton = context.iconAction(Glyph.CLOSE, "Zakończ rozmowę i zamknij panel") {
         lifetime.close(onDismiss)
     }.apply { id = View.generateViewId() }
     private val actions = LinearLayout(context).apply {
         gravity = Gravity.CENTER
         addView(closeButton, LinearLayout.LayoutParams(dp(48), dp(48)))
-        addView(talk)
-        // STOP keeps the outside edge even when a fresh action is required.
-        addView(stop)
+        if (front == null) {
+            addView(talk)
+            // STOP keeps the outside edge even when a fresh action is required.
+            addView(stop)
+        }
     }
     private val bar = LinearLayout(context).apply {
         gravity = Gravity.CENTER
@@ -179,7 +182,8 @@ internal class LivePanel(
         capsule.visibility = GONE
         addView(edge, LayoutParams(-1, -1))
         addView(capsule, LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
-        addView(bar, LayoutParams(-1, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
+        if (face != null) addView(face, LayoutParams(-1, -1))
+        else addView(bar, LayoutParams(-1, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
         updateBar()
     }
 
@@ -198,6 +202,7 @@ internal class LivePanel(
         resize?.cancel()
         resize = null
         activity.animate().cancel()
+        face?.animate()?.cancel()
         bar.animate().cancel()
         capsule.animate().cancel()
         edge.animate().cancel()
@@ -223,6 +228,7 @@ internal class LivePanel(
 
     private fun updateBar() {
         val waiting = confirm != null
+        if (face != null) return face.update(caption, waiting)
         val stacked = (compact || waiting) && !folded
         stop.accessibilityTraversalBefore = if (waiting) talk.id else toggle.id
         toggle.accessibilityTraversalBefore = if (waiting || folded) NO_ID else closeButton.id
@@ -277,7 +283,7 @@ internal class LivePanel(
         }
         if (!transition) return
         pulse.cancel()
-        show(bar, !nav)
+        show(face ?: bar, !nav)
         show(capsule, nav)
         show(edge, nav)
         if (nav && isAttachedToWindow && ValueAnimator.areAnimatorsEnabled()) pulse.start()
@@ -297,7 +303,7 @@ internal class LivePanel(
         }
         view.animate().alpha(if (visible) 1f else 0f).setInterpolator(easing)
             .setDuration(if (visible) 180 else 135).withEndAction {
-                if (!visible && (view === bar) == nav) {
+                if (!visible && (view === bar || view === face) == nav) {
                     view.visibility = GONE
                     requestLayout()
                 }
@@ -322,6 +328,7 @@ internal class LivePanel(
             bottomInset = insets.systemWindowInsetBottom
             sideInset = maxOf(insets.systemWindowInsetLeft, insets.systemWindowInsetRight)
         }
+        face?.setPadding(sideInset, topInset, sideInset, bottomInset)
         positionPanels()
         return insets
     }
@@ -336,6 +343,7 @@ internal class LivePanel(
         if (max == 0) return
         // Do not move the outgoing STOP while it is still visible.
         if (!nav) {
+            if (face != null) return
             val dock = bar.layoutParams as LayoutParams
             dock.width = if (folded) LayoutParams.WRAP_CONTENT else minOf(dp(500), max)
             dock.bottomMargin = bottomInset + dp(12)
@@ -392,14 +400,16 @@ private class AudioTrace(context: Context) : View(context) {
     init { importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO }
 
     fun level(value: Float) {
-        sample = if (value.isFinite()) value.coerceIn(0f, 1f) else 0f
+        sample = value
         updated = SystemClock.uptimeMillis()
-        postInvalidateOnAnimation()
+        if (ValueAnimator.areAnimatorsEnabled()) postInvalidateOnAnimation()
     }
 
     override fun onDraw(canvas: Canvas) {
         val now = SystemClock.uptimeMillis()
-        val target = if (now - updated > 120L) 0f else sqrt(sample)
+        val motion = ValueAnimator.areAnimatorsEnabled()
+        val target = traceAmplitude(sample, now - updated, motion)
+        if (!motion) energy = 0f
         val step = (now - previous).coerceIn(1, 60)
         previous = now
         energy += (target - energy) * (step / if (target > energy) 40f else 110f).coerceAtMost(1f)
@@ -411,6 +421,6 @@ private class AudioTrace(context: Context) : View(context) {
             val h = r + scale * (height / 2f - r) * energy
             canvas.drawRoundRect(x - r, height / 2f - h, x + r, height / 2f + h, r, r, pen)
         }
-        if (isShown && (energy > 0f || target > 0f)) postInvalidateOnAnimation()
+        if (motion && isShown && (energy > 0f || target > 0f)) postInvalidateOnAnimation()
     }
 }

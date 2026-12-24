@@ -3,4 +3,5 @@
 !.dockerignore
 !server.mjs
 !qwen.mjs
+!plan.mjs
 !eleven.mjs

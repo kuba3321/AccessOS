@@ -47,7 +47,7 @@ internal object MilaVault {
         val aes = Cipher.getInstance("AES/GCM/NoPadding")
         aes.init(Cipher.ENCRYPT_MODE,key)
         val plain = JSONObject().put("url",profile.origin).put("token",profile.bearer)
-            .put("tts",profile.externalVoice).toString().toByteArray()
+            .put("tts",profile.externalVoice).put("scope","plans045").toString().toByteArray()
         check(aes.iv.size == 12)
         val blob = Base64.encodeToString(aes.iv + aes.doFinal(plain),Base64.NO_WRAP)
         check(prefs(c).edit().putString("sealed",blob).commit())
@@ -59,6 +59,7 @@ internal object MilaVault {
         val aes = Cipher.getInstance("AES/GCM/NoPadding")
         aes.init(Cipher.DECRYPT_MODE,store().getKey(ALIAS,null),GCMParameterSpec(128,encrypted,0,12))
         val data = JSONObject(String(aes.doFinal(encrypted,12,encrypted.size-12),Charsets.UTF_8))
+        require(data.optString("scope") == "plans045") // Require fresh disclosure for diagnostic metadata.
         return MilaProfile(data.getString("url"),data.getString("token"),data.getBoolean("tts"))
     }
 
@@ -85,6 +86,7 @@ internal object MilaWire {
         val key = when (type) {
             "say" -> "text"
             "read" -> "field"
+            "plan" -> "steps"
             "voice" -> "id"
             "done","end","refuse" -> null
             else -> throw IllegalArgumentException()
@@ -151,7 +153,7 @@ internal class MilaClient(private val profile: MilaProfile,
             check(!cancelled.get())
             connection.apply {
                 connectTimeout = 5500
-                readTimeout = 18000
+                readTimeout = if (path == "/v2/turn") 23000 else 18000
                 instanceFollowRedirects = false
                 useCaches = false
                 setRequestProperty("Authorization","Bearer "+profile.bearer)
@@ -196,12 +198,33 @@ internal class MilaClient(private val profile: MilaProfile,
         List(voices.length()) { voices.getString(it) }.also { require("local" in it) }
     }
 
-    fun turn(text:String, history:List<MilaExchange>, voices:List<String>, emit:(MilaFrame)->Unit) {
+    fun turn(text:String, history:List<MilaExchange>, voices:List<String>, emit:(MilaFrame)->Unit) =
+        sendTurn("/v1/turn",text,history,voices,emit)
+
+    fun plan(text:String, history:List<MilaExchange>, voices:List<String>, emit:(MilaFrame)->Unit) =
+        sendTurn("/v2/turn",text,history,voices,emit)
+
+    private fun sendTurn(path:String, text:String, history:List<MilaExchange>, voices:List<String>, emit:(MilaFrame)->Unit) {
         val pairs=JSONArray()
         history.forEach { pairs.put(JSONObject().put("user",it.user).put("answer",it.answer)) }
         val json=JSONObject().put("text",text).put("history",pairs).put("voices",JSONArray(voices))
-        request("/v1/turn",json,"application/x-ndjson") { input ->
-            MilaWire.stream(input) { check(!cancelled.get()); emit(it) }
+        request(path,json,"application/x-ndjson") { input ->
+            val pending = ArrayList<MilaFrame>()
+            MilaWire.stream(input) {
+                check(!cancelled.get())
+                if (path == "/v1/turn") emit(it) else {
+                    // A broken stream must not start a voice, even for an apparently valid sentence.
+                    require(pending.size < 5)
+                    pending += it
+                }
+            }
+            if (pending.isNotEmpty()) {
+                val validation = MilaSession(online = true)
+                val id = validation.begin(text)
+                val approved = pending.map { validation.checkedControl(id,it,voices) }
+                approved.forEach { validation.event(id,it,voices) }
+                approved.forEach { check(!cancelled.get()); emit(it) }
+            }
         }
     }
 

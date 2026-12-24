@@ -20,8 +20,8 @@ android {
         applicationId = "pl.accessos"
         minSdk = 28
         targetSdk = 36
-        versionCode = 15
-        versionName = "0.4.4"
+        versionCode = 16
+        versionName = "0.4.5"
         buildConfigField("String", "MILA_ORIGIN", "\"$origin\"")
         manifestPlaceholders["appLabel"] = "AccessOS"
         manifestPlaceholders["liveLabel"] = "Mila Live"
@@ -63,6 +63,9 @@ android {
     sourceSets["mobileQa"].kotlin.directories.add(file("src/release/java").path)
     if (project.findProperty("testMobile") == "true") testBuildType = "mobileQa"
     sourceSets["main"].assets.directories.add(rootProject.file(".local/voices042/assets").path)
+    if (project.findProperty("voicePreviews") == "true") {
+        sourceSets["pilot"].assets.directories.add(rootProject.file(".local/voices045/assets").path)
+    }
     sourceSets["main"].assets.directories.add(rootProject.file(".local/models").path)
     // The identical deterministic suites also run on ART inside the isolated test APK.
     sourceSets["androidTest"].kotlin.directories.add(file("src/test/java").path)

@@ -3,6 +3,36 @@ import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { stub } from './stub.mjs'
 
+test('v2 QA accepts completed plans and open clarifications in context, never raw values', async t => {
+  const gateway = stub(0)
+  t.after(() => gateway.close())
+  await once(gateway, 'listening')
+  const url = 'http://127.0.0.1:' + gateway.address().port + '/v2/turn'
+  const headers = { authorization: 'Bearer ' + 'A'.repeat(43), 'content-type': 'application/json' }
+  async function turn(text, history = []) {
+    const body = JSON.stringify({ text, history, voices: ['local'] })
+    const result = await fetch(url, { method: 'POST', headers, body })
+    assert.equal(result.status, 200)
+    const events = (await result.text()).trim().split('\n').map(l => JSON.parse(l))
+    assert.deepEqual(events.pop(), { type: 'done' })
+    return events
+  }
+  const user = 'Ile mam baterii i czy się ładuje?'
+  assert.deepEqual(await turn(user), [{ type: 'plan', steps: 'now.battery,now.charging' }])
+  assert.deepEqual(await turn('A ile było na początku?', [{ user, answer: '[plan:now.battery,now.charging]' }]),
+    [{ type: 'plan', steps: 'first.battery' }])
+  assert.deepEqual(await turn('A czy się ładuje?'), [{ type: 'plan', steps: 'now.charging' }])
+  assert.deepEqual(await turn('Czy ładowarka działa?'), [{ type: 'plan', steps: 'now.supply' }])
+  assert.deepEqual(await turn('Czy mam włączone WiFi?'), [{ type: 'plan', steps: 'now.wifi' }])
+  assert.deepEqual(await turn('Jednak tylko godzina.'), [{ type: 'plan', steps: 'now.time' }])
+  const question = 'Jak z połączeniem?'
+  const answer = 'Pytasz o internet czy o Bluetooth?'
+  assert.deepEqual(await turn(question), [{ type: 'say', text: answer }])
+  assert.deepEqual(await turn('O internet.', [{ user: question, answer }]), [{ type: 'plan', steps: 'now.internet' }])
+  assert.deepEqual(await turn('Wyłącz Wi-Fi!'), [{ type: 'refuse' }])
+  assert.deepEqual(await turn('Zakończ rozmowę'), [{ type: 'end' }])
+})
+
 test('loopback stub handles only the agreed synthetic context and makes no speech call', async t => {
   const gateway = stub(0)
   t.after(() => gateway.close())

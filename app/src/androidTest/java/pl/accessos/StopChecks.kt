@@ -73,7 +73,7 @@ internal object StopChecks {
                             panel.render(state,false)
                             if (phase=="ear" && state=="Słucham" || phase=="speech" && state=="Odpowiadam" ||
                                 phase=="wait" && state=="Sprawdzam" && announced) ready.countDown()
-                            if (state=="Sprawdzam") announced = true
+                            if (state=="Analizuję") announced = true
                         },{ late.set(true) },ear,{client})
                         dialog.start()
                         if (phase!="ear") input!!("Powiedz coś.")

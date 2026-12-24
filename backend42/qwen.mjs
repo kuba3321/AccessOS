@@ -23,7 +23,7 @@ const diagnostics = {
   microphone: /\bmikrofon/,
   connection: /\b(?:(?:tryb\w* polaczenia|profil\w*|konfiguracj\w*) mil[iay]\b|tryb\w* lokaln|polaczenie z serwerem|mil[aiy] (?:\w+ ){0,4}(?:lokalnie|online|offline|profil|serwer|skonfigurowan))/
 }
-const fields = [...Object.keys(sources), ...Object.keys(diagnostics)]
+export const fields = Object.freeze([...Object.keys(sources), ...Object.keys(diagnostics)])
 const fold = s => s.toLowerCase().normalize('NFKD').replace(/\p{M}/gu, '').replaceAll('ł', 'l')
 const normalized = text => fold(text).replace(/[^a-z0-9]+/g, ' ').trim()
 const topics = new Set([
@@ -169,10 +169,30 @@ function usage({ prompt_tokens: input, completion_tokens: output, total_tokens: 
   return { input, output, usd: (input * 15 + output * 47) / 100_000_000 }
 }
 
-async function* lines(body) {
+// A caller can cancel after the last SSE event, while HTTP is still waiting for EOF.
+async function* bytesFrom(body, signal) {
+  const reader = body.getReader()
+  const cancel = () => { reader.cancel().catch(() => {}) }
+  signal.addEventListener('abort', cancel, { once: true })
+  try {
+    while (true) {
+      signal.throwIfAborted()
+      const { done, value } = await reader.read()
+      signal.throwIfAborted()
+      if (done) return
+      yield value
+    }
+  } finally {
+    signal.removeEventListener('abort', cancel)
+    cancel()
+    reader.releaseLock()
+  }
+}
+
+async function* lines(body, signal) {
   const decoder = new TextDecoder('utf-8', { fatal: true })
   let pending = '', bytes = 0
-  for await (const chunk of body) {
+  for await (const chunk of bytesFrom(body, signal)) {
     bytes += chunk.byteLength
     check(bytes <= 512 * 1024)
     const parts = (pending + decoder.decode(chunk, { stream: true })).split('\n')
@@ -187,13 +207,23 @@ async function* lines(body) {
   check(!(pending + decoder.decode()).trim())
 }
 
-async function* tokens(response, onUsage) {
+export async function* qwenChunks({ apiKey, signal, onUsage, fetchImpl = fetch }, body) {
+  signal.throwIfAborted()
+  const response = await fetchImpl(endpoint, {
+    method: 'POST', signal, redirect: 'error',
+    headers: { authorization: 'Bearer ' + apiKey, 'content-type': 'application/json', accept: 'text/event-stream' },
+    body: JSON.stringify(body)
+  })
+  if (signal.aborted) {
+    response.body?.cancel().catch(() => {})
+    signal.throwIfAborted()
+  }
   if (response.status !== 200 || !/^text\/event-stream(?:;|$)/i.test(response.headers.get('content-type'))) {
-    await response.body?.cancel()
+    response.body?.cancel().catch(() => {})
     throw new Error('Generation unavailable')
   }
   let stopped = false, billed = false, done = false
-  for await (const line of lines(response.body)) {
+  for await (const line of lines(response.body, signal)) {
     check(!done)
     if (line === '[DONE]') {
       check(stopped && billed)
@@ -210,13 +240,21 @@ async function* tokens(response, onUsage) {
     }
     check(chunk.choices.length === 1 && chunk.usage == null)
     const { index, delta, finish_reason: reason } = chunk.choices[0]
-    check(index === 0 && (reason == null || reason === 'stop'))
-    check(delta && !delta.tool_calls && !delta.function_call && !delta.refusal && !delta.reasoning_content)
+    check(index === 0 && (reason == null || reason === 'stop' || reason === 'tool_calls'))
+    check(delta && !delta.function_call && !delta.refusal && !delta.reasoning_content)
+    check(delta.role == null || delta.role === 'assistant')
     check(delta.content == null || typeof delta.content === 'string')
-    if (delta.content) yield delta.content
-    stopped = reason === 'stop'
+    yield { delta, reason }
+    stopped = reason != null
   }
   check(done)
+}
+
+async function* tokens(options) {
+  for await (const { delta, reason } of qwenChunks(options, payload(options.input))) {
+    check(reason !== 'tool_calls' && !delta.tool_calls)
+    if (delta.content) yield delta.content
+  }
 }
 
 // Sentence-level vetoes for common Polish claims, not evidence of an operation or a clock.
@@ -235,6 +273,12 @@ const accessSubject = /\b(?:dostep|uprawnien|zgod[ae]\b|pozwolen)/
 const modeClaim = /\b(?:pracuje|dzialam|jestem|pracujemy|dzialamy) (?:\w+ ){0,3}(?:lokalnie|online|offline|bez internetu|trybie lokalnym)\b/
 const reportedState = /\b(?:(?:nie)?aktywn|wylaczon|wlaczon|dziala(?:ja)?\b(?! (?:dzieki|poprzez|na zasadzie) )|przyznan|podlaczon|wyciszon|poziom|(?:nie)?dostepn|lokalnie|online|offline|u ciebie\b)/
 
+// Shared veto on assistant text only. Keep the v1 question checks separate.
+export function claimsActionOrTime(text) {
+  const s = fold(text)
+  return clockPhrase.test(s) || hour.test(s) || performed.test(s) || completed.test(s)
+}
+
 function risky(text, input) {
   const s = fold(text)
   const device = /\b(?:bateri|akumulat|ladow|laduje|naladow|podlacz|android|telefon|urzadzen|smartfon|pamiec|wolne\w* miejsc|dzis|teraz jest|twoj|hasl|pin\b|sald|kont[ao]\b|sms|wiadomosc|przelew|kalendarz|alarm|jasnosc|glosnos)/
@@ -250,7 +294,7 @@ function risky(text, input) {
   if (modeClaim.test(reply) || (accessChange.test(reply) && accessSubject.test(reply))) return true
   if (Object.values(diagnostics).some(pattern => pattern.test(reply)) &&
       (!explanation || reportedState.test(reply))) return true
-  if (clockPhrase.test(s) || hour.test(s) || performed.test(s) || completed.test(s) || moneyRequest.test(request)) return true
+  if (claimsActionOrTime(text) || moneyRequest.test(request)) return true
   const unitConversion = /\bgroszy\b/.test(request) && /\bzloty\b/.test(request) &&
     /^(?:(?:jeden |1 )?zloty (?:ma|to) )?(?:sto|100) groszy[.!]$/.test(s)
   if (currency.test(s) && quantity.test(s) && !unitConversion) return true
@@ -321,18 +365,9 @@ async function* parse(parts, input, onRefusal) {
   }
 }
 
-export async function* qwen({ apiKey, signal, input, onUsage, onRefusal, fetchImpl = fetch }) {
-  signal.throwIfAborted()
-  const response = await fetchImpl(endpoint, {
-    method: 'POST', signal, redirect: 'error',
-    headers: { authorization: 'Bearer ' + apiKey, 'content-type': 'application/json', accept: 'text/event-stream' },
-    body: JSON.stringify(payload(input))
-  })
-  if (signal.aborted) {
-    await response.body?.cancel().catch(() => {})
-    signal.throwIfAborted()
-  }
-  for await (const event of parse(tokens(response, onUsage), input, onRefusal)) {
+export async function* qwen(options) {
+  const { signal, input, onRefusal } = options
+  for await (const event of parse(tokens(options), input, onRefusal)) {
     signal.throwIfAborted()
     yield event
     // A single SSE chunk can already contain the next sentence.

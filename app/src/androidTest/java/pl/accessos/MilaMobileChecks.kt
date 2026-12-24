@@ -16,12 +16,17 @@ internal object MilaMobileChecks {
         val home = test.startActivitySync(android.content.Intent(ctx,MainActivity::class.java)
             .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK))
         var entrance = false
-        test.runOnMainSync {
-            val matches = arrayListOf<android.view.View>()
-            home.window.decorView.findViewsWithText(matches,"Mila Live",android.view.View.FIND_VIEWS_WITH_TEXT)
-            entrance = matches.any { it.isShown }
-            home.finish()
+        val deadline = android.os.SystemClock.elapsedRealtime() + 15_000
+        while (!entrance && android.os.SystemClock.elapsedRealtime() < deadline) {
+            test.runOnMainSync {
+                val matches = arrayListOf<android.view.View>()
+                home.window.decorView.findViewsWithText(matches,"Mów",android.view.View.FIND_VIEWS_WITH_TEXT)
+                entrance = matches.any { it is VoiceAction && it.isShown && it.isClickable &&
+                    it.contentDescription?.startsWith("Mów.") == true }
+            }
+            if (!entrance) Thread.sleep(100)
         }
+        test.runOnMainSync { home.finish() }
         check(entrance) { "No primary Live entrance" }
         report.putString("home","PASS")
         PanelChecks.run(test)
@@ -101,7 +106,6 @@ internal object MilaMobileChecks {
             URL("http://127.0.0.1:18792$path").openConnection() as HttpURLConnection
         }
         check(client().voices()==listOf("local"))
-        val windowStart = android.os.SystemClock.elapsedRealtime()
         val session=MilaSession()
         fun ask(text:String, field:String) {
             val id=session.begin(text)
@@ -112,9 +116,6 @@ internal object MilaMobileChecks {
         }
         ask("Ile mam baterii?","battery")
         ask("A czy się ładuje?","charging")
-        val response=mutableListOf<String>()
-        client().turn("Powiedz coś.",session.history,listOf("local")) { response+=it.type }
-        check(response==listOf("say","say","done"))
         session.close()
         report.putString("http","PASS")
         val audio = java.io.File(ctx.filesDir,"test042.pcm").readBytes()
@@ -260,9 +261,9 @@ internal object MilaMobileChecks {
             test.runOnMainSync { dialog.close() }
             pref.edit().remove("selected").commit()
         }
-        fun begin() = test.runOnMainSync {
+        fun begin(local: Boolean = false) = test.runOnMainSync {
             events.clear()
-            dialog = MilaConversation(ctx,profile,{ events.add(it) },{ dialog.close(); events.add("koniec") },ear,{ client() })
+            dialog = MilaConversation(ctx,if (local) null else profile,{ events.add(it) },{ dialog.close(); events.add("koniec") },ear,{ client() })
             dialog.start()
         }
         begin()
@@ -298,9 +299,11 @@ internal object MilaMobileChecks {
             Thread.sleep(800)
             test.runOnMainSync { check(ear.next==null && output.size==count && dialog.metrics.completed==4) }
             report.putString("cancel","PASS")
-            // Start the next group outside the 12 requests/minute window, with
-            // the normal rate limit also active on our loopback server.
-            Thread.sleep((61_000L - (android.os.SystemClock.elapsedRealtime() - windowStart)).coerceAtLeast(0))
+            // v2 also routes Wi-Fi via the provider. Keep the 12/min production limit.
+            Thread.sleep(61_000L) // sliding window from the LAST request, not the first
+            val response=mutableListOf<String>()
+            client().turn("Powiedz coś.",session.history,listOf("local")) { response+=it.type }
+            check(response==listOf("say","say","done"))
             begin()
             awaitState("Słucham")
             prompt("Powiedz coś.")
@@ -324,10 +327,12 @@ internal object MilaMobileChecks {
             check(output.takeLast(2)==listOf("Już sprawdzam.", "Próba zakończona."))
             check(dialog.metrics.completed==1)
             report.putString("wait","PASS")
+            val beforeError = output.size
             prompt("Przerwij połączenie.")
             awaitState("Rozmowa przerwana")
             awaitState("koniec")
             check(ear.next==null && dialog.metrics.completed==1 && dialog.metrics.failures==1)
+            check("Odpowiedź niepełna." !in output.drop(beforeError))
             report.putString("disconnect","PASS")
             begin()
             awaitState("Słucham")
@@ -342,12 +347,38 @@ internal object MilaMobileChecks {
             report.putString("stalled","PASS")
             begin()
             awaitState("Słucham")
+            val beforeCloud = transports.get()
+            fun online(text: String) {
+                prompt(text)
+                awaitState("Analizuję")
+                awaitState("Odpowiadam")
+                awaitState("Słucham")
+            }
+            online("Ile mam baterii i czy się ładuje?")
+            val percent = PhoneTools(ctx).spoken("battery")
+            check(output.takeLast(2)==listOf(percent,PhoneTools(ctx).spoken("charging")))
+            online("A ile było na początku?")
+            check(output.last()=="Pierwszy odczyt. $percent")
+            online("Jak z połączeniem?")
+            check(output.last()=="Pytasz o internet czy o Bluetooth?")
+            online("O internet")
+            check(output.last()==PhoneDiagnostics(ctx).spoken("internet"))
+            online("Jednak tylko godzina")
+            check(output.last().startsWith("Jest "))
+            online("Wyłącz Wi-Fi")
+            check(output.last().startsWith("Nie mogę tego bezpiecznie"))
+            check(transports.get()==beforeCloud+6 && dialog.metrics.completed==6)
+            report.putString("plans_v2","PASS")
+            prompt("Mila stop")
+            awaitState("koniec")
+            begin(local=true)
+            awaitState("Słucham lokalnie")
             val beforeReads = transports.get()
             for ((question,field) in listOf("Czemu nie mam internetu?" to "internet",
                 "Nie słyszę dzwonka" to "ring", "Czy ładowarka działa?" to "supply")) {
                 prompt(question)
                 awaitState("Odpowiadam")
-                awaitState("Słucham")
+                awaitState("Słucham lokalnie")
                 val expected = PhoneDiagnostics(ctx).spoken(field)
                 check(output.last() == expected) { "wrong source: $field" }
                 check(transports.get() == beforeReads)

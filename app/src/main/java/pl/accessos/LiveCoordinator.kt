@@ -104,8 +104,8 @@ internal class LiveCoordinator(private val context: Context, private val dismiss
                     return@post
                 }
                 app.liveVoice.onRouteLost = dismiss
-                val speech = if (profile.externalVoice) " Wybrany głos może przekazać odpowiedzi, także dane telefonu, do ElevenLabs." else ""
-                app.liveVoice.say("Twój serwer i Qwen przez punkt w Singapurze otrzymają tekst rozmowy.$speech Aby rozpocząć, dotknij Mów. Stop kończy rozmowę.",1f,{}) { ok ->
+                val speech = if (profile.externalVoice) " Przy głosie ElevenLabs serwis ten otrzyma tekst odpowiedzi, odmów i potwierdzeń zmiany głosu." else ""
+                app.liveVoice.say("Twój serwer i Qwen przez punkt w Singapurze otrzymają tekst pytań, historię rozmowy i nazwy odczytów. Wartości odczytów zostają w telefonie.$speech Aby rozpocząć, dotknij Mów. Stop kończy rozmowę.",1f,{}) { ok ->
                     if (!stopped) {
                         if (!ok) dismiss()
                         else {
