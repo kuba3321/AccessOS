@@ -1,5 +1,15 @@
 # Głosy Mili w prywatnym pilocie 0.4.5
 
+## Aktualizacja 0.4.5-voice.1
+
+Właściciel wybrał pozostanie przy trzech głosach bez zmiany planu. W bibliotece ElevenLabs potwierdzono Elarę (Ada 3), Hekate (Ewa 3) i Lirę (Iga 1). Czwarty zapis został odrzucony z powodu limitu 3/3. Nie usuwaj głosów ani nie kupuj miejsc. Wszystkie 15 nagrań pozostaje w APK. Lokalny odtwarzacz `wydania/Mila.html` zawiera samodzielny zestaw 15 nagrań i sześć nowych wariantów „Słucham.”. Oba zestawy są prywatne, wyłączone z Git.
+
+- Na koncie ElevenLabs wykonano trzy generacje Flash v2.5 po dwa warianty, z raportowanym kosztem po cztery kredyty za wariant. Przeprowadzono odsłuch. Chrome uruchomił i zatrzymał 21 nagrań. Nie przekazano żadnych wypowiedzi użytkownika ani danych telefonu.
+- Na izolowanym Androidzie 16 sprawdzono odczyt podzielonej listy, odsłuch trzech próbek i STOP. Usłyszano koniec listy, choć Justyna niewyraźnie zapowiada m.in. Reę. W prywatnym APK bez adresu serwera głosem rozmowy pozostaje Justyna. Nie sprawdzono zdalnej rozmowy na urządzeniu ani TalkBacka.
+- Weryfikacja offline objęła 193 testy serwera, 371 testów JVM i kontrolę sum 15 nagrań w podpisanym APK. Próba Mobile042 na emulatorze z atrapą serwera zakończyła się z 28 wpisami PASS, w tym voice_catalog dla pełnej listy 21 pozycji, listy trzech głosów z Justyną oraz odrzucenia duplikatów, błędnych wpisów i braku Justyny. Test strumienia na komputerze wykorzystał zapisane nagrania trzech głosów podzielone na pakiety. Nie był połączeniem z dostawcą.
+- Po wdrożeniu [serwera](Backend042.md) użyj dla aktualnego klienta trasy `/v2/turn` do zmiany głosu, `/v1/voices` do potwierdzenia listy i `/v1/speech` do syntezy. Lokalny plik `.local/voices046/voices.env` zawiera wyłącznie powiązania ELEVENLABS_VOICE_ELARA, ELEVENLABS_VOICE_HEKATE i ELEVENLABS_VOICE_LIRA z identyfikatorami biblioteki. Nie jest kluczem. Nie dodawaj go do Git ani obrazu. Klucz tylko jako sekret serwera. Konto, region, retencja, limity znaków i przekazywanie odpowiedzi wymagają konfiguracji przed uruchomieniem. Nie uruchamiaj usług płatnych w ramach zgody na pozostanie przy trzech głosach.
+- W sparowanym APK z dostępem do ElevenLabs i udzieloną zgodą wybierz **Głos Mili**, **Sprawdź głosy na serwerze**, imię, a po rozpoczęciu nagrania **Wybierz do rozmowy**. Przykładowa prośba w rozmowie to „Zmień głos na Elarę”. Przy braku potwierdzenia głosu aplikacja odrzuci zmianę. Odczyty danych telefonu nadal pozostają lokalne. Przed odbiorem sprawdź każdy głos na żywo, powrót do Justyny, STOP, ponowne otwarcie i cofnięcie zgody.
+
 ## Jak porównać nagrania bez internetu
 
 1. Otwórz **Głos Mili**. Przycisk **Odczytaj głosy i moje wybory** odczyta głos rozmowy i imiona wybranych próbek. Jeśli niczego jeszcze nie zapisano, wymieni dostępne próbki. Możesz też posłuchać Justyny, która czyta odpowiedzi lokalnie.

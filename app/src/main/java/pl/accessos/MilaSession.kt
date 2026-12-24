@@ -119,7 +119,14 @@ internal class MilaSession(private val online: Boolean = false) {
         private val names = mapOf("ada" to "ada", "adę" to "ada", "ady" to "ada",
             "ewa" to "ewa", "ewę" to "ewa", "ewy" to "ewa", "iga" to "iga", "igę" to "iga",
             "igi" to "iga", "ola" to "ola", "olę" to "ola", "oli" to "ola", "zosia" to "zosia",
-            "zosię" to "zosia", "zosi" to "zosia", "lokalny" to "local", "justynę" to "local", "justyny" to "local")
+            "zosię" to "zosia", "zosi" to "zosia", "lokalny" to "local", "justynę" to "local", "justyny" to "local", "justyna" to "local",
+            "lunę" to "luna", "luny" to "luna", "selenę" to "selena", "seleny" to "selena",
+            "elarę" to "elara", "elary" to "elara", "dianę" to "diana", "diany" to "diana",
+            "lirę" to "lira", "liry" to "lira", "wegę" to "wega", "wegi" to "wega",
+            "astrę" to "astra", "astry" to "astra", "ledę" to "leda", "ledy" to "leda",
+            "mirandę" to "miranda", "mirandy" to "miranda", "reę" to "rea", "rei" to "rea",
+            "talasę" to "talasa", "talasy" to "talasa", "asterię" to "asteria", "asterii" to "asteria"
+        ) + MilaVoices.voiceIds.associateWith { it }
         fun voiceRequest(question: String): String? {
             // Do not turn a quoted phrase, question or numbered variant into a command.
             if (!Regex("""[\p{L} ,]+[.!]?""").matches(question.trim())) return null

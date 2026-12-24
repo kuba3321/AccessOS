@@ -13,17 +13,62 @@ class MilaVoiceTest {
         assertEquals(android.view.HapticFeedbackConstants.REJECT, previewFailureFeedback(30, true))
         assertEquals(android.view.HapticFeedbackConstants.LONG_PRESS, previewFailureFeedback(28, true))
     }
-    @Test fun allFifteenNamesIdentifyTheirOriginalRecordingAndNeverBecomeServiceVoices() {
+    @Test fun allFifteenNamesIdentifyTheirOriginalRecordingButAreNotServiceIds() {
         val auditions = MilaAuditions({ listOf("1.pcm", "2.pcm", "3.pcm") }, { null }, { _, _ -> error("Bez zapisu") })
         val ids = listOf("ada", "ewa", "iga", "ola", "zosia")
         val expected = "Luna Selena Elara Diana Kalisto Hekate Lira Wega Astra Leda Miranda Rea Talasa Dione Asteria".split(" ")
         val actual = ids.flatMap { id -> auditions.variants(id).map { auditions.name(id, it) } }
         assertEquals(expected, actual)
         assertEquals(15, actual.toSet().size)
+        assertEquals(expected.map { it.lowercase() }, ids.flatMap { id ->
+            (1..3).map { MilaVoices.variantId(id, it) }
+        })
         assertEquals(listOf("local"), MilaVoiceCatalog(actual.toSet(), actual.toSet()).available)
         assertEquals("Justyna", MilaVoices.name("local"))
         assertEquals("Ada", MilaVoices.name("ada"))
         assertTrue(expected.all { it in auditions.summary() })
+    }
+
+    @Test fun everyNamedVoiceCanBeRestoredAndRequiresItsOwnServerConfirmation() {
+        val ids = "luna selena elara diana kalisto hekate lira wega astra leda miranda rea talasa dione asteria".split(" ")
+        val map = MilaVoiceMap()
+        val previews = ids.toSet()
+        map.update(ids.reversed() + listOf("luna", "Luna", "unknown"))
+        assertEquals(listOf("local") + ids, map.catalog(previews).available)
+        ids.forEach { id ->
+            assertEquals(id, MilaVoices.saved(id))
+            assertEquals(id.replaceFirstChar { it.uppercaseChar() }, MilaVoices.name(id))
+        }
+        map.update(listOf("ada", "selena"))
+        assertEquals(listOf("local", "selena"), map.catalog(previews).available)
+        assertEquals(listOf("local"), map.catalog(previews - "selena").available)
+        map.update(null)
+        assertEquals(listOf("local"), map.catalog(previews).available)
+        assertEquals("local", MilaVoices.saved("Luna"))
+    }
+
+    @Test fun onlyOriginalNumberedFilesEnableEachVariantIndependentlyOfLegacyVoices() {
+        val previews = MilaVoices.previews { path ->
+            when (path) {
+                "mila42/ada" -> listOf("preview.pcm")
+                "mila45/ada" -> listOf("2.pcm", "01.pcm", "4.pcm")
+                "mila45/iga" -> listOf("1.pcm", "3.pcm", "preview.pcm")
+                else -> throw java.io.IOException()
+            }
+        }
+        assertEquals(setOf("ada", "selena", "lira", "astra"), previews)
+        assertEquals(listOf("local", "lira"), MilaVoiceCatalog(previews, setOf("luna", "iga", "lira")).available)
+    }
+
+    @Test fun selectedVariantUsesItsExactRecordingAndNeverBorrowsALegacyCue() {
+        val opened = mutableListOf<String>()
+        val pcm = ByteArray(24000) { 42 }
+        val assets = { path: String -> opened.add(path); pcm.inputStream() }
+        assertNull(MilaVoices.read("selena", "listen", assets))
+        assertNull(MilaVoices.read("selena", "../preview", assets))
+        assertArrayEquals(pcm, MilaVoices.read("selena", "preview", assets))
+        assertArrayEquals(pcm, MilaVoices.read("asteria", "preview", assets))
+        assertEquals(listOf("mila45/ada/2.pcm", "mila45/zosia/3.pcm"), opened)
     }
 
     @Test fun restoredNumbersAreSpokenByNameAndTheNextSampleHasItsOwnSaveAction() {

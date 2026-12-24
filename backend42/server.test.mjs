@@ -6,6 +6,7 @@ import { request as httpRequest } from 'node:http'
 import { once } from 'node:events'
 import { setTimeout as delay } from 'node:timers/promises'
 import { settings, makeServer, statistics } from './server.mjs'
+import { eleven } from './eleven.mjs'
 
 const bearer = randomBytes(32).toString('base64url')
 const hash = createHash('sha256').update(bearer).digest('hex')
@@ -222,6 +223,51 @@ test('voices listing is authenticated, selected voice intersects configured ids,
   assert.deepEqual(await frames(result), [{ type:'voice', id:'ola' }, { type:'done' }])
   assert.equal(log.at(-1).usd, 0.000197)
   assert.doesNotMatch(JSON.stringify(log), /ola|Syntetyczna|fixture/)
+})
+
+const voiceConfig = {
+  ...active, ELEVENLABS_API_KEY: 'synthetic', ELEVENLABS_REGION: 'eu', ELEVENLABS_RETENTION: 'zero'
+}
+
+test('all 15 voice choices and five legacy names route to distinct library voices under one budget', async t => {
+  const names = ['luna', 'selena', 'elara', 'diana', 'kalisto', 'hekate', 'lira', 'wega',
+    'astra', 'leda', 'miranda', 'rea', 'talasa', 'dione', 'asteria', 'ada', 'ewa', 'iga', 'ola', 'zosia']
+  const ids = names.map((_, i) => String(i + 1).padStart(20, '0'))
+  const env = { ...voiceConfig, MAX_SPEECH_CHARS: String(names.length * speech.text.length) }
+  names.forEach((name, i) => { env['ELEVENLABS_VOICE_' + name.toUpperCase()] = ids[i] })
+  const paths = []
+  const request = async url => {
+    paths.push(url.pathname)
+    return new Response(new Uint8Array(2), { headers: { 'content-type': 'audio/pcm' } })
+  }
+  const { post, log } = await server(t, {
+    ...settings(env), speech: options => eleven(options, { env, request })
+  })
+  const catalog = await (await post(undefined, '/voices', { method: 'GET' })).json()
+  assert.deepEqual(catalog.voices, ['local', ...names])
+  assert.deepEqual(paths, [])
+  for (const voice of names) {
+    const result = await post({ ...speech, voice }, '/speech')
+    assert.equal(result.status, 200, voice)
+    assert.equal((await result.arrayBuffer()).byteLength, 2)
+  }
+  assert.equal((await post({ ...speech, voice: 'luna' }, '/speech')).status, 429)
+  assert.deepEqual(paths, ids.map(id => '/v1/text-to-speech/' + id + '/stream'))
+  assert.doesNotMatch(JSON.stringify(log), /luna|asteria|synthetic|Próba|0000000000/)
+})
+
+test('partial discovery drops ambiguous, invalid and unknown mappings without substituting a voice', async t => {
+  const env = { ...voiceConfig, ELEVENLABS_VOICE_ADA: 'A'.repeat(20), ELEVENLABS_VOICE_LUNA: 'A'.repeat(20),
+    ELEVENLABS_VOICE_REA: 'R'.repeat(20), ELEVENLABS_VOICE_DIONE: 'invalid',
+    ELEVENLABS_VOICE_OTHER: 'X'.repeat(20) }
+  const { post, log } = await server(t, { ...settings(env), speech: () => { throw Error() } })
+  const list = await post(undefined, '/voices', { method: 'GET' })
+  assert.deepEqual(await list.json(), { voices: ['local', 'rea'] })
+  for (const voice of ['ada', 'luna', 'dione', 'other', 'asteria', env.ELEVENLABS_VOICE_REA]) {
+    assert.equal((await post({ ...speech, voice }, '/speech')).status, 400, voice)
+  }
+  assert.deepEqual(log, [])
+  assert.deepEqual(settings({ ...env, MAX_SPEECH_CHARS: '0' }).voices, [])
 })
 
 test('metrics distinguish refusals without logging the rejected text or extending mobile frames', async t => {

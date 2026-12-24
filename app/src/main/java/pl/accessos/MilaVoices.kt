@@ -53,7 +53,7 @@ internal class MilaVoiceMap {
 
     fun observe(observer: (() -> Unit)?) { this.observer = observer }
     fun update(ids: List<String>?) {
-        server = ids?.filterTo(mutableSetOf()) { it in MilaVoices.profiles }
+        server = ids?.filterTo(mutableSetOf()) { it in MilaVoices.voiceIds }
         observer?.invoke()
     }
 
@@ -62,8 +62,8 @@ internal class MilaVoiceMap {
 
 internal class MilaVoiceCatalog(private val previews: Set<String>, server: Set<String>?) {
     val unconfirmed = server == null
-    fun canPreview(id: String) = id == "local" || (id in MilaVoices.profiles && id in previews)
-    val available = listOf("local") + MilaVoices.profiles.keys.filter { it in server.orEmpty() && canPreview(it) }
+    fun canPreview(id: String) = id == "local" || (id in MilaVoices.voiceIds && id in previews)
+    val available = listOf("local") + MilaVoices.voiceIds.filter { it in server.orEmpty() && canPreview(it) }
 }
 
 internal object MilaVoices {
@@ -75,12 +75,21 @@ internal object MilaVoices {
         "ola" to MilaPreviewGroup("Miękkie i pogodne", listOf("Leda", "Miranda", "Rea")),
         "zosia" to MilaPreviewGroup("Neutralne i wyraźne", listOf("Talasa", "Dione", "Asteria"))
     )
+    fun variantId(id: String, number: Int): String = profiles.getValue(id).names[number - 1].lowercase()
+
+    // A group id also identifies a legacy voice, never one of its three recordings.
+    private val variants = buildMap {
+        profiles.forEach { (id, group) ->
+            for (number in 1..group.names.size) put(variantId(id, number), id to number)
+        }
+    }
+    val voiceIds = profiles.keys + variants.keys
     private val cues = setOf("listen", "wait", "search", "cancel", "confirm", "offline")
     private val map = MilaVoiceMap()
 
     fun name(id: String) = when (id) {
         "local" -> "Justyna"
-        in profiles -> id.replaceFirstChar { it.uppercaseChar() }
+        in voiceIds -> id.replaceFirstChar { it.uppercaseChar() }
         else -> "Nieznany głos"
     }
 
@@ -89,11 +98,18 @@ internal object MilaVoices {
     fun updateServer(context: Context, ids: List<String>?) = map.update(ids)
     fun observe(observer: (() -> Unit)?) = map.observe(observer)
 
-    fun catalog(context: Context): MilaVoiceCatalog {
-        val samples = profiles.keys.filterTo(mutableSetOf()) { id ->
-            runCatching { "preview.pcm" in context.assets.list("mila42/$id").orEmpty() }.getOrDefault(false)
+    fun catalog(context: Context): MilaVoiceCatalog = map.catalog(previews { path ->
+        context.assets.list(path).orEmpty().toList()
+    })
+
+    internal fun previews(files: (String) -> List<String>): Set<String> = buildSet {
+        profiles.forEach { (id, group) ->
+            if (runCatching { "preview.pcm" in files("mila42/$id") }.getOrDefault(false)) add(id)
+            val names = runCatching { files("mila45/$id") }.getOrDefault(emptyList())
+            for (number in 1..group.names.size) {
+                if ("$number.pcm" in names) add(variantId(id, number))
+            }
         }
-        return map.catalog(samples)
     }
 
     fun available(context: Context): List<String> = catalog(context).available
@@ -112,7 +128,7 @@ internal object MilaVoices {
     }
 
     private fun prefs(context: Context) = context.getSharedPreferences("mila_voice", Context.MODE_PRIVATE)
-    fun saved(id: String?) = id?.takeIf { it in profiles } ?: "local"
+    fun saved(id: String?) = id?.takeIf { it in voiceIds } ?: "local"
     fun selected(context: Context) = saved(prefs(context).getString("selected", null))
 
     fun choose(context: Context, id: String): Boolean {
@@ -134,6 +150,7 @@ internal object MilaVoices {
     }
 
     internal fun read(id: String, cue: String, open: (String) -> InputStream): ByteArray? {
+        if (cue == "preview") variants[id]?.let { (group, number) -> return readVariant(group, number, open) }
         if (id !in profiles || (cue !in cues && cue != "preview")) return null
         return pcm("mila42/$id/$cue.pcm", if (cue == "preview") 60 else 10, open)
     }

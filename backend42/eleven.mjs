@@ -1,4 +1,9 @@
-const names = ['ada', 'ewa', 'iga', 'ola', 'zosia']
+export const voiceNames = Object.freeze([
+  'luna', 'selena', 'elara', 'diana', 'kalisto', 'hekate', 'lira', 'wega',
+  'astra', 'leda', 'miranda', 'rea', 'talasa', 'dione', 'asteria',
+  // Legacy mappings remain independent of the fifteen named voices.
+  'ada', 'ewa', 'iga', 'ola', 'zosia'
+])
 const voiceId = (env, name) => env['ELEVENLABS_VOICE_' + name.toUpperCase()]
 const failure = () => new Error('ElevenLabs unavailable')
 
@@ -61,10 +66,10 @@ export function elevenVoices(env = process.env) {
   if (!['global', 'eu'].includes(env.ELEVENLABS_REGION) ||
       !['zero', 'standard'].includes(env.ELEVENLABS_RETENTION) ||
       !env.ELEVENLABS_API_KEY?.trim()) return []
-  return names.filter(name => {
+  return voiceNames.filter(name => {
     const id = voiceId(env, name)
     return /^[a-zA-Z0-9]{20}$/.test(id ?? '') &&
-      !names.some(other => name !== other && voiceId(env, other) === id)
+      !voiceNames.some(other => name !== other && voiceId(env, other) === id)
   })
 }
 

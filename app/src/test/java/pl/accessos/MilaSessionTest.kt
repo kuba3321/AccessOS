@@ -4,6 +4,20 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class MilaSessionTest {
+    @Test fun allDesignedVoicesNeedAnExplicitMatchingSelection() {
+        val catalog = "luna selena elara diana kalisto hekate lira wega astra leda miranda rea talasa dione asteria".split(" ")
+        val forms = "Lunę Selenę Elarę Dianę Kalisto Hekate Lirę Wegę Astrę Ledę Mirandę Reę Talasę Dione Asterię".split(" ")
+        catalog.forEachIndexed { index, id ->
+            assertEquals(id, MilaSession.voiceRequest("Zmień głos na " + forms[index]))
+            assertEquals(id, MilaSession.voiceRequest("Wybierz głos " + id))
+            assertNull(MilaSession.voiceRequest("Nie zmieniaj głosu na " + id))
+        }
+        val call = session.begin("Zmień głos na Elarę")
+        assertThrows(IllegalArgumentException::class.java) {
+            session.event(call,MilaFrame("voice","lira"),catalog)
+        }
+    }
+
     private val session = MilaSession()
     private val voices = listOf("local","ada")
 

@@ -1,11 +1,11 @@
 import { createHash, timingSafeEqual } from 'node:crypto'
 import { once } from 'node:events'
 import { createServer } from 'node:http'
-import { elevenVoices, speechText } from './eleven.mjs'
+import { elevenVoices, speechText, voiceNames } from './eleven.mjs'
 import { qwen, safeHistory } from './qwen.mjs'
 import { qwenPlan, safePlanHistory } from './plan.mjs'
 
-const ids = ['local', 'ada', 'ewa', 'iga', 'ola', 'zosia']
+const ids = ['local', ...voiceNames]
 const sha256 = s => createHash('sha256').update(s).digest()
 const allowed = (value, limit) => typeof value === 'string' && value.trim() !== '' &&
   value.length <= limit && value.isWellFormed() && !/[\p{Cc}\p{Cf}]/u.test(value)

@@ -194,8 +194,11 @@ internal class MilaClient(private val profile: MilaProfile,
         }
         require(at in 1..1024)
         val voices=JSONObject(String(bytes,0,at,Charsets.UTF_8)).getJSONArray("voices")
-        require(voices.length() in 1..6)
-        List(voices.length()) { voices.getString(it) }.also { require("local" in it) }
+        require(voices.length() in 1..(1 + MilaVoices.voiceIds.size))
+        List(voices.length()) { voices.get(it) as String }.also { ids ->
+            require("local" in ids && ids.distinct().size == ids.size)
+            require(ids.all { it == "local" || it in MilaVoices.voiceIds })
+        }
     }
 
     fun turn(text:String, history:List<MilaExchange>, voices:List<String>, emit:(MilaFrame)->Unit) =

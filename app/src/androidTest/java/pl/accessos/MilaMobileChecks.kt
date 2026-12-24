@@ -36,6 +36,27 @@ internal object MilaMobileChecks {
         check(!MilaEndpoint.provisionable)
         check(runCatching { MilaClient(profile) }.isFailure)
         report.putString("no_qa_network","PASS")
+        val full = listOf("local") + MilaVoices.voiceIds
+        val synthetic = MilaProfile(profile.origin, profile.bearer, true)
+        fun catalog(ids: List<String>): List<String> = MilaClient(synthetic) { path ->
+            check(path == "/v1/voices")
+            object : HttpURLConnection(URL(profile.origin)) {
+                override fun connect() {}
+                override fun usingProxy() = false
+                override fun disconnect() {}
+                override fun getResponseCode() = 200
+                override fun getContentType() = "application/json"
+                override fun getHeaderField(key:String?) : String? = null
+                override fun getInputStream() = org.json.JSONObject()
+                    .put("voices",org.json.JSONArray(ids)).toString().byteInputStream()
+            }
+        }.voices()
+        check(full.size == 21 && catalog(full) == full)
+        check(catalog(listOf("local","elara","lira","hekate")).size == 4)
+        for (invalid in listOf(listOf("elara"), listOf("local","local"), listOf("local","bogus"))) {
+            check(runCatching { catalog(invalid) }.exceptionOrNull() is IllegalArgumentException)
+        }
+        report.putString("voice_catalog","PASS")
         for (code in listOf(200,302,401,403,429)) {
             var requests = 0
             val checkClient = MilaClient(profile) {

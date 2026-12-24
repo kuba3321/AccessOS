@@ -279,6 +279,27 @@ test('v2 forwards a refusal, an end request and a configured voice with no extra
   assert.equal(log[0].refusal, 'model')
 })
 
+test('v2 offers Qwen only mutually available voices and rejects unlisted or ambiguous choices', async t => {
+  const voices = ['local', 'luna', 'selena', 'elara', 'diana', 'kalisto', 'hekate', 'lira', 'wega',
+    'astra', 'leda', 'miranda', 'rea', 'talasa', 'dione', 'asteria', 'ada', 'ewa', 'iga', 'ola', 'zosia']
+  const replies = ['{"id":"asteria"}', '{"id":"luna"}', '{"id":"rea"}', '{"id":"luna","id":"asteria"}']
+  const { post, calls, log } = await local(t, () => tool('choose_voice', replies.shift()) + finish,
+    { voices: ['luna', 'asteria', 'ola'], maxSpeechChars: 50 })
+  const ask = voices => post({ text: 'Wybierz głos Asterii.', history: [], voices })
+  for (const invalid of [['local', 'luna', 'luna'], ['unknown', 'local'], ['rea']]) {
+    assert.equal((await ask(invalid)).status, 400)
+  }
+  assert.equal(calls.length, 0)
+  const result = await ask(voices)
+  assert.equal(result.status, 200)
+  assert.deepEqual(await frames(result), [{ type: 'voice', id: 'asteria' }, { type: 'done' }])
+  const { tools } = JSON.parse(calls[0].opts.body)
+  const choose = tools.find(t => t.function.name === 'choose_voice').function
+  assert.deepEqual(choose.parameters.properties.id.enum, ['local', 'luna', 'asteria', 'ola'])
+  for (const list of [['local', 'asteria'], voices, voices]) assert.equal((await ask(list)).status, 502)
+  assert.doesNotMatch(JSON.stringify(log), /luna|asteria|Asterii/)
+})
+
 test('v2 cancels a hanging upstream stream and releases the shared turn slot', { timeout: 5000 }, async t => {
   const cancelled = Promise.withResolvers()
   const stalled = new ReadableStream({
