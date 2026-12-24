@@ -73,6 +73,18 @@ export function elevenVoices(env = process.env) {
   })
 }
 
+function compatiblePcm(contentType) {
+  const [type, ...params] = (contentType ?? '').toLowerCase().split(';').map(part => part.trim())
+  if (!['audio/pcm', 'audio/x-pcm', 'application/octet-stream'].includes(type)) return false
+  // Inspect every occurrence so a repeated parameter cannot hide a conflict.
+  return params.every(param => {
+    const name = param.split('=', 1)[0].trim()
+    if (name === 'rate') return /^rate\s*=\s*(?:24000|"24000")$/.test(param)
+    if (name === 'channels') return /^channels\s*=\s*(?:1|"1")$/.test(param)
+    return true
+  })
+}
+
 export async function eleven({ voice, text, signal, onUsage }, { env = process.env, request = fetch } = {}) {
   if (!elevenVoices(env).includes(voice) || !(signal instanceof AbortSignal) || signal.aborted ||
       typeof text !== 'string' || !text.trim() || text.length > 450) throw failure()
@@ -93,9 +105,8 @@ export async function eleven({ voice, text, signal, onUsage }, { env = process.e
     })
     const cost = response.headers.get('character-cost')
     onUsage?.({ characters: /^\d{1,9}$/.test(cost ?? '') ? Number(cost) : null })
-    const type = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase()
     if (active.aborted || response.status !== 200 || !response.body ||
-        !['audio/pcm', 'audio/x-pcm', 'application/octet-stream'].includes(type)) throw failure()
+        !compatiblePcm(response.headers.get('content-type'))) throw failure()
     return pcmFrames(response.body, active)
   } catch {
     await response?.body?.cancel().catch(() => {})

@@ -1,5 +1,7 @@
 # AccessOS 0.4.4 • serwer rozmowy bez komputera
 
+**0.4.5-voice.2** · [Wdrożenie i próby](../dowody/0.4.5-voice.2/README.md). Pilot z Cloud Run w Warszawie, Qwen International i ElevenLabs Flash v2.5. Dostępne głosy to Elara, Hekate i Lira. Starsze opisy pracy lokalnej i oczekiwania na wdrożenie dotyczą wcześniejszych buildów. Nie zmieniaj abonamentu ani nie wysyłaj prywatnych danych w testach.
+
 > Archiwalna ścieżka v1. Od 0.4.5 obowiązuje [kontrakt v2](Cloud045.md). Pakiet wdrożeniowy zawiera sześć plików, w tym plan.mjs. W rozmowie online także diagnostyka wymaga modelu.
 
 ## Powiązanie prywatnego pilota

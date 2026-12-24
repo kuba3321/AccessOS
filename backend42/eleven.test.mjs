@@ -158,6 +158,22 @@ test('do not retry, follow redirects, forward upstream errors or accept broken P
   }
 })
 
+test('reject conflicting PCM metadata before forwarding any audio, even with repeated parameters', async () => {
+  for (const type of ['audio/pcm;rate=16000', 'Audio/X-PCM; CHANNELS="2"',
+    'application/octet-stream; rate=24000; Rate = 44100', 'audio/pcm;channels=1;channels=2']) {
+    const request = async () => audio([[1, 2]], { 'content-type': type })
+    await assert.rejects(eleven(options(), { env, request }), /ElevenLabs unavailable/, type)
+  }
+})
+
+test('allow 24 kHz mono PCM with or without explicit parameters', async () => {
+  for (const type of ['audio/pcm', 'audio/x-pcm', 'application/octet-stream',
+    'Audio/PCM; RATE="24000"; Channels = 1', 'audio/x-pcm; channels=1;rate=24000']) {
+    const request = async () => audio([[1, 2]], { 'content-type': type })
+    assert.deepEqual(await read(await eleven(options(), { env, request })), [[1, 2]], type)
+  }
+})
+
 test('STOP aborts a pending response, dropping later PCM chunks', async () => {
   const session = new AbortController()
   let signal

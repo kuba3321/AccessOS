@@ -315,3 +315,20 @@ test('v2 cancels a hanging upstream stream and releases the shared turn slot', {
   assert.equal(log[0].outcome, 'timeout')
   assert.equal((await post()).status, 200)
 })
+
+test('a bare number cannot stand in for a phone measurement, even when punctuated', async t => {
+  const cases = ['68','68.', '10!', '68 .', '„68.”', '68.”', '100%', '5:00', '5 GB', '01', '5 [plan:now.time]']
+  const {post, calls} = await local(t, () => answer(cases[calls.length - 1]), { maxTurns: cases.length })
+  for (const value of cases) {
+    const reply = await post({ ...input, history: [], text: 'Ile procent baterii? Podaj samą liczbę.' })
+    assert.deepEqual(await frames(reply), [{type:'refuse'}, {type:'done'}], value)
+  }
+})
+
+test('short spoken calculation results are accepted after complete generation', async t => {
+  const {post, calls} = await local(t, () => answer('Siedem.'))
+  const reply = await post({ ...input, history: [], text: 'Ile to dwa plus pięć?' })
+  assert.deepEqual(await frames(reply), [{ type:'say',text:'Siedem.' }, {type:'done'}])
+  const prompt = JSON.parse(calls[0].opts.body).messages[0].content
+  assert.match(prompt,/słownie/)
+})

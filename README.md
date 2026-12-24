@@ -1,4 +1,6 @@
-# AccessOS 0.4.5 · Mila i Qwen
+# AccessOS 0.4.5-voice.2 · Mila w chmurze
+
+**0.4.5-voice.2** · [Wdrożenie i próby](dowody/0.4.5-voice.2/README.md). Pilot z Cloud Run w Warszawie, Qwen International i ElevenLabs Flash v2.5. Dostępne głosy to Elara, Hekate i Lira. Starsze opisy pracy lokalnej i oczekiwania na wdrożenie dotyczą wcześniejszych buildów. Nie zmieniaj abonamentu ani nie wysyłaj prywatnych danych w testach.
 
 [Obejrzyj rozmowę na tym PC](dowody/0.4.5/Mila.html) · [Odbiór i ograniczenia](dowody/0.4.5/README.md) · [Decyzja o planach](docs/adr/0015-plany-qwen.md) · [Serwer](docs/Cloud045.md) · [15 próbek na tym PC](dowody/0.4.5/Glosy.html) · [Głosy](docs/Voices045.md) · [Interfejs](docs/Design045.md)
 

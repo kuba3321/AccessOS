@@ -1,5 +1,7 @@
 # Głosy Mili w prywatnym pilocie 0.4.5
 
+**0.4.5-voice.2** · [Wdrożenie i próby](../dowody/0.4.5-voice.2/README.md). Pilot z Cloud Run w Warszawie, Qwen International i ElevenLabs Flash v2.5. Dostępne głosy to Elara, Hekate i Lira. Starsze opisy pracy lokalnej i oczekiwania na wdrożenie dotyczą wcześniejszych buildów. Nie zmieniaj abonamentu ani nie wysyłaj prywatnych danych w testach.
+
 ## Aktualizacja 0.4.5-voice.1
 
 Właściciel wybrał pozostanie przy trzech głosach bez zmiany planu. W bibliotece ElevenLabs potwierdzono Elarę (Ada 3), Hekate (Ewa 3) i Lirę (Iga 1). Czwarty zapis został odrzucony z powodu limitu 3/3. Nie usuwaj głosów ani nie kupuj miejsc. Wszystkie 15 nagrań pozostaje w APK. Lokalny odtwarzacz `wydania/Mila.html` zawiera samodzielny zestaw 15 nagrań i sześć nowych wariantów „Słucham.”. Oba zestawy są prywatne, wyłączone z Git.

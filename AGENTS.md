@@ -1,5 +1,8 @@
 # AccessOS
 
+**0.4.5-voice.2** · [Wdrożenie i próby](dowody/0.4.5-voice.2/README.md). Pilot z Cloud Run w Warszawie, Qwen International i ElevenLabs Flash v2.5. Dostępne głosy to Elara, Hekate i Lira. Starsze opisy pracy lokalnej i oczekiwania na wdrożenie dotyczą wcześniejszych buildów. Nie zmieniaj abonamentu ani nie wysyłaj prywatnych danych w testach.
+Do prób używaj wyłącznie fikcyjnych danych i wyznaczonego AVD bez kont. Przed zmianami potwierdź wersję aktywnej rewizji, zakres IAM, działanie STOP i wycofanie. Bez podglądu sekretów ani kodu telefonu. Koszty testów kontroluj na podstawie zbiorczych metryk bez treści.
+
 ## Stały sposób pracy zespołu
 
 Przy każdej zmianie określ, co osoba niewidoma ma samodzielnie osiągnąć po polsku, jak usłyszy wynik, jak przerwie operację i jak odzyska kontrolę po błędzie. Uwzględnij szybkość, niezawodność, prywatność i współpracę z TalkBackiem. Zapisuj decyzje aktualne dla zadania oddzielnie od historii wydań poniżej.
