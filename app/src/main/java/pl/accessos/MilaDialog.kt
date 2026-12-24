@@ -54,7 +54,9 @@ internal class MilaDialog(
         endpoint: Boolean, flush: () -> String): String? {
         if (playing != null) {
             lastClip = playing
-            tail = 6
+            // A late reflection can start after several quiet frames. Keep
+            // guarding the clip for 400 ms, including the last frame.
+            tail = 10
         } else if (tail > 0) tail-- else lastClip = null
 
         val loud = rms > maxOf(150.0, noise * 2.8)
@@ -87,13 +89,20 @@ internal class MilaDialog(
                 committed = text
                 // In steady ambient noise the decoder can hear a pause before
                 // the level detector. Still allow 200 ms to resume speaking.
-                if (words.isNotEmpty() && rms <= 480.0) {
+                if (words.isNotEmpty() && loud && rms <= 480.0) {
                     noise = maxOf(noise, rms.coerceAtMost(240.0))
+                    // This pause was counted as voice by the level detector.
+                    // Retain the minimum confirmed speech, discount the pause.
+                    voiced = maxOf(3, voiced - 13)
                     quiet = maxOf(quiet, 13)
                 }
             }
             if (text.isNotEmpty() && allowed(text)) {
-                if (references.isEmpty() || endpoint || pending == text) notifySpeech(text)
+                // A new whole word after a stable partial also confirms the
+                // prefix. Never use a growing STOP as a confirmed command.
+                val stable = pending == text || (pending.isNotEmpty() &&
+                    milaInterruption(pending) == null && text.startsWith("$pending "))
+                if (references.isEmpty() || endpoint || stable) notifySpeech(text)
                 pending = text
             } else {
                 pending = ""
@@ -102,7 +111,11 @@ internal class MilaDialog(
         }
         // A Vosk segment can end before a short hesitation or a correction.
         // Retain its exact text until a full pause. Never concatenate partials.
+        // After roughly a second of speech allow a longer hesitation (1.04 s).
+        // Short questions keep their 720 ms pause. STOP still interrupts
+        // immediately on the first confirmed hypothesis.
         if (quiet < 18) return null
+        if (quiet < 26 && voiced >= 24 && interrupted && milaInterruption(shown) == null) return null
         val text = if (endpoint) committed else join(flush())
         val result = when {
             voiced < 3 -> null

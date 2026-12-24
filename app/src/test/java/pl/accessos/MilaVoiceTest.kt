@@ -8,6 +8,16 @@ import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
 class MilaVoiceTest {
+    @Test fun liveCuesAreRestrictedToActiveProfiles() {
+        for (name in listOf("elara","lira","hekate","luna")) {
+            val r = MilaVoices.read(name,"listen") { path ->
+                assertEquals("mila46/$name/listen.pcm", path)
+                java.io.ByteArrayInputStream(ByteArray(4800) { 4 })
+            }
+            assertEquals(name != "luna", r != null)
+        }
+    }
+
     @Test fun failedPreviewSignalsOnlyInForeground() {
         assertNull(previewFailureFeedback(36, false))
         assertEquals(android.view.HapticFeedbackConstants.REJECT, previewFailureFeedback(30, true))

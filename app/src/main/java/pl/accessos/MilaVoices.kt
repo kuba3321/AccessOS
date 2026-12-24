@@ -151,6 +151,7 @@ internal object MilaVoices {
 
     internal fun read(id: String, cue: String, open: (String) -> InputStream): ByteArray? {
         if (cue == "preview") variants[id]?.let { (group, number) -> return readVariant(group, number, open) }
+        if (id in setOf("elara","hekate","lira") && cue in cues) return pcm("mila46/$id/$cue.pcm", 10, open)
         if (id !in profiles || (cue !in cues && cue != "preview")) return null
         return pcm("mila42/$id/$cue.pcm", if (cue == "preview") 60 else 10, open)
     }

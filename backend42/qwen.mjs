@@ -207,47 +207,71 @@ async function* lines(body, signal) {
   check(!(pending + decoder.decode()).trim())
 }
 
-export async function* qwenChunks({ apiKey, signal, onUsage, fetchImpl = fetch }, body) {
+export async function* qwenChunks({ apiKey, signal, onUsage, onQwenError, fetchImpl = fetch }, body) {
   signal.throwIfAborted()
-  const response = await fetchImpl(endpoint, {
-    method: 'POST', signal, redirect: 'error',
-    headers: { authorization: 'Bearer ' + apiKey, 'content-type': 'application/json', accept: 'text/event-stream' },
-    body: JSON.stringify(body)
-  })
-  if (signal.aborted) {
-    response.body?.cancel().catch(() => {})
-    signal.throwIfAborted()
-  }
-  if (response.status !== 200 || !/^text\/event-stream(?:;|$)/i.test(response.headers.get('content-type'))) {
-    response.body?.cancel().catch(() => {})
-    throw new Error('Generation unavailable')
-  }
-  let stopped = false, billed = false, done = false
-  for await (const line of lines(response.body, signal)) {
-    check(!done)
-    if (line === '[DONE]') {
-      check(stopped && billed)
-      done = true
-      continue
+  const started = performance.now()
+  const elapsed = () => Math.round(performance.now() - started)
+  let qwenFirstMs
+  // Closed, content-free failure categories. While yielding, the plan validator
+  // may reject the proposed action and close this generator before billing.
+  let stage = 'fetch'
+  try {
+    const response = await fetchImpl(endpoint, {
+      method: 'POST', signal, redirect: 'error',
+      headers: { authorization: 'Bearer ' + apiKey, 'content-type': 'application/json', accept: 'text/event-stream' },
+      body: JSON.stringify(body)
+    })
+    if (signal.aborted) {
+      response.body?.cancel().catch(() => {})
+      signal.throwIfAborted()
     }
-    const chunk = JSON.parse(line)
-    check(!chunk.error && Array.isArray(chunk.choices) && !billed)
-    if (stopped) {
-      check(!chunk.choices.length && chunk.usage)
-      onUsage(usage(chunk.usage))
-      billed = true
-      continue
+    stage = 'http'
+    if (response.status !== 200 || !/^text\/event-stream(?:;|$)/i.test(response.headers.get('content-type'))) {
+      response.body?.cancel().catch(() => {})
+      throw new Error('Generation unavailable')
     }
-    check(chunk.choices.length === 1 && chunk.usage == null)
-    const { index, delta, finish_reason: reason } = chunk.choices[0]
-    check(index === 0 && (reason == null || reason === 'stop' || reason === 'tool_calls'))
-    check(delta && !delta.function_call && !delta.refusal && !delta.reasoning_content)
-    check(delta.role == null || delta.role === 'assistant')
-    check(delta.content == null || typeof delta.content === 'string')
-    yield { delta, reason }
-    stopped = reason != null
+    stage = 'stream'
+    let stopped = false, billed = false, done = false
+    for await (const line of lines(response.body, signal)) {
+      stage = 'frame'
+      check(!done)
+      if (line === '[DONE]') {
+        stage = 'done'
+        check(stopped && billed)
+        done = true
+        continue
+      }
+      const chunk = JSON.parse(line)
+      check(!chunk.error && Array.isArray(chunk.choices) && !billed)
+      if (stopped) {
+        stage = 'usage'
+        check(!chunk.choices.length && chunk.usage)
+        onUsage({ ...usage(chunk.usage), qwenFirstMs, qwenUsageMs: elapsed() })
+        stage = 'stream'
+        billed = true
+        continue
+      }
+      stage = 'delta'
+      check(chunk.choices.length === 1 && chunk.usage == null)
+      const { index, delta, finish_reason: reason } = chunk.choices[0]
+      stage = 'finish'
+      check(index === 0 && (reason == null || reason === 'stop' || reason === 'tool_calls'))
+      stage = 'delta'
+      check(delta && !delta.function_call && !delta.refusal && !delta.reasoning_content)
+      check(delta.role == null || delta.role === 'assistant')
+      check(delta.content == null || typeof delta.content === 'string')
+      if (delta.content?.trim() || delta.tool_calls?.length) qwenFirstMs ??= elapsed()
+      stage = 'plan'
+      yield { delta, reason }
+      stage = 'stream'
+      stopped = reason != null
+    }
+    stage = 'done'
+    check(done)
+    stage = null
+  } finally {
+    if (stage && !signal.aborted) onQwenError?.(stage)
   }
-  check(done)
 }
 
 async function* tokens(options) {

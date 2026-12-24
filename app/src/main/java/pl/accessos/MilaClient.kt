@@ -118,7 +118,7 @@ internal object MilaWire {
     }
 }
 
-internal class MilaHttpFailure(code: Int) : Exception() {
+internal class MilaHttpFailure(val code: Int) : Exception() {
     val hint = when (code) {
         401 -> "Serwer odrzucił kod telefonu. Sprawdź połączenie Mili w ustawieniach."
         403 -> "Serwer nie pozwala teraz na rozmowę. Wybierz rozmowę bez internetu."
@@ -127,13 +127,35 @@ internal class MilaHttpFailure(code: Int) : Exception() {
     }
 }
 
-internal class MilaClient(private val profile: MilaProfile,
+internal class MilaClient(private var profile: MilaProfile?,
     private val open: (String)->HttpURLConnection) {
     constructor(profile: MilaProfile) : this(profile, {
         URL(profile.origin + it).openConnection() as HttpsURLConnection
     }) {
         require(MilaEndpoint.provisionable)
     }
+    constructor() : this(null, {
+        URL(BuildConfig.MILA_ORIGIN + it).openConnection() as HttpsURLConnection
+    }) { require(MilaEndpoint.provisionable) }
+
+    fun exchange(pin: String, external: Boolean): MilaProfile {
+        check(profile == null && pin.matches(Regex("[0-9]{8}")))
+        val next = request("/v1/pair", JSONObject().put("pin", pin), "application/json") { input ->
+            val reader = input.bufferedReader(Charsets.UTF_8)
+            val text = StringBuilder()
+            while (true) {
+                val c = reader.read()
+                if (c < 0) break
+                require(text.length < 200)
+                text.append(c.toChar())
+            }
+            MilaProfile(BuildConfig.MILA_ORIGIN, JSONObject(text.toString()).getString("token"), external)
+        }
+        check(!cancelled.get())
+        profile = next
+        return next
+    }
+
     private val cancelled=AtomicBoolean()
     @Volatile private var active: HttpURLConnection? = null
     @Volatile var checkOnly = false
@@ -156,7 +178,7 @@ internal class MilaClient(private val profile: MilaProfile,
                 readTimeout = if (path == "/v2/turn") 23000 else 18000
                 instanceFollowRedirects = false
                 useCaches = false
-                setRequestProperty("Authorization","Bearer "+profile.bearer)
+                if (path != "/v1/pair") setRequestProperty("Authorization","Bearer "+checkNotNull(profile).bearer)
                 setRequestProperty("Accept",expected)
                 setRequestProperty("Accept-Encoding","identity")
                 if (body!=null) {
@@ -232,7 +254,7 @@ internal class MilaClient(private val profile: MilaProfile,
     }
 
     fun speech(voice:String,text:String, write:(ByteArray)->Unit) {
-        require(profile.externalVoice && voice!="local" && text.length in 1..450)
+        require(profile?.externalVoice == true && voice!="local" && text.length in 1..450)
         request("/v1/speech",JSONObject().put("voice",voice).put("text",text),"audio/pcm") { input ->
             val buf=ByteArray(4096)
             var bytes=0

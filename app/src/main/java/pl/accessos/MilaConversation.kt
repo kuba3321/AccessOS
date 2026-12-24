@@ -61,7 +61,8 @@ internal class MilaConversation(
     private val state: (String) -> Unit,
     private val dismiss: () -> Unit,
     private val microphone: MilaEar = MilaListen(context),
-    private val client: (MilaProfile) -> MilaClient = { MilaClient(it) }
+    private val client: (MilaProfile) -> MilaClient = { MilaClient(it) },
+    private val level: (Float) -> Unit = {}
 ) {
     private val session = MilaSession(online = profile != null)
     private val memory = MilaMemory()
@@ -151,7 +152,10 @@ internal class MilaConversation(
                     idle.cancel()
                     if (session.current(work)) {
                         metrics.interrupted++
+                        val cutAt = SystemClock.elapsedRealtime()
+                        if (started && !waiting) session.breakSpeech(work)
                         interrupt()
+                        android.util.Log.i("MilaTiming", "cancel_ms=" + (SystemClock.elapsedRealtime() - cutAt))
                     }
                     state("Słucham pytania")
                 }
@@ -188,6 +192,7 @@ internal class MilaConversation(
         // A pause leaves the current conversation open for the next question.
         // It must never enter provider history or trigger another answer.
         if (control == MilaInterruption.PAUSE) return listen()
+        android.util.Log.i("MilaTiming", "final")
         val id = session.begin(text)
         work = id
         localResult = false
@@ -210,7 +215,7 @@ internal class MilaConversation(
             accept(id,MilaFrame("done"))
             return
         }
-        val history = session.history
+        val history = session.takeContext()
         val options = voices
         val call = client(profile)
         request = call
@@ -323,7 +328,11 @@ internal class MilaConversation(
             if (!active()) return
             microphone.speaking(text)
             started = true
-            if (cue == null && metrics.lastStartMs < 0) metrics.lastStartMs = SystemClock.elapsedRealtime() - time
+            if (cue == null && metrics.lastStartMs < 0) {
+                metrics.lastStartMs = SystemClock.elapsedRealtime() - time
+                android.util.Log.i("MilaTiming","decision_ms=" + metrics.lastDecisionMs +
+                    " playback_ms=" + metrics.lastStartMs)
+            }
             state(if (cue == null) "Odpowiadam" else "Sprawdzam")
         }
         fun done(ok: Boolean) {
@@ -347,7 +356,7 @@ internal class MilaConversation(
             voice.say(text, 1f, ::audible, ::done)
             return
         }
-        val player = MilaVoiceStream(context, ::audible, ::done, voice.currentRoute)
+        val player = MilaVoiceStream(context, ::audible, ::done, voice.currentRoute) { if (active()) level(it) }
         reading = player
         val call = if (clip == null) client(checkNotNull(profile)) else null
         synth = call

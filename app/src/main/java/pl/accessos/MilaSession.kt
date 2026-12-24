@@ -21,6 +21,20 @@ internal class MilaExchange(val user: String, val answer: String)
 internal class MilaSession(private val online: Boolean = false) {
     private val turns = mutableListOf<MilaExchange>()
     val history get() = turns.toList()
+    private var cutOff: MilaExchange? = null
+    // A follow-up may refer to a topic even when none of the answer was completed.
+    // The marker is consumed once and never becomes a committed answer or a tool result.
+    fun breakSpeech(id: Long) {
+        if (!current(id)) return
+        if (online && done && chosen == null && parts.isNotEmpty())
+            cutOff = MilaExchange(question, "Wypowiedź została przerwana w trakcie wyjaśnienia.")
+        interrupt()
+    }
+    fun takeContext(): List<MilaExchange> {
+        val previous = cutOff ?: return history
+        cutOff = null
+        return turns.takeLast(5) + previous
+    }
     private var epoch = 0L
     private var closed = false
     private var question = ""
@@ -46,6 +60,7 @@ internal class MilaSession(private val online: Boolean = false) {
     fun close() {
         closed = true
         interrupt()
+        cutOff = null
         turns.clear()
     }
 

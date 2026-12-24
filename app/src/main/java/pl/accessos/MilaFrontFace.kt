@@ -33,7 +33,7 @@ internal class MilaFrontFace(
     init {
         orientation = VERTICAL
         gravity = Gravity.CENTER_HORIZONTAL
-        setBackgroundColor(Ice.night)
+        background = context.milaBackground()
         stop.accessibilityTraversalBefore = status.id
         val upper = area()
         val lower = area()
@@ -47,7 +47,9 @@ internal class MilaFrontFace(
             }, LayoutParams(-2, -2).apply { bottomMargin = owner.ice(12) })
         }
         if (!compact && config.screenHeightDp >= 720) {
-            upper.addView(art, LayoutParams(-1, owner.ice(146)))
+            // Reserve room for a two-line heading above the fixed centre action.
+            val height = ((config.screenHeightDp - 540) / 2).coerceIn(92, 182)
+            upper.addView(art, LayoutParams(-1, owner.ice(height)))
         }
         upper.addView(status, LayoutParams(-1, -2))
         lower.addView(talk, LayoutParams(-2, -2))
@@ -55,17 +57,22 @@ internal class MilaFrontFace(
         lower.addView(detail, LayoutParams(-1, -2).apply { topMargin = owner.ice(12) })
     }
 
+    fun level(value: Float) = art.level(value)
+
     fun update(caption: String, waiting: Boolean) {
         status.text = if (waiting) "Mikrofon wyłączony" else caption
+        val stage = milaStage(status.text.toString())
+        status.setTextColor(if (stage == MilaStage.ERROR) Ice.warm else Ice.white)
         art.stage(status.text.toString())
         talk.visibility = if (waiting) VISIBLE else GONE
-        trace.visibility = if (!short && !waiting && caption.startsWith("Słucham")) VISIBLE else GONE
+        trace.visibility = if (!short && !waiting && stage.audio) VISIBLE else GONE
         detail.visibility = if (short && waiting) GONE else VISIBLE
-        detail.setText(when {
-            waiting -> R.string.mila_confirm
-            short && online -> R.string.mila_cloud
-            short -> R.string.mila_offline
-            else -> R.string.mila_close
-        })
+        detail.text = when {
+            stage == MilaStage.ERROR -> "Wróć do ekranu głównego. Sprawdź połączenie lub wybierz rozmowę bez internetu."
+            waiting -> context.getString(R.string.mila_confirm)
+            short -> "STOP kończy rozmowę."
+            stage == MilaStage.LISTEN -> "Możesz mówić. Dotknij środka ekranu, żeby zakończyć rozmowę."
+            else -> context.getString(R.string.mila_close)
+        }
     }
 }

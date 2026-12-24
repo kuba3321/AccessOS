@@ -2,12 +2,12 @@
     <string name="mila_launch">Rozmawiaj z Milą Live</string>
     <string name="mila_option">AccessOS Live</string>
     <string name="mila_setup_2">Potrzebuję zgody na połączenie.</string>
-    <string name="mila_setup_3">Sprawdź kod telefonu. Powinien mieć 43 znaki.</string>
+    <string name="mila_setup_3">Potrzebujesz 8 cyfr. Jeśli kod wygasł lub został już użyty, wygeneruj nowy.</string>
     <string name="mila_setup_4">Sprawdzam dostęp bez wysyłania pytań.</string>
-    <string name="mila_setup_5">Nie udało się połączyć. Sprawdź internet, adres i kod.</string>
+    <string name="mila_setup_5">Nie udało się połączyć. Sprawdź internet i spróbuj ponownie z nowym kodem.</string>
     <string name="mila_setup_6">Nie udało się bezpiecznie zapisać ustawień.</string>
     <string name="mila_setup_7">Połączenie zapisane. Wróć do ekranu głównego i wybierz Mów.</string>
-    <string name="mila_setup_8">Sprawdzanie anulowane.</string>
+    <string name="mila_setup_8">Przerwano. Jeśli kod już nie działa, wygeneruj nowy.</string>
     <string name="mila_role">Wywoływanie Mili jako asystenta systemowego</string>
     <string name="mila_title">Tu Mila</string>
     <string name="mila_hint">Dotknij środka ekranu. Po podwójnej wibracji zadaj pytanie.</string>

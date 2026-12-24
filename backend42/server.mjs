@@ -1,3 +1,4 @@
+import { ledger, storage } from './ledger.mjs'
 import { createHash, timingSafeEqual } from 'node:crypto'
 import { once } from 'node:events'
 import { createServer } from 'node:http'
@@ -28,7 +29,12 @@ export function settings(env) {
   if (!allowed(env.QWEN_API_KEY, 512) || env.QWEN_SCOPE !== 'international' ||
       !Number.isSafeInteger(maxTurns) || maxTurns < 1 ||
       !Number.isSafeInteger(maxSpeechChars) || maxSpeechChars < 0) throw Error('Invalid configuration')
-  return { maxTurns, maxSpeechChars, hash, apiKey: env.QWEN_API_KEY,
+  if(env.K_SERVICE && !env.USAGE_BUCKET)throw Error('Missing accounting')
+  const book=env.USAGE_BUCKET && ledger(storage(env.USAGE_BUCKET),{
+    dayTurns:maxTurns, dayChars:maxSpeechChars,
+    monthTurns:Number(env.MONTH_TURNS),monthChars:Number(env.MONTH_CHARS)
+  })
+  return { ...(book ? {book} : {}), maxTurns, maxSpeechChars, hash, apiKey: env.QWEN_API_KEY,
     voices: maxSpeechChars ? elevenVoices(env) : [] }
 }
 
@@ -141,11 +147,13 @@ async function eleven(options) {
   return (await import('./eleven.mjs')).eleven(options)
 }
 
-export function makeServer({ hash, apiKey, maxTurns, maxSpeechChars, voices, turn = qwen, plan = qwenPlan, speech = eleven,
+export function makeServer({ hash, apiKey, book, maxTurns, maxSpeechChars, voices, turn = qwen, plan = qwenPlan, speech = eleven,
   turnMs = 20_000, speechMs = 30_000, log = entry => console.log(JSON.stringify(entry)) }) {
   const checkOnly = maxTurns === 0
   const available = ['local', ...voices.filter(v => !checkOnly && maxSpeechChars && v !== 'local' && ids.includes(v))]
-  const slots = limits(maxTurns, maxSpeechChars)
+  const slots = book ? limits(Infinity, Infinity) : limits(maxTurns, maxSpeechChars)
+  const attempts = []
+  let firstRequest=true
   const record = statistics()
   return createServer({ headersTimeout: 8000, requestTimeout: 10_000 }, async (req, res) => {
     const start = performance.now()
@@ -157,7 +165,42 @@ export function makeServer({ hash, apiKey, maxTurns, maxSpeechChars, voices, tur
       res.writeHead(status, { 'Content-Length': '0', Connection: 'close' })
       res.end()
     }
-    if (!authenticated(req, hash)) return fail(401)
+    const cold=firstRequest
+    firstRequest=false
+    if(book && cold)log({event:'instance_start',uptimeMs:Math.round(process.uptime()*1000)})
+    let device=authenticated(req,hash)?'owner':false
+    if(book && !checkOnly){
+      const respond=value=>{
+        res.writeHead(200,{'Content-Type':'application/json'})
+        res.end(JSON.stringify(value))
+      }
+      try {
+        const pair=req.method==='POST' && req.url==='/v1/pair'
+        if(!device){
+          const raw=req.headersDistinct.authorization
+          if(!pair && (raw?.length!==1 || !/^Bearer [a-zA-Z0-9_-]{43}$/.test(raw[0])))return fail(401)
+          const now=Date.now()
+          while(attempts.length && attempts[0]<now-60000)attempts.shift()
+          if(attempts.length>=30)return fail(429)
+          if(pair){
+            attempts.push(now)
+            const data=await parseBody(req)
+            if(!shape(data,['pin'])||typeof data.pin!=='string'||!/^\d{8}$/.test(data.pin))return fail(400)
+            const token=await book.exchange(data.pin)
+            return token ? respond({token}) : fail(401)
+          }
+          device=await book.authorize(raw[0].slice(7))
+          if(!device)attempts.push(now)
+        }
+        if(device && req.method==='POST' && req.url==='/v1/invite'){
+          if(device!=='owner')return fail(403)
+          if(!shape(await parseBody(req),[]))return fail(400)
+          return respond({pin:await book.invite()})
+        }
+      }catch(e){return fail(e instanceof InvalidInput?e.status:503)}
+    }
+    if(res.destroyed || (req.destroyed && !req.complete))return
+    if (!device) return fail(401)
     if (req.method === 'GET' && req.url === '/v1/voices') {
       if (checkOnly) res.setHeader('X-Mila-Mode', 'check')
       res.writeHead(200, { 'Content-Type': 'application/json' })
@@ -170,7 +213,7 @@ export function makeServer({ hash, apiKey, maxTurns, maxSpeechChars, voices, tur
     const budget = isTurn ? 'turn' : 'speech'
     const controller = new AbortController()
     const { signal } = controller
-    let acquired = false, firstMs, outcome = 'error'
+    let upstream, ticket, acquired = false, firstMs, outcome = 'error'
     const info = isTurn ? { usd: null } : { reportedChars: null }
     const deadline = setTimeout(() => {
       outcome = 'timeout'
@@ -187,6 +230,7 @@ export function makeServer({ hash, apiKey, maxTurns, maxSpeechChars, voices, tur
       signal.throwIfAborted()
       if (!res.headersSent) {
         firstMs = Math.round(performance.now() - start)
+        if(book)info.upstreamMs=Math.round(performance.now()-upstream)
         res.writeHead(200, { 'Content-Type': isTurn ? 'application/x-ndjson; charset=utf-8' : 'audio/pcm' })
       }
       if (!res.write(data)) await once(res, 'drain', { signal })
@@ -201,13 +245,22 @@ export function makeServer({ hash, apiKey, maxTurns, maxSpeechChars, voices, tur
       }
       if (!slots.take(budget, input.text.length)) return fail(429)
       acquired = true
+      if(book){
+        ticket=await book.reserve(device,budget,input.text.length)
+        if(!ticket){outcome='limit';return fail(429)}
+        signal.throwIfAborted()
+      }
+      upstream=performance.now()
       if (isTurn) {
         input.voices = input.voices.filter(v => available.includes(v))
         await sendTurn(route === 'plan' ? plan : turn, { input, signal, apiKey,
+          onQwenError: stage => {
+            if (['fetch','http','stream','frame','delta','finish','usage','plan','done'].includes(stage)) info.qwenError = stage
+          },
           onRefusal: category => {
             if (['source', 'claim', 'end', 'model', 'format'].includes(category)) info.refusal = category
           },
-          onUsage: ({ usd, input, output }) => Object.assign(info, { usd, input, output })
+          onUsage: ({ usd, input, output, qwenFirstMs, qwenUsageMs }) => Object.assign(info, { usd, input, output, qwenFirstMs, qwenUsageMs })
         }, send)
       } else {
         info.requestedChars = input.text.length
@@ -216,6 +269,11 @@ export function makeServer({ hash, apiKey, maxTurns, maxSpeechChars, voices, tur
         }, send)
       }
       signal.throwIfAborted()
+      if(ticket){
+        info.accounted=await book.finish(ticket,info).catch(()=>false)
+        ticket=null
+        signal.throwIfAborted()
+      }
       res.end()
       outcome = 'ok'
     } catch (e) {
@@ -225,7 +283,8 @@ export function makeServer({ hash, apiKey, maxTurns, maxSpeechChars, voices, tur
       clearTimeout(deadline)
       if (acquired) {
         slots.release(budget)
-        log({ route, outcome, firstMs, elapsedMs: Math.round(performance.now() - start),
+        if(ticket)info.accounted=await book.finish(ticket,info).catch(()=>false)
+        log({ route, outcome, firstMs, ...(book ? {cold} : {}), elapsedMs: Math.round(performance.now() - start),
           ...record(route, outcome, firstMs), ...info })
       }
     }

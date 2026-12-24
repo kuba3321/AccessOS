@@ -1,5 +1,9 @@
 # AccessOS
 
+**0.4.6 · prywatny pilot** · [Odbiór i ograniczenia](dowody/0.4.6/README.md) · [Uruchomienie na Galaxy](docs/Samsung046.md) · [Decyzje](docs/adr/0016-rozmowa.md). Właściciel wystawia kod ważny pięć minut. Online działa przez HTTPS do Cloud Run, bez pośrednika na komputerze. Wartości pomiarów i mikrofon pozostają na telefonie. Nie używaj pilota do decyzji finansowych, istotnych terminów ani przekazywania sekretów. Nie uruchamiaj prób z TalkBackiem bez zlecenia. Nie publikuj APK, nagrań ani zawartości prywatnych katalogów. Starsze wpisy dotyczą wskazanych w nich wydań.
+
+Przed próbami sprawdź aktywną rewizję, stan limitów i izolację urządzenia. Nie zeruj licznika. Zestaw 50 tur jest regresją, 10 dodatkowych przypadków pozostaw na niezależną próbę. 5576 to jednorazowe środowisko tej próby bez kont. Nie używaj numeru portu jako dowodu tożsamości. Wykorzystaj Kombai Gallery, dostępne bezpłatne funkcje Kombai i Figma do recenzji interfejsu. Sprawdzaj niezależnie dostęp do galerii i prywatnego projektu. Zachowaj natywny stos Kotlin.
+
 **0.4.5-voice.2** · [Wdrożenie i próby](dowody/0.4.5-voice.2/README.md). Pilot z Cloud Run w Warszawie, Qwen International i ElevenLabs Flash v2.5. Dostępne głosy to Elara, Hekate i Lira. Starsze opisy pracy lokalnej i oczekiwania na wdrożenie dotyczą wcześniejszych buildów. Nie zmieniaj abonamentu ani nie wysyłaj prywatnych danych w testach.
 Do prób używaj wyłącznie fikcyjnych danych i wyznaczonego AVD bez kont. Przed zmianami potwierdź wersję aktywnej rewizji, zakres IAM, działanie STOP i wycofanie. Bez podglądu sekretów ani kodu telefonu. Koszty testów kontroluj na podstawie zbiorczych metryk bez treści.
 

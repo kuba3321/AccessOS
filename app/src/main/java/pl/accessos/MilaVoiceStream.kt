@@ -12,10 +12,37 @@ import java.nio.ByteOrder
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
+import kotlin.math.sqrt
 
 internal interface MilaVoiceOutput : DuplexOutput {
     fun outputs(): Set<Int>
     fun endInput()
+}
+
+// Keep only the energy of each 40 ms block until the device actually plays it.
+private class PlaybackLevels(private val report: (Float) -> Unit) {
+    private val pending = ArrayDeque<Pair<Long, Float>>()
+    private var power = 0L
+    private var count = 0
+
+    fun accepted(frames: Long, pcm: ShortArray, offset: Int, length: Int) {
+        repeat(length) { i ->
+            val value = pcm[offset + i].toLong()
+            power += value * value
+            if (++count == OUTPUT_RATE / 25) seal(frames + i + 1)
+        }
+    }
+
+    fun seal(frames: Long) {
+        if (count == 0) return
+        pending.addLast(frames to (sqrt(power.toDouble() / count) / 4800).coerceAtMost(1.0).toFloat())
+        power = 0
+        count = 0
+    }
+
+    fun presented(head: Long) {
+        while (pending.isNotEmpty() && pending.first().first <= head) report(pending.removeFirst().second)
+    }
 }
 
 // One producer off the UI thread, one AudioTrack owner. No microphone or persistent queue.
@@ -25,10 +52,12 @@ internal class MilaVoiceStream(
     private val post: (() -> Unit) -> Unit,
     private val started: () -> Unit,
     private val done: (Boolean) -> Unit,
-    private val route: TurnRoute = TurnRoute()
+    private val route: TurnRoute = TurnRoute(),
+    private val onLevel: ((Float) -> Unit)? = null
 ) {
-    constructor(context: Context, started: () -> Unit, done: (Boolean) -> Unit, route: TurnRoute = TurnRoute()) : this(
-        outputFactory(context), mainDispatcher(), started, done, route
+    constructor(context: Context, started: () -> Unit, done: (Boolean) -> Unit, route: TurnRoute = TurnRoute(),
+        onLevel: ((Float) -> Unit)? = null) : this(
+        outputFactory(context), mainDispatcher(), started, done, route, onLevel
     )
 
     private val queue = ArrayBlockingQueue<ByteArray>(12)
@@ -106,6 +135,9 @@ internal class MilaVoiceStream(
             var began = false
             var pending: Byte? = null
             var progressed = System.nanoTime()
+            val levels = onLevel?.let { callback ->
+                PlaybackLevels { value -> if (!stopped) post { if (!stopped) callback(value) } }
+            }
 
             fun observe() {
                 check(!route.changed(output.outputs()))
@@ -117,6 +149,7 @@ internal class MilaVoiceStream(
                     began = true
                     post { if (!stopped) started() }
                 }
+                levels?.presented(head)
                 check(System.nanoTime() - progressed < if (head < frames) 3_000_000_000L else 30_000_000_000L)
             }
 
@@ -129,6 +162,8 @@ internal class MilaVoiceStream(
                 }
                 if (chunk === end) {
                     if (pending != null || first == Long.MAX_VALUE) return false
+                    levels?.seal(frames)
+                    levels?.presented(head)
                     output.endInput()
                     while (!stopped && head < frames) {
                         observe()
@@ -145,6 +180,7 @@ internal class MilaVoiceStream(
                     if (index >= 0) first = frames + index
                 }
                 var offset = 0
+                var lastWrite = System.nanoTime()
                 while (!stopped && offset < pcm.size) {
                     val count = minOf(OUTPUT_RATE / 50, pcm.size - offset)
                     check(!route.changed(output.outputs()))
@@ -152,10 +188,12 @@ internal class MilaVoiceStream(
                     val n = output.write(pcm, offset, count)
                     check(n in 0..count)
                     if (n > 0) {
-                        if (head >= frames) progressed = System.nanoTime()
+                        lastWrite = System.nanoTime()
+                        if (head >= frames) progressed = lastWrite
+                        levels?.accepted(frames, pcm, offset, n)
                         frames += n
                         offset += n
-                    }
+                    } else check(System.nanoTime() - lastWrite < 3_000_000_000L)
                     observe()
                     if (n == 0) Thread.sleep(4)
                 }

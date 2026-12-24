@@ -21,12 +21,13 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 internal object Ice {
-    const val night = 0xff08121d.toInt()
-    const val surface = 0xff112333.toInt()
-    const val stroke = 0xff2a4054.toInt()
+    const val night = 0xff070e1c.toInt()
+    const val horizon = 0xff14263f.toInt()
+    const val surface = 0xff142237.toInt()
+    const val stroke = 0xff32435e.toInt()
     const val white = 0xfff4f9ff.toInt()
     const val quiet = 0xffb4c7d9.toInt()
-    const val frost = 0xff84f0d8.toInt()
+    const val frost = 0xff83f4da.toInt()
     const val ink = 0xff061b25.toInt()
     const val warm = 0xffffb19f.toInt()
     const val iris = 0xffc0baff.toInt()
@@ -39,6 +40,21 @@ internal fun Context.surface(fill: Int, radius: Int, edge: Int? = null) = Gradie
     setColor(fill)
     cornerRadius = ice(radius).toFloat()
     if (edge != null) setStroke(ice(1).coerceAtLeast(1), edge)
+}
+
+internal fun Context.milaBackground() = GradientDrawable(
+    GradientDrawable.Orientation.TOP_BOTTOM,
+    intArrayOf(Ice.horizon, Ice.night, Ice.night)
+)
+
+private fun Context.voiceActionBackground(stop: Boolean): Drawable {
+    val tint = if (stop) intArrayOf(0xffffc6aa.toInt(), Ice.warm) else
+        intArrayOf(Ice.frost, 0xff93e5ff.toInt())
+    val fill = GradientDrawable(GradientDrawable.Orientation.TL_BR, tint).apply {
+        cornerRadius = ice(48).toFloat()
+        setStroke(ice(1), 0x55ffffff)
+    }
+    return RippleDrawable(ColorStateList.valueOf(0x44ffffff), fill, surface(Ice.white, 48))
 }
 
 internal fun Context.touch(fill: Int = Ice.surface, radius: Int = 16) = RippleDrawable(
@@ -158,7 +174,7 @@ internal fun Context.iconAction(icon: Glyph, description: String, action: () -> 
 internal class VoiceAction(context: Context, private val stop: Boolean, compact: Boolean = false) : Button(context) {
     var enableAfterMs = 0L
     init {
-        val pad = context.ice(if (compact) 12 else 30)
+        val pad = context.ice(if (compact) 12 else 24)
         val height = context.ice(if (compact) 52 else 72)
         isAllCaps = false
         text = if (stop) "STOP" else "Mów"
@@ -174,12 +190,12 @@ internal class VoiceAction(context: Context, private val stop: Boolean, compact:
         )
         compoundDrawablePadding = context.ice(if (compact) 6 else 10)
         stateListAnimator = null
-        background = context.touch(if (stop) Ice.warm else Ice.frost, 48)
+        background = context.voiceActionBackground(stop)
         isSoundEffectsEnabled = false
         isHapticFeedbackEnabled = false
         minHeight = height
         minimumHeight = height
-        minWidth = if (compact) context.ice(48) else context.ice(206)
+        minWidth = if (compact) context.ice(48) else context.ice(234)
         minimumWidth = minWidth
     }
 

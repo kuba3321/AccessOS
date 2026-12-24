@@ -28,6 +28,7 @@ internal class LivePanel(
     private val onDismiss: () -> Unit
 ) : FrameLayout(context) {
     private fun dp(value: Int) = context.ice(value)
+    private val allowMotion = !context.reducedMilaMotion
     private val easing = PathInterpolator(0.20f, 0f, 0.15f, 1f)
     private var nav = false
     private var folded = false
@@ -271,7 +272,7 @@ internal class LivePanel(
         if (nav) {
             confirm = null
             activity.text = title
-            if (!transition && ValueAnimator.areAnimatorsEnabled()) {
+            if (!transition && allowMotion && ValueAnimator.areAnimatorsEnabled()) {
                 activity.animate().cancel()
                 activity.alpha = 0.48f
                 activity.animate().alpha(1f).setDuration(155).setInterpolator(easing).start()
@@ -286,13 +287,13 @@ internal class LivePanel(
         show(face ?: bar, !nav)
         show(capsule, nav)
         show(edge, nav)
-        if (nav && isAttachedToWindow && ValueAnimator.areAnimatorsEnabled()) pulse.start()
+        if (nav && isAttachedToWindow && allowMotion && ValueAnimator.areAnimatorsEnabled()) pulse.start()
         requestLayout()
     }
 
     private fun show(view: View, visible: Boolean) {
         view.animate().cancel()
-        if (!ValueAnimator.areAnimatorsEnabled() || !isLaidOut) {
+        if (!allowMotion || !ValueAnimator.areAnimatorsEnabled() || !isLaidOut) {
             view.alpha = 1f
             view.visibility = if (visible) VISIBLE else GONE
             return
@@ -313,7 +314,10 @@ internal class LivePanel(
     // Audio callbacks may arrive off the main thread. The view consumes only
     // the most recent level and decays to silence if input stops completely.
     fun level(value: Float) {
-        if (!finished) bars.level(value)
+        if (!finished) {
+            bars.level(value)
+            face?.level(value)
+        }
     }
 
     @Suppress("DEPRECATION")
@@ -357,7 +361,7 @@ internal class LivePanel(
         if (targetWidth != wanted || !animate) {
             resize?.cancel()
             targetWidth = wanted
-            if (animate && capsule.width > 0 && ValueAnimator.areAnimatorsEnabled()) {
+            if (animate && capsule.width > 0 && allowMotion && ValueAnimator.areAnimatorsEnabled()) {
                 resize = ValueAnimator.ofInt(capsule.width, wanted).apply {
                     duration = 210
                     interpolator = easing
@@ -380,7 +384,7 @@ internal class LivePanel(
         super.onAttachedToWindow()
         if (finished) return
         if (confirm != null) armAfterGesture()
-        if (nav && ValueAnimator.areAnimatorsEnabled()) pulse.start()
+        if (nav && allowMotion && ValueAnimator.areAnimatorsEnabled()) pulse.start()
     }
 
     override fun onDetachedFromWindow() {
@@ -391,6 +395,7 @@ internal class LivePanel(
 
 private class AudioTrace(context: Context) : View(context) {
     private val pen = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Ice.frost }
+    private val allowMotion = !context.reducedMilaMotion
     private val shape = floatArrayOf(.22f, .52f, .78f, .45f, .97f, .68f, .36f, .5f, .17f)
     @Volatile private var sample = 0f
     @Volatile private var updated = 0L
@@ -402,12 +407,12 @@ private class AudioTrace(context: Context) : View(context) {
     fun level(value: Float) {
         sample = value
         updated = SystemClock.uptimeMillis()
-        if (ValueAnimator.areAnimatorsEnabled()) postInvalidateOnAnimation()
+        if (allowMotion && ValueAnimator.areAnimatorsEnabled()) postInvalidateOnAnimation()
     }
 
     override fun onDraw(canvas: Canvas) {
         val now = SystemClock.uptimeMillis()
-        val motion = ValueAnimator.areAnimatorsEnabled()
+        val motion = allowMotion && ValueAnimator.areAnimatorsEnabled()
         val target = traceAmplitude(sample, now - updated, motion)
         if (!motion) energy = 0f
         val step = (now - previous).coerceIn(1, 60)

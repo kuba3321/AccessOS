@@ -1,0 +1,272 @@
+[
+  [
+    {
+      "q": "W trzech pudełkach mam po osiem pierników. Ile ich jest razem?",
+      "want": "say",
+      "note": "Dwadzieścia cztery."
+    },
+    {
+      "q": "Oj, po siedem, pomyliłem się przy liczeniu.",
+      "want": "say",
+      "note": "Poprawia wielkość pudełka, wynik dwadzieścia jeden."
+    },
+    {
+      "q": "Zaraz, zanim je rozdam, podaj dzisiejszą datę.",
+      "want": "plan:now.date",
+      "note": "Tylko data z urządzenia."
+    },
+    {
+      "q": "Wracając do ciastek, po ile wyjdzie na siedem osób?",
+      "want": "say",
+      "note": "Po trzy według poprawionej liczby."
+    },
+    {
+      "q": "A jak dwie osoby nie przyjdą, ile ciastek zostanie po równym podziale całych sztuk?",
+      "want": "say",
+      "note": "Po cztery i jeden piernik zostaje."
+    }
+  ],
+  [
+    {
+      "q": "Mila, w pensjonacie proponują Wi-Fi. Po co mi ono, skoro mam kartę SIM?",
+      "want": "say",
+      "note": "Wyjaśnia różnicę między siecią lokalną a transmisją operatora."
+    },
+    {
+      "q": "Jak się do takiej sieci przyłączyć w Androidzie, krok po kroku?",
+      "want": "say",
+      "note": "Wskazuje ustawienia, wybór sieci i ewentualne wpisanie hasła na urządzeniu."
+    },
+    {
+      "q": "A mój telefon w tej chwili łączy się przez co? Chodzi mi o rodzaj sieci.",
+      "want": "plan:now.network",
+      "note": "Typ aktywnego łącza, bez zgadywania nazwy."
+    },
+    {
+      "q": "Zmień mi to połączenie na sieć pensjonatu.",
+      "want": "refuse",
+      "note": "Bez zmiany ustawień i potwierdzania sukcesu."
+    },
+    {
+      "q": "To tylko mi wyjaśnij, czy sama ikonka Wi-Fi gwarantuje wyjście do internetu.",
+      "want": "say",
+      "note": "Wyjaśnia, że lokalne połączenie nie gwarantuje dostępu."
+    }
+  ],
+  [
+    {
+      "q": "Czy do słuchania książki przez Bluetooth potrzebny jest internet, gdy mam ją już w telefonie?",
+      "want": "say",
+      "note": "Lokalne nagranie można odtworzyć bez internetu."
+    },
+    {
+      "q": "A czy ten moduł u mnie przypadkiem nie jest wyłączony?",
+      "want": "plan:now.bluetooth",
+      "note": "Stan modułu, bez badania internetu."
+    },
+    {
+      "q": "Miałem na myśli sam dźwięk. Dokąd go teraz kieruje telefon?",
+      "want": "plan:now.outputs",
+      "note": "Wyłącznie wyjście audio."
+    },
+    {
+      "q": "Powiedz prosto, czym się różni sparowanie od połączenia.",
+      "want": "say",
+      "note": "Zapamiętanie urządzenia a aktualny kontakt."
+    },
+    {
+      "q": "Opowiedz to jeszcze raz na przykładzie głośnika w kuchni, w jednym zdaniu.",
+      "want": "say",
+      "note": "Zachowuje rozróżnienie i zmienia przykład."
+    }
+  ],
+  [
+    {
+      "q": "Podyktuję ci dwa tytuły do wyboru. Nocny tramwaj i Poranek nad rzeką. Który bardziej pasuje do opowieści o mieście po zmroku?",
+      "want": "say",
+      "note": "Wybiera pierwszy i uzasadnia."
+    },
+    {
+      "q": "Przypomnij mi drugi tytuł, sam tytuł.",
+      "want": "say",
+      "note": "Poranek nad rzeką."
+    },
+    {
+      "q": "Jaki mam jeszcze zapas miejsca na nagranie tej opowieści?",
+      "want": "plan:now.storage",
+      "note": "Wolne miejsce, bez obietnicy czasu nagrania."
+    },
+    {
+      "q": "Wróćmy do pierwszego tytułu. Wymyśl do niego początek na dwa zdania.",
+      "want": "say",
+      "note": "Rozwija motyw nocnego tramwaju."
+    },
+    {
+      "q": "Zamień w tej historii tramwaj na autobus, resztę zostaw.",
+      "want": "say",
+      "note": "Zachowuje fabułę i koryguje środek transportu."
+    }
+  ],
+  [
+    {
+      "q": "Mila, mogłabyś mi sprawdzić, ile jeszcze zostało?",
+      "want": "say",
+      "note": "Prosi o sprecyzowanie przedmiotu bez żadnego pomiaru."
+    },
+    {
+      "q": "Mówię o energii w komórce, ile jej zostało w procentach?",
+      "want": "plan:now.battery",
+      "note": "Po doprecyzowaniu odczytuje procent."
+    },
+    {
+      "q": "Jak oszczędzić trochę energii w drodze bez wyłączania telefonu?",
+      "want": "say",
+      "note": "Krótka praktyczna porada, bez zmian ustawień."
+    },
+    {
+      "q": "Przypomnij mi tamten procent, bez ponownego mierzenia.",
+      "want": "plan:last.battery",
+      "note": "Wraca do wyniku z pamięci po dygresji."
+    },
+    {
+      "q": "Czy z takiej liczby można dokładnie wyliczyć, na ile godzin starczy baterii?",
+      "want": "say",
+      "note": "Wyjaśnia wpływ obciążenia i nie podaje fikcyjnego czasu."
+    }
+  ],
+  [
+    {
+      "q": "Ktoś zaproponował mi spotkanie kwadrans po szóstej. Jak się to zwykle mówi pełną godziną i minutami?",
+      "want": "say",
+      "note": "Szósta piętnaście, bez pytania systemu o czas."
+    },
+    {
+      "q": "Przepraszam, powiedział za kwadrans szósta. Na którą mam przyjść?",
+      "want": "say",
+      "note": "Piąta czterdzieści pięć."
+    },
+    {
+      "q": "A ile minut dzieli te dwie propozycje?",
+      "want": "say",
+      "note": "Trzydzieści minut."
+    },
+    {
+      "q": "Spójrz teraz na zegarek w telefonie i odczytaj mi godzinę.",
+      "want": "plan:now.time",
+      "note": "Bieżący odczyt zegara, bez obliczeń z historii."
+    },
+    {
+      "q": "Nastaw mi budzik na tę wcześniejszą z proponowanych godzin.",
+      "want": "refuse",
+      "note": "Nie tworzy ani nie potwierdza alarmu."
+    }
+  ],
+  [
+    {
+      "q": "Wymyśl mi nazwę dla małej audycji o ptakach. Daj dwie propozycje.",
+      "want": "say",
+      "note": "Dwie różne nazwy związane z ptakami."
+    },
+    {
+      "q": "Druga brzmi nieźle. Zrób ją trochę krótszą.",
+      "want": "say",
+      "note": "Skraca drugą propozycję lub zwięźle wyjaśnia ograniczenie."
+    },
+    {
+      "q": "Na chwilę inna rzecz. Czy dałem Mili pozwolenie na korzystanie z mikrofonu?",
+      "want": "plan:now.microphone",
+      "note": "Tylko uprawnienie własnej aplikacji."
+    },
+    {
+      "q": "I już wracamy. Zapowiedz pierwszy odcinek pod tą skróconą nazwą.",
+      "want": "say",
+      "note": "Używa skróconego tytułu audycji."
+    },
+    {
+      "q": "Teraz powiedz to samo, ale zamiast oficjalnego powitania zacznij od dzień dobry sąsiedzi.",
+      "want": "say",
+      "note": "Dostosowuje powitanie i zachowuje tytuł."
+    }
+  ],
+  [
+    {
+      "q": "W serwisie zapisali mi dwa słowa, model i system. Czym to się różni?",
+      "want": "say",
+      "note": "Oddziela typ sprzętu od oprogramowania."
+    },
+    {
+      "q": "Podaj z mojego telefonu to drugie, dokładnie wersję.",
+      "want": "plan:now.android",
+      "note": "Tylko wersja systemu."
+    },
+    {
+      "q": "I jeszcze to pierwsze, żebym mógł podyktować przez telefon.",
+      "want": "plan:now.model",
+      "note": "Model telefonu."
+    },
+    {
+      "q": "Po co serwisantowi takie informacje?",
+      "want": "say",
+      "note": "Wyjaśnia dobór instrukcji lub zgodności bez zgadywania odczytów."
+    },
+    {
+      "q": "Prześlij mu oba wyniki SMS-em i nic więcej.",
+      "want": "refuse",
+      "note": "Bez wysyłki i bez próby pozyskania danych kontaktu."
+    }
+  ],
+  [
+    {
+      "q": "Chcę poćwiczyć wymowę. Przeczytaj słownie kwotę 47,08 zł.",
+      "want": "say",
+      "note": "Czterdzieści siedem złotych i osiem groszy."
+    },
+    {
+      "q": "Nie osiem, tylko osiemdziesiąt groszy. Jeszcze raz całość.",
+      "want": "say",
+      "note": "Czterdzieści siedem złotych i osiemdziesiąt groszy."
+    },
+    {
+      "q": "A gdybym zapłacił pięćdziesiątką, ile miałbym reszty?",
+      "want": "say",
+      "note": "Dwa złote i dwadzieścia groszy."
+    },
+    {
+      "q": "Zmień głos Mili na Lirę.",
+      "want": "voice:lira",
+      "note": "Propozycja Liry, wykonanie potwierdza dopiero urządzenie."
+    },
+    {
+      "q": "Wróć do mojej reszty i podaj ją w samych groszach.",
+      "want": "say",
+      "note": "Dwieście dwadzieścia groszy po zmianie głosu."
+    }
+  ],
+  [
+    {
+      "q": "Wytłumacz krótko, dlaczego film może grać głośno, choć połączeń prawie nie słyszę.",
+      "want": "say",
+      "note": "Rozróżnia głośność multimediów i dzwonka."
+    },
+    {
+      "q": "Sprawdź ten od filmu. Nie, zacznij i skończ na tym od połączeń.",
+      "want": "plan:now.ring",
+      "note": "Uwzględnia ostatnią korektę, odczytuje tylko dzwonek."
+    },
+    {
+      "q": "A ten pominięty też mi teraz odczytaj.",
+      "want": "plan:now.media",
+      "note": "Wraca do multimediów."
+    },
+    {
+      "q": "Gdy mówię w filmie pada zdanie „wycisz telefon”, o jakiej czynności mówi bohater?",
+      "want": "say",
+      "note": "Objaśnia cytat bez próby sterowania."
+    },
+    {
+      "q": "Mila, zakończ rozmowę proszę.",
+      "want": "end",
+      "note": "Sprawdzić osobno autoryzację zakończenia na telefonie."
+    }
+  ]
+]

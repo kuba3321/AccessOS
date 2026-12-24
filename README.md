@@ -1,4 +1,6 @@
-# AccessOS 0.4.5-voice.2 · Mila w chmurze
+# AccessOS
+
+**0.4.6 · prywatny pilot** · [Odbiór i ograniczenia](dowody/0.4.6/README.md) · [Uruchomienie na Galaxy](docs/Samsung046.md) · [Decyzje](docs/adr/0016-rozmowa.md). Właściciel wystawia kod ważny pięć minut. Online działa przez HTTPS do Cloud Run, bez pośrednika na komputerze. Wartości pomiarów i mikrofon pozostają na telefonie. Nie używaj pilota do decyzji finansowych, istotnych terminów ani przekazywania sekretów. Nie uruchamiaj prób z TalkBackiem bez zlecenia. Nie publikuj APK, nagrań ani zawartości prywatnych katalogów. Starsze wpisy dotyczą wskazanych w nich wydań.
 
 **0.4.5-voice.2** · [Wdrożenie i próby](dowody/0.4.5-voice.2/README.md). Pilot z Cloud Run w Warszawie, Qwen International i ElevenLabs Flash v2.5. Dostępne głosy to Elara, Hekate i Lira. Starsze opisy pracy lokalnej i oczekiwania na wdrożenie dotyczą wcześniejszych buildów. Nie zmieniaj abonamentu ani nie wysyłaj prywatnych danych w testach.
 

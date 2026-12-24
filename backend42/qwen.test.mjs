@@ -44,7 +44,10 @@ test('one Singapore SSE request includes correction, context and only available 
   assert.ok(schema.strict)
   assert.deepEqual(schema.schema.properties.action.enum.filter((s) => s.startsWith('voice/')), ['voice/local', 'voice/ola'])
   assert.deepEqual(events, [{ type: 'read', field: 'battery' }])
-  assert.deepEqual(bill, { input: 1000, output: 100, usd: 0.000197 })
+  const { qwenFirstMs, qwenUsageMs, ...cost } = bill
+  assert.deepEqual(cost, { input: 1000, output: 100, usd: 0.000197 })
+  assert.ok(Number.isSafeInteger(qwenFirstMs) && qwenFirstMs >= 0)
+  assert.ok(Number.isSafeInteger(qwenUsageMs) && qwenUsageMs >= qwenFirstMs)
 })
 
 test('Polish sentence with escaped quotes streams before second sentence and billing, split UTF-8 bytes survive', async () => {

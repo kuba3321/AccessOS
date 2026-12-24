@@ -7,6 +7,7 @@ import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.RadialGradient
 import android.graphics.Shader
+import android.os.SystemClock
 import android.view.Gravity
 import android.view.View
 import android.widget.TextView
@@ -14,6 +15,12 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.sin
+
+internal var Context.reducedMilaMotion: Boolean
+    get() = getSharedPreferences("mila_display", Context.MODE_PRIVATE).getBoolean("reduce", false)
+    set(value) {
+        getSharedPreferences("mila_display", Context.MODE_PRIVATE).edit().putBoolean("reduce", value).apply()
+    }
 
 internal fun Context.modeLabel() = type("", 15, Ice.frost, true).apply {
     gravity = Gravity.CENTER
@@ -26,51 +33,91 @@ internal fun TextView.showMode(mode: String) {
     setTextColor(if (mode == "Online") Ice.iris else Ice.frost)
 }
 
-// The sculpture is a status cue, never a microphone meter. A change of stage
-// causes one short movement. In silence and on the home screen it stays still.
+// A stack of tilted contours. No idle animation or synthetic waveform.
 internal class MilaSculpture(context: Context) : View(context) {
     private val light = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        shader = RadialGradient(0f, 0f, 112f, 0x9a246984.toInt(), 0x0008121d, Shader.TileMode.CLAMP)
+        shader = RadialGradient(0f, 0f, 139f, 0x862d788a.toInt(), 0x00070e1c, Shader.TileMode.CLAMP)
     }
     private val pen = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = 1.15f
-        shader = LinearGradient(-78f, 0f, 78f, 0f, Ice.frost, Ice.iris, Shader.TileMode.CLAMP)
     }
-    private val rings = List(32) { i ->
-        val k = i / 31.0
+    private fun gradient(a: Int, b: Int) =
+        LinearGradient(-104f, 0f, 104f, 0f, a, b, Shader.TileMode.CLAMP)
+    private val resting = gradient(Ice.frost, Ice.iris)
+    private val listening = gradient(Ice.frost, 0xff8adfff.toInt())
+    private val speaking = gradient(0xff97c6ff.toInt(), Ice.iris)
+    private val warning = gradient(Ice.warm, Ice.iris)
+    private val rings = List(42) { i ->
+        val k = i / 41.0
         val arch = sin(k * PI)
         Ring(
-            (29 * sin((k - .5) * PI)).toFloat(), (82 - 21 * arch).toFloat(),
-            (36 + 16 * arch).toFloat(), ((k - .5) * 85).toFloat(),
-            (137 + 94 * cos(2 * PI * k)).toInt()
+            (28 * sin((k - .5) * PI)).toFloat(), (91 - 20 * arch).toFloat(),
+            (24 + 24 * arch).toFloat(), ((k - .5) * 70).toFloat(),
+            (147 + 89 * cos(2 * PI * k)).toInt()
         )
     }
     private data class Ring(val x: Float, val rx: Float, val ry: Float, val angle: Float, val alpha: Int)
     private var motion: ValueAnimator? = null
     private var angle = 0f
     private var target = 0f
-    init { importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO }
+    @Volatile private var stage = MilaStage.READY
+    @Volatile private var sample = 0f
+    @Volatile private var updated = 0L
+    private var energy = 0f
+    private var previous = 0L
+    init {
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+        pen.shader = resting
+    }
+
+    @Volatile private var motionAllowed = !context.reducedMilaMotion
+
+    fun setMotionAllowed(enabled: Boolean) {
+        motionAllowed = enabled
+        if (!enabled) {
+            motion?.cancel()
+            angle = target
+            sample = 0f
+            energy = 0f
+            invalidate()
+        }
+    }
+
+    fun level(value: Float) {
+        if (!motionAllowed || !stage.audio || !ValueAnimator.areAnimatorsEnabled()) return
+        sample = value
+        updated = SystemClock.uptimeMillis()
+        postInvalidateOnAnimation()
+    }
 
     fun stage(caption: String) {
-        val next = when {
-            caption.startsWith("Słucham") -> 8f
-            caption.startsWith("Analizuję") -> -12f
-            caption.startsWith("Sprawdzam") -> 16f
-            caption.startsWith("Wykonuję") -> -17f
-            caption.startsWith("Odpowiadam") -> 12f
+        val next = milaStage(caption)
+        if (next == stage) return
+        stage = next
+        sample = 0f
+        energy = 0f
+        pen.shader = when (next) {
+            MilaStage.LISTEN -> listening
+            MilaStage.THINK, MilaStage.SPEAK -> speaking
+            MilaStage.ERROR -> warning
+            else -> resting
+        }
+        target = when (next) {
+            MilaStage.LISTEN -> 9f
+            MilaStage.THINK -> -15f
+            MilaStage.TASK -> 17f
+            MilaStage.SPEAK -> -8f
             else -> 0f
         }
-        if (next == target) return
-        target = next
         motion?.cancel()
-        if (!isShown || !isAttachedToWindow || !ValueAnimator.areAnimatorsEnabled()) {
+        if (!motionAllowed || !isShown || !isAttachedToWindow || !ValueAnimator.areAnimatorsEnabled()) {
             angle = target
             invalidate()
             return
         }
         motion = ValueAnimator.ofFloat(angle, target).apply {
-            duration = 440
+            duration = 360
             addUpdateListener {
                 angle = it.animatedValue as Float
                 invalidate()
@@ -83,25 +130,37 @@ internal class MilaSculpture(context: Context) : View(context) {
         motion?.cancel()
         motion = null
         angle = target
+        energy = 0f
+        sample = 0f
         super.onDetachedFromWindow()
     }
 
     override fun onDraw(canvas: Canvas) {
-        val scale = min(width / 224f, height / 156f)
+        val scale = min(width / 278f, height / 184f)
         if (scale <= 0f) return
+        val now = SystemClock.uptimeMillis()
+        if (motionAllowed && stage.audio && ValueAnimator.areAnimatorsEnabled()) {
+            val loudness = traceAmplitude(sample, now - updated, true)
+            val delta = (now - previous).coerceIn(1, 60)
+            energy += (loudness - energy) * (delta / if (loudness > energy) 48f else 122f).coerceAtMost(1f)
+            if (energy < .004f && loudness == 0f) energy = 0f
+            if (energy > 0f && isShown) postInvalidateOnAnimation()
+        } else energy = 0f
+        previous = now
         canvas.save()
         canvas.translate(width / 2f, height / 2f)
         canvas.scale(scale, scale)
         canvas.save()
-        canvas.scale(1f, .68f)
-        canvas.drawCircle(0f, 0f, 112f, light)
+        canvas.scale(1f, .66f)
+        canvas.drawCircle(0f, 0f, 139f, light)
         canvas.restore()
         for (ring in rings) {
             pen.alpha = ring.alpha
             canvas.save()
-            canvas.translate(ring.x, 0f)
-            canvas.rotate(ring.angle + angle)
-            canvas.drawOval(-ring.rx, -ring.ry, ring.rx, ring.ry, pen)
+            canvas.translate(ring.x, -ring.x * .16f)
+            canvas.rotate(ring.angle * (1f + energy * .18f) + angle)
+            val ry = ring.ry * (1f + energy * .22f)
+            canvas.drawOval(-ring.rx, -ry, ring.rx, ry, pen)
             canvas.restore()
         }
         canvas.restore()

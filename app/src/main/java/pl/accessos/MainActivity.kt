@@ -66,7 +66,8 @@ open class MainActivity : Activity() {
             if (foreground && !session.screen.active && emergency == null && !requestingPermission && requestAudio()) {
                 session.preference(action)
             }
-        }, onLocal = { press(localOnly = true) }, onMicrophone = ::requestMicrophone, onDiagnostic = ::describePhone) {
+        }, onLocal = { press(localOnly = true) }, onMicrophone = ::requestMicrophone, onDiagnostic = ::describePhone,
+            onReadGuide = ::readGuide) {
             startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
         }
         home.localNext = savedInstanceState?.getBoolean("localNext") == true
@@ -163,6 +164,11 @@ open class MainActivity : Activity() {
             startActivity(Intent(this, MilaFrontActivity::class.java).putExtra("localOnly", localOnly || home.localNext))
             home.localNext = false
         } else if (requestAudio()) session.start()
+    }
+
+    private fun readGuide() {
+        if (!foreground || session.screen.active || requestingPermission || !unlocked() || !requestAudio()) return
+        session.diagnostic(getString(R.string.mila_guide)) { deliver -> deliver(MILA_GUIDE_SUMMARY) }
     }
 
     private fun describePhone(field: String) {

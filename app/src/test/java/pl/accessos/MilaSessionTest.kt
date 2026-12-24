@@ -4,6 +4,26 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class MilaSessionTest {
+    @Test fun interruptedTopicIsOneTurnOnlyAndNeverIncludesTheMissingAnswerOrMeasurements() {
+        val s = MilaSession(online = true)
+        val a = s.begin("Wyjaśnij działanie radia")
+        s.event(a,MilaFrame("say","Odpowiedź zagubiona."),emptyList())
+        s.event(a,MilaFrame("done"),emptyList())
+        s.breakSpeech(a)
+        assertFalse(s.current(a))
+        assertTrue(s.history.isEmpty())
+        s.begin("Krócej")
+        val context=s.takeContext()
+        assertEquals("Wyjaśnij działanie radia",context.single().user)
+        assertFalse(context.single().answer.contains("zagubiona"))
+        assertTrue(s.takeContext().isEmpty())
+        val b=s.begin("Jak z baterią?")
+        s.event(b,MilaFrame("plan","now.battery"),emptyList())
+        s.event(b,MilaFrame("done"),emptyList())
+        s.breakSpeech(b)
+        assertTrue(s.takeContext().isEmpty())
+    }
+
     @Test fun allDesignedVoicesNeedAnExplicitMatchingSelection() {
         val catalog = "luna selena elara diana kalisto hekate lira wega astra leda miranda rea talasa dione asteria".split(" ")
         val forms = "Lunę Selenę Elarę Dianę Kalisto Hekate Lirę Wegę Astrę Ledę Mirandę Reę Talasę Dione Asterię".split(" ")

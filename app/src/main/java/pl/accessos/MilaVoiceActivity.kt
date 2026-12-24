@@ -45,7 +45,12 @@ class MilaVoiceActivity : Activity() {
     private lateinit var checkServer: Button
     private lateinit var catalog: MilaVoiceCatalog
     private val auditions by lazy { MilaVoices.auditions(this) }
-    private val hasSamples by lazy { MilaVoices.profiles.keys.any { auditions.variants(it).isNotEmpty() } }
+    private val shelf by lazy {
+        VoiceShelf(MilaVoices.profiles.keys.flatMap { group ->
+            auditions.variants(group).map { MilaVoices.variantId(group, it) }
+        })
+    }
+    private val favoriteUpdates = mutableListOf<() -> Unit>()
     private val exploring get() = getSystemService(AccessibilityManager::class.java).isTouchExplorationEnabled
     private val choices = mutableMapOf<Button, () -> String?>()
     private var stream: MilaVoiceStream? = null
@@ -61,7 +66,7 @@ class MilaVoiceActivity : Activity() {
         volumeControlStream = AudioManager.STREAM_MUSIC
         title = "Głos Mili"
         val root = column().apply {
-            setBackgroundColor(Ice.night)
+            background = context.milaBackground()
             setOnApplyWindowInsetsListener { _, insets ->
                 @Suppress("DEPRECATION")
                 if (Build.VERSION.SDK_INT >= 30) {
@@ -102,20 +107,45 @@ class MilaVoiceActivity : Activity() {
         list.addView(status)
         list.addView(action("Odczytaj głosy i moje wybory", ::readChoices))
         catalog = MilaVoices.catalog(this)
-        list.addView(profile("local", "Justyna"))
-        list.addView(label("Próbki ElevenLabs", 22, Ice.white, true).apply { isAccessibilityHeading = true })
-        if (hasSamples) list.addView(label(
-            "Naciśnij imię, by posłuchać. Zapamiętanie próbki na telefonie nie zmienia głosu rozmowy.", 16))
+        fun heading(text: String) {
+            list.addView(label(text, 22, Ice.white, true).apply {
+                isAccessibilityHeading = true
+            }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ice(16) })
+        }
         access = label("", 16)
         list.addView(access)
-        checkServer = action("Sprawdź głosy na serwerze", ::checkVoices).apply { visibility = View.GONE }
+        checkServer = action("Sprawdź głosy na serwerze", ::checkVoices).apply {
+            visibility = View.GONE
+            setTextColor(Ice.ink)
+            background = touch(Ice.frost, 24)
+        }
         list.addView(checkServer)
-        MilaVoices.profiles.forEach { (id, group) -> list.addView(profile(id, group.heading)) }
+        if (shelf.conversation.isNotEmpty()) {
+            heading("Rozmowa online")
+            list.addView(label("Naciśnij imię, by posłuchać. W rozmowie możesz też poprosić Milę o zmianę głosu.", 16))
+            MilaVoices.profiles.forEach { (id, group) ->
+                val samples = variants(id, shelf.conversation)
+                if (samples.isNotEmpty()) list.addView(profile(id, group.heading, samples, true))
+            }
+        }
+        heading("Głos na telefonie")
+        list.addView(profile("local", "Justyna"))
+        if (shelf.previewOnly.isNotEmpty()) {
+            heading("Tylko do odsłuchu · ${shelf.previewOnly.size}")
+            list.addView(label("Te nagrania nie mogą czytać nowych odpowiedzi. Możesz zapamiętać jedną próbkę z każdej grupy.", 16))
+            MilaVoices.profiles.forEach { (id, group) ->
+                val samples = variants(id, shelf.previewOnly)
+                if (samples.isNotEmpty()) list.addView(profile(id, group.heading, samples))
+            }
+        }
         list.addView(label("Wspólny tekst próbek", 19, Ice.white, true).apply { isAccessibilityHeading = true })
         list.addView(label(MilaVoices.SAMPLE, 17))
         root.addView(ScrollView(this).apply { addView(list) }, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(root)
     }
+
+    private fun variants(group: String, allowed: List<String>) =
+        auditions.variants(group).filter { MilaVoices.variantId(group, it) in allowed }
 
     private fun column() = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 
@@ -151,9 +181,7 @@ class MilaVoiceActivity : Activity() {
         val favorites = MilaVoices.profiles.keys.mapNotNull { group ->
             auditions.favorite(group)?.let { MilaVoices.variantId(group, it) }
         }
-        val previews = MilaVoices.profiles.keys.flatMap { group ->
-            auditions.variants(group).map { MilaVoices.variantId(group, it) }
-        }
+        val previews = shelf.conversation + shelf.previewOnly
         if (selected in favorites) messages[0] += " Ta próbka jest zapamiętana."
         fun listNames(label: String, ids: List<String>) {
             for (group in ids.chunked(5)) {
@@ -162,8 +190,9 @@ class MilaVoiceActivity : Activity() {
                 } + ".")
             }
         }
-        listNames("Pozostałe głosy do rozmowy", catalog.available - selected)
-        listNames("Próbki do odsłuchu", previews - catalog.available.toSet() - selected)
+        listNames("Pozostałe głosy do rozmowy", conversationVoices() - selected)
+        listNames("Głosy online do sprawdzenia", shelf.conversation - conversationVoices().toSet() - selected)
+        listNames("Tylko do odsłuchu", shelf.previewOnly)
         listNames("Brak pliku próbki", favorites - previews.toSet() - selected)
         readingChoices = true
         playParts(messages.iterator(), generation)
@@ -177,31 +206,31 @@ class MilaVoiceActivity : Activity() {
         }
     }
 
-    private fun LinearLayout.compare(id: String) {
-        val samples = auditions.variants(id)
+    private fun LinearLayout.compare(id: String, samples: List<Int>, online: Boolean) {
         var heard: Int? = null
         val buttons = mutableMapOf<Int, Button>()
-        val stacked = resources.configuration.let { it.fontScale > 1.1f || it.screenWidthDp < 380 }
+        val stacked = resources.configuration.let { online || it.fontScale > 1.1f || it.screenWidthDp < 380 }
         val row = if (stacked) column() else LinearLayout(context)
         val choice = label("", 16, Ice.frost, true)
         lateinit var save: Button
         fun update() {
-            val favorite = auditions.favorite(id)
-            val candidate = auditions.candidate(id, heard)
+            val favorite = auditions.favorite(id)?.takeIf { it in samples }
+            val candidate = heard ?: favorite
             choice.text = when {
-                favorite == null && samples.isEmpty() -> "Brak próbki w tej wersji."
-                favorite == null -> "Posłuchaj i zapamiętaj swój wybór"
-                favorite !in samples -> "Brak zapisanej próbki ${auditions.name(id, favorite)}."
+                favorite == null -> ""
                 else -> "Zapamiętano głos ${auditions.name(id, favorite)}"
             }
+            choice.visibility = if (favorite != null) View.VISIBLE else View.GONE
             for ((number, button) in buttons) {
                 val chosen = number == candidate
                 button.isSelected = chosen
                 button.setTextColor(if (chosen) Ice.ink else Ice.frost)
                 button.background = touch(if (chosen) Ice.frost else Ice.night, 15)
                 button.contentDescription = "Posłuchaj. ${auditions.name(id, number)}" +
+                    (if (online) ". Głos online" else ". Tylko do odsłuchu") +
                     if (number == favorite) ". Zapamiętana" else ""
             }
+            save.visibility = if (candidate == null) View.GONE else View.VISIBLE
             save.isEnabled = candidate != null
             save.setTextColor(if (save.isEnabled) Ice.frost else Ice.quiet)
             save.text = auditions.action(id, heard)
@@ -226,22 +255,23 @@ class MilaVoiceActivity : Activity() {
             row.addView(button, params)
         }
         save = action("") {
-            val number = auditions.candidate(id, heard) ?: return@action
+            val number = auditions.candidate(id, heard)?.takeIf { it in samples } ?: return@action
             halt()
             val ok = auditions.toggle(id, number)
             val name = auditions.name(id, number)
-            update()
+            favoriteUpdates.forEach { it() }
             announce(when {
                 !ok -> "Próbka $name jest niedostępna. Wybierz inny głos."
                 auditions.favorite(id) == number -> "Zapamiętałam głos $name na tym telefonie. Głos rozmowy bez zmian."
                 else -> "Usunęłam próbkę $name z ulubionych. Głos rozmowy bez zmian."
             })
         }
+        addView(row)
+        // Do not turn a previous favorite into a conversation choice after STOP.
+        if (online) addVoiceChoice { heard?.let { MilaVoices.variantId(id, it) } }
         addView(choice)
-        if (samples.isNotEmpty()) addView(row)
         addView(save, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ice(8) })
-        // STOP during the introduction must not select a previous favorite for conversation.
-        if (samples.isNotEmpty()) addVoiceChoice { heard?.let { MilaVoices.variantId(id, it) } }
+        favoriteUpdates.add(::update)
         update()
     }
 
@@ -251,22 +281,17 @@ class MilaVoiceActivity : Activity() {
         addView(button, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ice(8) })
     }
 
-    private fun profile(id: String, heading: String): View {
-        val name = MilaVoices.name(id)
+    private fun profile(id: String, heading: String, samples: List<Int> = emptyList(), online: Boolean = false): View {
         return column().apply {
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, ice(10), 0, ice(10)) }
             setPadding(ice(16), ice(10), ice(16), ice(14))
             background = surface(Ice.surface, 22, Ice.stroke)
             addView(label(heading, 21, Ice.white, true).apply { isAccessibilityHeading = true })
             if (id == "local") addView(label("Czyta odpowiedzi bez internetu.", 16))
-            val comparison = auditions.variants(id).isNotEmpty() || auditions.favorite(id) != null
-            if (comparison) compare(id)
-            if (catalog.canPreview(id)) {
-                addView(action("Posłuchaj głosu do rozmowy. $name") { preview(id) })
+            if (id == "local") {
+                addView(action("Posłuchaj głosu do rozmowy. Justyna") { preview(id) })
                 addVoiceChoice { id }
-            } else if (!comparison) {
-                addView(label("Brak próbki w tej wersji.", 16, Ice.warm))
-            }
+            } else compare(id, samples, online)
         }
     }
 
@@ -288,9 +313,11 @@ class MilaVoiceActivity : Activity() {
         }
     }
 
+    private fun conversationVoices() = catalog.available.filter { it == "local" || it in shelf.conversation }
+
     private fun refreshChoices() {
         val selected = MilaVoices.selected(this)
-        val available = catalog.available
+        val available = conversationVoices()
         for ((button, target) in choices) {
             val id = target()
             button.visibility = if (id == "local" || checkServer.visibility == View.VISIBLE) View.VISIBLE else View.GONE
@@ -311,7 +338,7 @@ class MilaVoiceActivity : Activity() {
 
     private fun selectVoice(id: String) {
         halt()
-        val ok = MilaVoices.choose(this, id)
+        val ok = id in conversationVoices() && MilaVoices.choose(this, id)
         refresh()
         val message = if (ok) "Głos rozmowy. " + MilaVoices.name(id) + "."
             else "Ten głos jest niedostępny. Możesz wybrać Justynę."
@@ -415,7 +442,7 @@ class MilaVoiceActivity : Activity() {
                     query = null
                     checkServer.isEnabled = true
                     MilaVoices.updateServer(this, voices)
-                    val names = MilaVoices.available(this).joinToString(", ") { MilaVoices.name(it) }
+                    val names = conversationVoices().joinToString(", ") { MilaVoices.name(it) }
                     announce(if (voices == null) "Nie potwierdziłam głosów. Możesz wybrać Justynę."
                         else "Głosy dostępne do rozmowy. $names.")
                 }
@@ -428,12 +455,12 @@ class MilaVoiceActivity : Activity() {
         foreground = true
         MilaVoices.updateServer(this, null)
         MilaVoices.observe { runOnUiThread { if (foreground) refresh() } }
-        val previews = hasSamples || MilaVoices.profiles.keys.any(catalog::canPreview)
+        val previews = shelf.conversation.isNotEmpty()
         val allowed = previews && MilaEndpoint.provisionable &&
             runCatching { MilaVault.read(this)?.externalVoice }.getOrNull() == true
         checkServer.visibility = if (allowed) View.VISIBLE else View.GONE
         access.text = when {
-            !previews -> "W tej wersji jest tylko Justyna."
+            !previews -> "Do rozmowy jest dostępna Justyna."
             !MilaEndpoint.provisionable -> "To wydanie działa lokalnie. Głosy ElevenLabs są dostępne tylko do odsłuchu."
             !allowed -> "Do rozmowy głosem ElevenLabs potrzebujesz połączenia i zgody w ustawieniach Mili."
             else -> "Sprawdź głosy na serwerze. Po odsłuchu naciśnij Wybierz do rozmowy. " +

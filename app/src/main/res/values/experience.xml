@@ -1,0 +1,4 @@
+<resources xmlns:tools="http://schemas.android.com/tools" tools:locale="pl">
+    <string name="mila_guide">Co potrafi Mila?</string>
+    <string name="mila_motion">Ogranicz ruch podczas rozmowy</string>
+</resources>

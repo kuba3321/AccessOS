@@ -29,9 +29,10 @@ class HomeView @JvmOverloads constructor(
     onLocal: () -> Unit = {},
     private val onMicrophone: () -> Unit = {},
     private val onDiagnostic: (String) -> Unit = {},
+    private val onReadGuide: () -> Unit = {},
     onSettings: () -> Unit = {}
 ) : FrameLayout(context) {
-    private enum class Page { HOME, SETUP, INFO, PHONE }
+    private enum class Page { HOME, SETUP, INFO, PHONE, GUIDE }
 
     private fun dp(value: Int) = context.ice(value)
     private fun row() = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
@@ -101,7 +102,7 @@ class HomeView @JvmOverloads constructor(
     }
 
     init {
-        setBackgroundColor(Ice.night)
+        background = context.milaBackground()
         setOnApplyWindowInsetsListener { _, insets ->
             @Suppress("DEPRECATION")
             if (Build.VERSION.SDK_INT >= 30) {
@@ -165,8 +166,7 @@ class HomeView @JvmOverloads constructor(
         }
         upper.gap(0, 1f)
         val artHeight = if (lowLandscape) 56 else ((screenHeight - 560) / 2).coerceIn(60, 156)
-        upper.addView(signature, layout(-1, dp(artHeight)))
-        upper.gap(12)
+        upper.addView(signature, layout(-1, dp(artHeight)).apply { bottomMargin = dp(12) })
         upper.addView(title, layout())
         upper.gap(10)
         upper.addView(detail, layout())
@@ -195,10 +195,14 @@ class HomeView @JvmOverloads constructor(
         column.addView(help, layout())
         column.addView(progress, layout(-1, dp(12)).apply { setMargins(dp(24), 0, dp(24), 0) })
         example.setPadding(0, dp(7), 0, dp(8))
-        column.addView(example, layout())
+        if (!mobile) column.addView(example, layout())
         if (lowLandscape) column.gap(4) else column.gap(8, 1f)
         when {
             mobile -> {
+                shortcuts.apply {
+                    background = context.surface(Ice.surface, 26, Ice.stroke)
+                    setPadding(dp(4), dp(4), dp(4), dp(4))
+                }
                 fun rowAction(button: Button, title: Int, icon: Glyph, action: () -> Unit) {
                     button.apply {
                         setText(title)
@@ -206,9 +210,12 @@ class HomeView @JvmOverloads constructor(
                         textSize = 17f
                         typeface = Ice.medium
                         setTextColor(Ice.white)
-                        minimumHeight = dp(62)
+                        minimumHeight = dp(56)
                         gravity = Gravity.START or Gravity.CENTER_VERTICAL
-                        background = context.touch(Ice.surface, 19)
+                        background = context.touch(0, 20)
+                        stateListAnimator = null
+                        isSingleLine = false
+                        ellipsize = null
                         setPadding(dp(18), dp(12), dp(14), dp(12))
                         compoundDrawablePadding = dp(14)
                         setCompoundDrawablesRelative(
@@ -217,13 +224,14 @@ class HomeView @JvmOverloads constructor(
                         filterTouchesWhenObscured = true
                         setOnClickListener { if (!previous.active && page == Page.HOME) action() }
                     }
-                    shortcuts.addView(button, layout().apply { topMargin = dp(8) })
+                    shortcuts.addView(button, layout())
                 }
-                rowAction(offline, R.string.mila_local_action, Glyph.LOCAL, onLocal)
-                rowAction(shortcut(), R.string.mila_phone, Glyph.PHONE) { open(Page.PHONE) }
                 rowAction(shortcut(), R.string.mila_voices, Glyph.VOICE) {
                     context.startActivity(Intent(context, MilaVoiceActivity::class.java))
                 }
+                rowAction(shortcut(), R.string.mila_phone, Glyph.PHONE) { open(Page.PHONE) }
+                rowAction(offline, R.string.mila_local_action, Glyph.LOCAL, onLocal)
+                rowAction(shortcut(), R.string.mila_guide, Glyph.INFO) { open(Page.GUIDE) }
                 rowAction(shortcut(), R.string.mila_settings, Glyph.SETUP) { open(Page.SETUP) }
                 column.addView(shortcuts, layout())
             }
@@ -283,6 +291,7 @@ class HomeView @JvmOverloads constructor(
         val name = when (page) {
             Page.SETUP -> "Ustawienia"
             Page.PHONE -> context.getString(R.string.mila_phone)
+            Page.GUIDE -> context.getString(R.string.mila_guide)
             else -> "Diagnostyka"
         }
         pages.accessibilityPaneTitle = name
@@ -295,6 +304,7 @@ class HomeView @JvmOverloads constructor(
         }, layout())
         when (page) {
             Page.SETUP -> buildSettings()
+            Page.GUIDE -> buildGuide()
             Page.PHONE -> {
                 note("Wybierz informację. Mila odczyta ją na głos bez mikrofonu i internetu. Środek ekranu zatrzymuje mowę.")
                 diagnosticNames.forEach { (field, title) ->
@@ -306,7 +316,7 @@ class HomeView @JvmOverloads constructor(
         pages.scrollTo(0, 0)
         pages.animate().cancel()
         pages.alpha = 1f
-        if (ValueAnimator.areAnimatorsEnabled()) {
+        if (ValueAnimator.areAnimatorsEnabled() && !context.reducedMilaMotion) {
             pages.alpha = .75f
             pages.animate().alpha(1f).setDuration(150).start()
         }
@@ -345,6 +355,23 @@ class HomeView @JvmOverloads constructor(
             setCompoundDrawablesRelative(null, null, IceIcon(context, Glyph.NEXT, Ice.quiet, 20), null)
             setOnClickListener { if (!previous.active && page == ownerPage) action() }
         }, layout().apply { topMargin = dp(7) })
+    }
+
+    private fun buildGuide() {
+        setting("Odczytaj krótką instrukcję") {
+            open(Page.HOME)
+            onReadGuide()
+        }
+        section("Zacznij od środka ekranu")
+        note("Wybierz Mów. Jeśli usłyszysz informację o połączeniu, naciśnij Mów ponownie, żeby się zgodzić. Po podwójnej wibracji zadaj pytanie.")
+        section("Rozmawiaj online")
+        note("Zapytaj na przykład „Jak działa Bluetooth?”. Po odpowiedzi poczekaj na sygnał i dopytaj bez naciskania przycisku.")
+        section("Sprawdź swój telefon")
+        note("Zapytaj „Ile mam baterii?” albo wybierz Sprawdź telefon na ekranie głównym. Ten przycisk działa także bez mikrofonu i internetu.")
+        section("Zmień głos")
+        note("Jeśli masz dostęp do głosów online, poproś o zmianę głosu na Elarę, Hekate lub Lirę. W ustawieniach możesz posłuchać próbek.")
+        section("Zatrzymaj i zacznij od nowa")
+        note("STOP na środku kończy rozmowę. Jeśli stracisz połączenie, wybierz rozmowę bez internetu albo sprawdź połączenie w ustawieniach.")
     }
 
     private fun buildSettings() {
@@ -403,6 +430,21 @@ class HomeView @JvmOverloads constructor(
         setting("Głos Mili") { context.startActivity(Intent(context, MilaVoiceActivity::class.java)) }
         if (context.checkSelfPermission(android.Manifest.permission.INTERNET) == PackageManager.PERMISSION_GRANTED)
             setting("Połączenie Mili") { context.startActivity(Intent(context, MilaSetupActivity::class.java)) }
+        if (mobile) {
+            options.addView(Switch(context).apply {
+                setText(R.string.mila_motion)
+                textSize = 17f
+                setTextColor(Ice.white)
+                isSaveEnabled = false
+                minimumHeight = dp(58)
+                switchPadding = dp(12)
+                isChecked = context.reducedMilaMotion
+                setOnCheckedChangeListener { _, disabled ->
+                    context.reducedMilaMotion = disabled
+                    signature.setMotionAllowed(!disabled)
+                }
+            }, layout())
+        }
         section("Uprawnienia")
         setting("Domyślny asystent") { LiveSetup.requestRole(context) }
         if (lab && !mobile) setting("Usługa dostępności") { LiveSetup.accessibility(context) }
@@ -418,8 +460,10 @@ class HomeView @JvmOverloads constructor(
         if (mobile) setting("Ćwiczenia offline z przykładowym mailem") {
             context.startActivity(Intent(context,PracticeActivity::class.java))
         }
-        section("Dla dewelopera")
-        setting("Diagnostyka") { open(Page.INFO) }
+        if (!mobile || lab) {
+            section("Dla dewelopera")
+            setting("Diagnostyka") { open(Page.INFO) }
+        }
     }
 
     private fun buildDiagnostics() {
@@ -636,8 +680,7 @@ class HomeView @JvmOverloads constructor(
                 detail.setText(if (online) R.string.mila_online_hint else R.string.mila_hint)
             }
             help.setText(if (state.active) R.string.mila_stop else if (online)
-                R.string.mila_cloud else R.string.mila_example_label)
-            example.setText(if (state.active) R.string.mila_empty else R.string.mila_example)
+                R.string.mila_cloud else R.string.mila_example)
             return
         }
         if (source?.realtime == true) {

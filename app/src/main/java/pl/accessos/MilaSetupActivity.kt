@@ -32,7 +32,7 @@ class MilaSetupActivity : Activity() {
         title = "Połączenie Mili"
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Ice.night)
+            background = this@MilaSetupActivity.milaBackground()
             setOnApplyWindowInsetsListener { _, insets ->
                 @Suppress("DEPRECATION")
                 if (android.os.Build.VERSION.SDK_INT >= 30) {
@@ -131,12 +131,17 @@ class MilaSetupActivity : Activity() {
             setTextColor(Ice.frost)
             typeface = Ice.medium
         }
-        label(if (ready) "Sprawdź adres i wpisz kod wydany dla tego telefonu. Nie wpisuj kluczy Qwen ani ElevenLabs."
+        label(if (ready) "Wpisz jednorazowy kod z okna „Połącz Milę”. Masz pięć minut i pięć prób. Nowe połączenie zastąpi poprzedni telefon."
             else "To wydanie działa lokalnie. Połączenie wymaga wersji ze sprawdzonym adresem serwera.")
         column.addView(form, -1, -2)
         address = field("Adres serwera HTTPS", InputType.TYPE_TEXT_VARIATION_URI)
         if (ready) address.setText(BuildConfig.MILA_ORIGIN)
-        token = field("Kod telefonu, 43 znaki", InputType.TYPE_TEXT_VARIATION_PASSWORD)
+        address.isFocusable = false
+        token = field("Jednorazowy kod, 8 cyfr", InputType.TYPE_TEXT_VARIATION_PASSWORD).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
+            filters = arrayOf(android.text.InputFilter.LengthFilter(8))
+            filterTouchesWhenObscured = true
+        }
         allow = consent("Zgadzam się na przekazanie kodu serwerowi oraz na przesyłanie tekstu moich pytań i maksymalnie sześciu poprzednich tur rozmowy, w tym nazw wykonanych odczytów, przez ten serwer do Qwena przez punkt dostępu w Singapurze. Przetwarzanie może odbywać się także w innych krajach. Nagranie zostaje w telefonie.")
         speech = consent("Opcjonalnie zezwalam na odczyt głosem ElevenLabs. Tekst odpowiedzi modelu, odmów i potwierdzeń zmiany głosu trafi wtedy przez serwer do ElevenLabs. Wyniki odczytów telefonu są wypowiadane lokalnie.")
         checkButton = button("Sprawdź połączenie i zapisz", form, ::connect).apply {
@@ -181,30 +186,26 @@ class MilaSetupActivity : Activity() {
             report(R.string.mila_setup_2)
             return
         }
-        val profile = runCatching {
-            MilaProfile(address.text.toString().trim(), token.text.toString().trim(), speech.isChecked)
-        }.getOrNull()
-        if (profile == null) {
+        val pin = token.text.toString()
+        val external = speech.isChecked
+        if (!pin.matches(Regex("[0-9]{8}"))) {
             report(R.string.mila_setup_3)
             return
         }
         cancel()
-        val client = MilaClient(profile)
+        val client = MilaClient()
         checking = client
         getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(token.windowToken, 0)
         refresh()
         report(R.string.mila_setup_4)
         thread(isDaemon = true) {
-            val voices = runCatching { client.voices() }.getOrNull()
+            val result = runCatching { client.exchange(pin, external) }
             runOnUiThread {
                 if (checking !== client) return@runOnUiThread
                 cancel()
-                if (voices == null) {
-                    report(R.string.mila_setup_5)
-                    return@runOnUiThread
-                }
-                if (client.checkOnly) {
-                    report(if (MilaVault.configured(this)) R.string.mila_check_unchanged else R.string.mila_check_empty)
+                val profile = result.getOrNull()
+                if (profile == null) {
+                    report(if ((result.exceptionOrNull() as? MilaHttpFailure)?.code in listOf(400, 401)) R.string.mila_setup_3 else R.string.mila_setup_5)
                     return@runOnUiThread
                 }
                 LiveSetup.closeLive?.invoke()
@@ -212,8 +213,8 @@ class MilaSetupActivity : Activity() {
                     report(R.string.mila_setup_6)
                     return@runOnUiThread
                 }
-                MilaVoices.updateServer(this, if (profile.externalVoice) voices else emptyList())
-                if (MilaVoices.selected(this) !in MilaVoices.available(this)) MilaVoices.choose(this,"local")
+                MilaVoices.updateServer(this, emptyList())
+                if (!profile.externalVoice) MilaVoices.choose(this,"local")
                 refresh()
                 report(R.string.mila_setup_7)
             }

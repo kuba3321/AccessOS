@@ -228,7 +228,7 @@ internal class LiveCoordinator(private val context: Context, private val dismiss
                 }
                 if (status == "Rozmowa przerwana") buzz(0,240,65,50)
             }
-        },dismiss)
+        },dismiss,level = { if (!stopped) panel.level(it) })
         live = owner
         owner.start { listen ->
             fun arm(ok: Boolean) {

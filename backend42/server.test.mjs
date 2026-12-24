@@ -472,3 +472,19 @@ test('the speech budget includes Polish currency expansion before any provider c
   assert.equal((await post({ ...request, text: 'x'.repeat(432) + ' 123,45 zł.' }, '/speech')).status, 400)
   assert.equal(calls, 0)
 })
+test('owner can pair once, phone cannot mint an invitation or bypass shared caps',async t=>{
+  const {ledger,memory}=await import('./ledger.mjs')
+  const book=ledger(memory(),{dayTurns:1,monthTurns:10,dayChars:1000,monthChars:5000})
+  const {post,log}=await server(t,{book})
+  const open={headers:{'content-type':'application/json'}}
+  assert.equal((await post({},'/invite',open)).status,401)
+  const {pin}=await (await post({},'/invite')).json()
+  assert.match(pin,/^[0-9]{8}$/)
+  const {token}=await (await post({pin},'/pair',open)).json()
+  assert.equal((await post({pin},'/pair',open)).status,401)
+  const phone={headers:{...headers,authorization:'Bearer '+token}}
+  assert.equal((await post({},'/invite',phone)).status,403)
+  assert.equal((await post(turn,'/turn',phone)).status,200)
+  assert.equal((await post(turn,'/turn')).status,429)
+  assert.ok(!JSON.stringify(log).includes(token))
+})

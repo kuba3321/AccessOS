@@ -48,7 +48,7 @@ class MilaPresentationTest {
             return .2126 * channel(16) + .7152 * channel(8) + .0722 * channel(0)
         }
         for (text in listOf(Ice.white, Ice.quiet, Ice.frost, Ice.iris, Ice.warm)) {
-            for (background in listOf(Ice.night, Ice.surface, Ice.ink)) {
+            for (background in listOf(Ice.night, Ice.horizon, Ice.surface, Ice.ink)) {
                 val ratio = (luminance(text) + .05) / (luminance(background) + .05)
                 assertTrue("Contrast $ratio", ratio >= 4.5)
             }

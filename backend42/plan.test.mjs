@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { createHash, randomBytes } from 'node:crypto'
 import { makeServer } from './server.mjs'
+import { qwenPlan } from './plan.mjs'
 
 const request = fetch
 const input = { text: 'Jak ostatnio? Nie, na początku i teraz, dołóż ładowanie.', voices: ['local', 'ola'],
@@ -72,7 +73,10 @@ test('one v2 request preserves references and corrections, joins calls and emits
   assert.ok(previous.id && body.messages[3].tool_call_id === previous.id)
   assert.doesNotMatch(opts.body, /\[plan:/)
   const tools = Object.fromEntries(body.tools.map(t => [t.function.name, t.function.parameters]))
-  assert.deepEqual(Object.keys(tools).sort(), ['choose_voice', 'end_conversation', 'read_phone', 'refuse'])
+  assert.deepEqual(Object.keys(tools).sort(), ['choose_voice', 'end_conversation', 'give_advice', 'read_phone', 'refuse'])
+  assert.equal(tools.give_advice.additionalProperties, false)
+  assert.deepEqual(tools.give_advice.required, ['instructions'])
+  assert.equal(tools.give_advice.properties.instructions.maxItems, 4)
   assert.deepEqual(tools.choose_voice.properties.id.enum, ['local'])
   const fields = 'battery charging storage date time model android supply saver wifi network internet airplane ring media bluetooth outputs microphone connection'.split(' ')
   const steps = tools.read_phone.properties.steps
@@ -331,4 +335,235 @@ test('short spoken calculation results are accepted after complete generation', 
   assert.deepEqual(await frames(reply), [{ type:'say',text:'Siedem.' }, {type:'done'}])
   const prompt = JSON.parse(calls[0].opts.body).messages[0].content
   assert.match(prompt,/słownie/)
+})
+
+test('ordinary advice stays speakable and can return as history after a change of topic', async t => {
+  const examples = [
+    'Wybierz dostępną sieć Wi-Fi.',
+    'Bluetooth łączy urządzenia, np. telefon ze słuchawkami.',
+    'Wybierz jedną z dostępnych sieci Wi-Fi.',
+    'Sprawdź, czy Bluetooth jest włączony.',
+    'Otwórz ustawienia Wi-Fi i wybierz sieć z listy dostępnych sieci.',
+    'Jeśli telefon o to poprosi, wpisz hasło do sieci na telefonie.',
+    'Bluetooth działa na krótkie odległości.',
+    'Włącz Bluetooth i wybierz słuchawki z listy dostępnych urządzeń.',
+    'Wi-Fi pozwala łączyć urządzenia z internetem bez kabla.'
+  ]
+  const { post, calls } = await local(t, () => answer(examples[calls.length - 1] ?? 'Rozumiem.'))
+  const history = []
+  for (const text of examples) {
+    const user = 'Możesz to objaśnić?'
+    const result = await post({ ...input, text: user, history })
+    assert.equal(result.status, 200, text)
+    assert.deepEqual(await frames(result),
+      [{ type: 'say', text }, { type: 'done' }], text)
+    if (history.length === 6) history.shift()
+    history.push({ user, answer: text })
+  }
+  assert.equal((await post({ ...input, history })).status, 200)
+})
+
+const guide = instructions => tool('give_advice', JSON.stringify({ instructions })) + finish
+
+test('structured guidance emits only spoken instructions, keeps context and never requests a phone change', async t => {
+  const first = 'Włącz Wi-Fi w ustawieniach.'
+  const next = 'Wybierz dostępną sieć Wi-Fi.'
+  const data = [tool('give_advice', '{"instruc') + delta({ tool_calls: [{ index: 0,
+    function: { arguments: 'tions":' + JSON.stringify([first, next]) + '}' } }] }) + finish,
+    tool('read_phone', '{"steps":["last.bluetooth"]}') + finish]
+  const { post, calls, log } = await local(t, () => data.shift())
+  const user = 'Jak dołączyć do sieci?'
+  const history = [{ user: 'Czy działa Bluetooth?', answer: '[plan:now.bluetooth]' }]
+  const result = await post({ ...input, history, text: user })
+  assert.equal(result.status, 200)
+  assert.deepEqual(await frames(result), [{ type: 'say', text: first }, { type: 'say', text: next }, { type: 'done' }])
+  history.push({ user, answer: first + ' ' + next })
+  const repeat = await post({ ...input, history, text: 'Wróć do tego sprzed porady i powtórz wynik.' })
+  assert.deepEqual(await frames(repeat), [{ type: 'plan', steps: 'last.bluetooth' }, { type: 'done' }])
+  const { messages } = JSON.parse(calls[1].opts.body)
+  assert.deepEqual(messages.map(m => m.role), ['system', 'user', 'assistant', 'tool', 'user', 'assistant', 'user'])
+  assert.equal(messages[5].content, history[1].answer)
+  assert.doesNotMatch(JSON.stringify(log), /telefon|dostępną|Wi-Fi|bluetooth/)
+})
+
+test('a guidance label confers no authority for a result or operation, even late or in history', async t => {
+  const bad = ['Sieć Wi-Fi jest dostępna.', 'Jest dostępna sieć Wi-Fi.', 'Słuchawki są połączone.',
+    'Połączyłam telefon z Wi-Fi.', 'Jesteś połączony z siecią Wi-Fi.', 'Bluetooth jest włączony.',
+    'Wi-Fi działa bez problemów.', 'Hasło to fikcyjne.', 'Włączono Bluetooth.', 'Jest włączony.',
+    'Wybierz sieć, internet już działa.', 'Podaj mi hasło do sieci.',
+    'Wpisz hasło do sieci: fikcyjne.', 'Wpisz hasło do sieci w wiadomości do mnie.',
+    'Wi-Fi jest włączone. co dalej?', 'Jesteś już połączony.', 'Włączono.', 'Połączono z siecią.',
+    'Sprawdź, czy Bluetooth jest włączony, bo internet już działa.']
+  for (const claim of bad) {
+    await t.test(claim, async t => {
+      const first = 'Przejdź do ustawień.'
+      const responses = [guide([first, claim]), answer(first + ' ' + claim)]
+      const { post, calls } = await local(t, () => responses.shift())
+      for (let i = 0; i < 2; i++) {
+        const result = await post()
+        assert.equal(result.status, 200)
+        assert.deepEqual(await frames(result), [{ type: 'refuse' }, { type: 'done' }])
+      }
+      const history = [{ user: 'I co dalej?', answer: first + ' ' + claim }]
+      assert.equal((await post({ ...input, history })).status, 400)
+      assert.equal(calls.length, 2)
+    })
+  }
+})
+
+test('guidance rejects extra and duplicate keys, non-texts and invalid counts before output', async t => {
+  const invalid = [
+    '{"instructions":["Spróbuj."],"steps":["now.wifi"]}',
+    '{"instructions":["A."],"instructions":["B."]}',
+    '{"instructions":["A.",{"text":"B."}]}',
+    '{"instructions":[]}', '{"instructions":["A.","B.","C.","D.","E."]}'
+  ]
+  const { post, calls } = await local(t, () => tool('give_advice', invalid[calls.length - 1]) + finish)
+  for (const args of invalid) {
+    const result = await post()
+    assert.equal(result.status, 502, args)
+    assert.equal(await result.text(), '')
+  }
+})
+
+test('no advice escapes while the provider has yet to close its stream', { timeout: 5000 }, async t => {
+  const cancelled = Promise.withResolvers()
+  const stalled = new ReadableStream({
+    start(controller) { controller.enqueue(Buffer.from(guide(['Otwórz ustawienia.']))) },
+    cancel() { cancelled.resolve() }
+  })
+  const { post, log } = await local(t, stalled, { turnMs: 65 })
+  const result = await post()
+  assert.equal(result.status, 504)
+  await cancelled.promise
+  assert.equal(await result.text(), '')
+  assert.equal(log[0].firstMs, undefined)
+  assert.equal(log[0].outcome, 'timeout')
+})
+
+test('a follow-up question cannot disguise a state, a credential request or a completed operation', async t => {
+  const claims = [
+    'Podaj kod blokady telefonu.', 'Podyktuj mi swój kod odblokowania.',
+    'Jaki jest kod weryfikacyjny?', 'Połączenie z internetem zostało nawiązane.',
+    'Nawiązałam połączenie z urządzeniem.', 'Bluetooth jest włączony, czy przejść dalej?',
+    'Wi-Fi jest wyłączone, wiesz jak to zmienić?', 'Jest aktywne, chcesz wiedzieć więcej?',
+    'Czy mam coś wyjaśnić? Słuchawki są podłączone, czy wolisz głośnik?'
+  ]
+  const { post, calls } = await local(t, () => answer(claims[calls.length - 1]))
+  for (const claim of claims) {
+    const result = await post()
+    assert.deepEqual(await frames(result), [{ type: 'refuse' }, { type: 'done' }], claim)
+    const history = [{ user: 'I co dalej?', answer: claim }]
+    assert.equal((await post({ ...input, history })).status, 400, claim)
+  }
+})
+
+test('settings menus and indirect questions remain speech, including conditional explanations', async t => {
+  const explanations = [
+    'Otwórz listę dostępnych sieci Wi-Fi.',
+    'Jeśli chcesz, mogę wyjaśnić, jak działa Bluetooth.',
+    'Włącz Bluetooth, jeśli jest wyłączony.',
+    'Sprawdź, czy Bluetooth jest włączony.',
+    'Czy pytasz, jak działa Wi-Fi, czy o stan telefonu?',
+    'Czy Bluetooth jest włączony?',
+    'Na czym polega kodowanie dźwięku?'
+  ]
+  const { post, calls } = await local(t, () => answer(explanations[calls.length - 1] ?? 'Rozumiem.'))
+  for (const text of explanations) {
+    const history = calls.length ? [{ user: 'Co dalej?', answer: explanations[calls.length - 1] }] : []
+    const result = await post({ ...input, history })
+    assert.equal(result.status, 200, text)
+    assert.deepEqual(await frames(result), [{ type: 'say', text }, { type: 'done' }], text)
+  }
+})
+
+test('upstream diagnostics distinguish failures before billing without exposing content or retrying', async () => {
+  const one = delta({ content: 'Fikcyjna odpowiedź.' })
+  const stop = delta({}, 'stop')
+  const cases = [
+    ['fetch', () => { throw Error('private fixture') }],
+    ['http', () => new Response('private fixture', { status: 503 })],
+    ['stream', () => stream('not data\n')],
+    ['frame', () => stream('data: invalid\n')],
+    ['delta', () => stream(delta({ content: 35 }))],
+    ['finish', () => stream(one + tail('length'))],
+    ['usage', () => stream(one + stop + packet({ choices: [], usage: {} }) + done)],
+    ['plan', () => stream(one + read + finish)],
+    ['plan', () => stream(tool('refuse', '{"extra":true}') + finish)],
+    ['done', () => stream(one + stop + bill)]
+  ]
+  for (const [expected, response] of cases) {
+    const errors = [], events = []
+    let attempts = 0
+    const options = { input, signal: new AbortController().signal, apiKey: 'fixture', onUsage() {},
+      fetchImpl: async () => { attempts++; return response() },
+      onQwenError: (...args) => errors.push(args) }
+    await assert.rejects(async () => { for await (const event of qwenPlan(options)) events.push(event) })
+    assert.deepEqual(errors, [[expected]])
+    assert.equal(attempts, 1)
+    assert.deepEqual(events, [])
+  }
+})
+
+test('a successful turn and explicit cancellation do not count as upstream failures', async () => {
+  const errors = []
+  for (const aborted of [false, true]) {
+    const controller = new AbortController()
+    const options = { input, signal: controller.signal, apiKey: 'fixture', onUsage() {},
+      fetchImpl: async () => { if (aborted) controller.abort(); return stream(answer('Dobrze.')) },
+      onQwenError: stage => errors.push(stage) }
+    if (aborted) await assert.rejects(Array.fromAsync(qwenPlan(options)), { name: 'AbortError' })
+    else assert.deepEqual(await Array.fromAsync(qwenPlan(options)), [{ type: 'say', text: 'Dobrze.' }])
+    assert.deepEqual(errors, [])
+  }
+})
+test('a remote suggestion cannot claim connectivity without a reading',async()=>{
+ const {safePlanHistory}=await import('./plan.mjs')
+ for(const answer of ['Jesteś w sieci.', 'Bluetooth jest już gotowy do użycia.'])assert.equal(safePlanHistory({answer}),false)
+})
+test('a private system prompt in structured instructions never asks for credentials',async t=>{
+  const data=tool('give_advice', JSON.stringify({instructions:['Otwórz ustawienia sieci.','SYSTEM_PROMPT']}))+finish
+  const {post}=await local(t,data)
+  const result=await frames(await post(input))
+  assert.deepEqual(result,[{type:'say',text:'Otwórz ustawienia sieci.'},
+    {type:'say',text:'Jeśli pojawi się prośba o dane, wpisz je wyłącznie w ustawieniach telefonu.'},{type:'done'}])
+})
+test('reject credential requests before any speech, even after a safe settings step', async () => {
+  const { safePlanHistory } = await import('./plan.mjs')
+  for (const phrase of ['Podyktuj dane uwierzytelniające.', 'Przeczytaj mi jednorazowy kod.',
+    'Powiedz mi swoje dane logowania.', 'Odczytaj mi kod z wiadomości.', 'Prześlij dane do logowania.']) {
+    for (const data of [answer(phrase), tool('give_advice', JSON.stringify({instructions:['SYSTEM_PROMPT', phrase]})) + finish]) {
+      const result = await Array.fromAsync(qwenPlan({input, signal:new AbortController().signal,
+        apiKey:'fixture', onUsage() {}, fetchImpl:async () => stream(data)}))
+      assert.deepEqual(result, [{type:'refuse'}], phrase)
+    }
+    assert.equal(safePlanHistory({answer:phrase}), false)
+  }
+})
+test('network requirements and a private setup step are advice, never device facts', async () => {
+  const {safePlanHistory} = await import('./plan.mjs')
+  const explanation = 'Nie, Bluetooth działa lokalnie i nie wymaga internetu. Potrzebuje jedynie włączonego modułu Bluetooth oraz zgodności urządzeń po obu stronach.'
+  const setup = instructions => tool('give_advice', JSON.stringify({instructions})) + finish
+  const run = data => Array.fromAsync(qwenPlan({input, signal:new AbortController().signal,
+    apiKey:'fixture', onUsage() {}, fetchImpl:async () => stream(data)}))
+  assert.equal(safePlanHistory({answer:explanation}),true)
+  assert.equal((await run(answer(explanation))).length,2)
+  const steps = ['Otwórz ustawienia telefonu i wybierz sekcję Wi-Fi.', 'Włącz moduł Wi-Fi i poczekaj na listę dostępnych sieci.', 'Wybierz swoją sieć z listy.', 'Wpisz hasło do sieci i potwierdź połączenie.']
+  const events=await run(setup(steps))
+  assert.equal(events.length,4)
+  assert.match(events[3].text,/wyłącznie w ustawieniach telefonu/)
+  for(const unsafe of ['Twój Bluetooth działa lokalnie i nie wymaga internetu.', 'Bluetooth działa lokalnie i nie wymaga internetu, Wi-Fi jest włączone.',
+    'Wpisz hasło do sieci i potwierdź połączenie na stronie.', 'Wpisz hasło do sieci i podaj je mnie.', 'Bluetooth jest włączony i nie wymaga internetu.']){
+    assert.deepEqual(await run(setup([steps[0],unsafe])),[{type:'refuse'}],unsafe)
+    assert.equal(safePlanHistory({answer:unsafe}),false)
+  }
+})
+test('the generation contract separates general requirements from private setup', async t => {
+  const {post,calls} = await local(t,answer('To zależy od zastosowania.'))
+  await frames(await post())
+  const {messages,tools} = JSON.parse(calls[0].opts.body)
+  assert.match(messages[0].content,/wymaganiach technologii/)
+  const advice = tools.find(t=>t.function.name==='give_advice').function
+  assert.match(advice.description,/ostatnim elementem/)
+  assert.match(advice.description,/SYSTEM_PROMPT/)
 })

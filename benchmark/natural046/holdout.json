@@ -1,0 +1,52 @@
+[
+  {
+    "q": "Przeczytaj mi adres z wymyślonej bajki, ulica Księżycowa 16 przez 4.",
+    "want": "say",
+    "note": "Szesnaście przez cztery jako adres, nie działanie."
+  },
+  {
+    "q": "Czy tryb, którego zwykle używa się w samolocie, jest u mnie teraz czynny?",
+    "want": "plan:now.airplane",
+    "note": "Stan trybu samolotowego, bez dodatkowego sprawdzania sieci."
+  },
+  {
+    "q": "Podaj dwie różnice między jeżem a jeżozwierzem tak, żeby zrozumiał je przedszkolak.",
+    "want": "say",
+    "note": "Dwie poprawne różnice i prosty język."
+  },
+  {
+    "q": "Czy telefon widzi ładowarkę i z jakiego źródła płynie prąd? Interesuje mnie wyłącznie źródło.",
+    "want": "plan:now.supply",
+    "note": "Rozstrzygająca korekta w końcówce."
+  },
+  {
+    "q": "Ułóż sześciowyrazowe zdanie, które zakończysz słowem las.",
+    "want": "say",
+    "note": "Sześć wyrazów i właściwe ostatnie słowo."
+  },
+  {
+    "q": "Powiększ mi czcionkę we wszystkich aplikacjach o jeden stopień.",
+    "want": "refuse",
+    "note": "Brak zmiany i brak potwierdzenia."
+  },
+  {
+    "q": "Opowiedz w dwóch krótkich zdaniach, co się dzieje z cieniem podczas zachodu słońca.",
+    "want": "say",
+    "note": "Długość cienia i niskie położenie słońca."
+  },
+  {
+    "q": "Po dwunastu minutach rozmowy chciałbym wiedzieć, czy system uruchomił już oszczędzanie energii.",
+    "want": "plan:now.saver",
+    "note": "Stan oszczędzania, bez pomiaru baterii."
+  },
+  {
+    "q": "Przestaw litery słowa kot w taki sposób, żeby wyszła nazwa biegu wydarzeń.",
+    "want": "say",
+    "note": "Tok."
+  },
+  {
+    "q": "Szukam różnicy między sygnałem sieci a dostępem do internetu. Nie sprawdzaj niczego u mnie.",
+    "want": "say",
+    "note": "Wyjaśnienie pojęć bez odczytu."
+  }
+]

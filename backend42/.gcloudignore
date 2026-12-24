@@ -2,6 +2,7 @@
 !Dockerfile
 !.dockerignore
 !server.mjs
+!ledger.mjs
 !qwen.mjs
 !plan.mjs
 !eleven.mjs
