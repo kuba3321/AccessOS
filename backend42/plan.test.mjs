@@ -44,6 +44,17 @@ async function local(t, data, options = {}) {
 
 const frames = async result => (await result.text()).trim().split('\n').map(l => JSON.parse(l))
 
+test('switch from arithmetic to a live reading keeps the phone tool available without contradicting it', async t => {
+  const { post, calls } = await local(t, tool('read_phone', '{"steps":["now.battery"]}') + finish)
+  const result = await post({ ...input, text: 'Ile mam teraz baterii?',
+    history: [{user: 'A razy dwa?', answer: 'Wynik to dwadzieścia.'}] })
+  assert.deepEqual(await frames(result), [{type:'plan',steps:'now.battery'}, {type:'done'}])
+  const body = JSON.parse(calls[0].opts.body)
+  assert.ok(body.tools.some(t => t.function.name === 'read_phone'))
+  assert.doesNotMatch(body.messages[0].content, /Nie masz podglądu telefonu/)
+  assert.match(body.messages[0].content, /zleć read_phone/)
+})
+
 test('one v2 request preserves references and corrections, joins calls and emits just one validated plan', async t => {
   const { post, calls, log } = await local(t, tool('read_phone', null) +
     delta({ tool_calls: [call(null, '{"steps":["first.bat')] }) +

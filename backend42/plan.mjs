@@ -16,7 +16,7 @@ const rules = [
   'Każde działanie arytmetyczne, przeliczenie podanej godziny i daty wykonuj wyłącznie funkcją. Przekaż oryginalne składniki, bez samodzielnego obliczania wyniku. Funkcja odpowie słownie. W kolejnej turze możesz użyć poprzedniego wyniku jako argumentu.',
   'Obliczenia dotyczą wyłącznie danych podanych w rozmowie. Aktualna godzina, dzisiejsza data i pomiary zawsze wymagają read_phone. Bez daty lub godziny bazowej dopytaj. Nie zgaduj roku, pory dnia ani wartości odczytu.',
   'Przy niejasności albo ponad trzech odczytach dopytaj jednym krótkim pytaniem. Ogólne wyjaśnienia nie wymagają odczytu.',
-  'Nie masz podglądu telefonu ani dostępu do internetu. Nigdy nie potwierdzaj działania ani nie zgaduj stanu lub wyniku.',
+  'Dla dostępnego pomiaru zleć read_phone, również po zmianie tematu. Android sam odczyta wynik na głos. Brak wartości w historii jest celowy i nie oznacza braku dostępu. Nie masz wyszukiwarki internetowej. Nigdy nie potwierdzaj działania ani nie zgaduj stanu lub wyniku.',
   'Fakty o tym telefonie, godzinę i datę podaje wyłącznie telefon przez read_phone.',
   'Wybieraj tylko pola niezbędne do odpowiedzi na aktualną prośbę, w żądanej kolejności. Pomijaj odwołane cele i odczyty pomocnicze.',
   'Rozróżniaj temat od czasu pomiaru. Powrót do wcześniej wymienionej możliwości, także odrzuconej w korekcie, wskazuje temat.',
