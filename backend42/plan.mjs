@@ -1,8 +1,9 @@
-import {open60,launch60,catalog,launch,tool,screenPayload,screenAction} from './capabilities.mjs'
+import {open60,launch60,catalog,launch,tool,screenPayload,screenAction,offer70,
+  dailyGranted70,phoneSteps70,sequenceSteps70,assertOffered70} from './capabilities.mjs'
 import { compute } from './compute.mjs'
-import { claimsActionOrTime, fields, model, qwenChunks } from './qwen.mjs'
+import { claimsActionOrTime, model, modelChunks } from './qwen.mjs'
 
-const steps = ['now', 'first', 'last'].flatMap(when => fields.map(field => when + '.' + field))
+const steps = phoneSteps70
 const rules = [
   'Jesteś Milą, polską asystentką głosową. Rozumiej całą ostatnią wypowiedź, z ostatnią korektą i negacją.',
   'Śledź wątki rozmowy. Przy skrócie lub korekcie uzupełnij tylko brakujący kontekst, przy powrocie pomiń dygresję.',
@@ -54,7 +55,7 @@ const mailActions = ['search','find','read','thread']
 const noticeModes = ['all','important','calls','read']
 const oneOf = values => ({type:'string',enum:values})
 const dailyTools = [
-  tool('notifications','Przegląd aktualnych powiadomień. Co mnie ominęło oznacza all. Ważne to important. Nieodebrane połączenia to calls. Treść tylko na wyraźną prośbę read.',{mode:oneOf(noticeModes)}),
+  tool('notifications','Przegląd aktualnych powiadomień. Wszystkie to all, ważne to important, nieodebrane połączenia to calls. Treść tylko na wyraźną prośbę read.',{mode:oneOf(noticeModes)}),
   tool('agenda','Odczytaj plan jednego dnia z kalendarza. day to today, tomorrow, after_tomorrow lub podana data YYYY-MM-DD. Przy braku dnia wybierz today.',{day:{type:'string'}}),
   tool('proposal','Propozycja przypomnienia lub wydarzenia. Nigdy nie oznacza zapisu. Podaj tytuł i termin. when to in:N dla N minut od teraz albo todayT15:00, tomorrowT08:30, after_tomorrowT09:00 lub YYYY-MM-DDTHH:MM. Gdy brakuje terminu, dopytaj zamiast wywołać.',{
     kind:oneOf(['reminder','event']),when:{type:'string'},title:{type:'string',maxLength:90}
@@ -101,9 +102,11 @@ function dailyAction(name, args) {
 }
 
 function availableDaily(input) {
-  const grant=input.task?.tools
-  const allowed=grant?dailyTools.filter(t=>grant.includes(t.function.name)):(input.daily?dailyTools:[])
-  return allowed.filter(t=>t.function.name!=='gmail_read'||Date.now()<Date.parse('2027-01-31T23:00:00Z'))
+  return dailyTools.filter(t=>dailyGranted70(input,t.function.name)).map(t=>
+    t.function.name==='notifications' && input.noMissed70
+      ? tool('notifications','Przegląd aktywnych powiadomień. Brak osobnej kategorii nieodebranych połączeń. Treść tylko na wyraźną prośbę.',
+        {mode:oneOf(noticeModes.filter(mode=>mode!=='calls'))})
+      : t)
 }
 function payload(input) {
   if(input.screen)return screenPayload(input,model)
@@ -143,6 +146,44 @@ function payload(input) {
       tool('refuse', 'Odmów niedostępnej czynności lub odczytu, dla którego brak właściwego źródła.')
     ]).map(t=>t.schema)
   }
+}
+
+export function prepare70(input,{review=false}={}) {
+  const request = payload(input)
+  const choices = sequenceSteps70(input)
+  if (choices.length>steps.length) {
+    request.tools.push(tool('read_sequence','Połącz dwa do czterech niezależnych odczytów z co najmniej dwóch źródeł. Telefon, kalendarz i podsumowania powiadomień. Bez zapisu, pełnej treści ani wnioskowania o brakujących wartościach.',{
+      steps:{type:'array',minItems:2,maxItems:4,uniqueItems:true,items:{type:'string',enum:choices}}
+    }))
+    request.messages[0].content += ' Dla mieszanej prośby łączącej różne źródła użyj read_sequence w kolejności użytkownika, maksymalnie cztery odczyty.'
+  }
+  if (review && input.agent70 && input.task && !input.screen?.interrupt) {
+    request.tools.push(tool('request_review','Zgłoś trudność przed działaniem wyłącznie przy niepewności, przeszkodzie lub złożonym planie wymagającym ponownej analizy. To nie jest narzędzie do ponawiania operacji.',{
+      reason:{type:'string',enum:['complexity','uncertain','obstacle']}
+    }))
+  }
+  return offer70(input,request)
+}
+
+function bundle70(args,input) {
+  requireValid(/^\s*\{\s*"steps"\s*:\s*\[[a-z._,"\s]*\]\s*\}\s*$/.test(args))
+  const {steps:list}=JSON.parse(args)
+  const offered=sequenceSteps70(input)
+  requireValid(Array.isArray(list) && list.length>=2 && list.length<=4 &&
+    new Set(list).size===list.length && list.every(s=>offered.includes(s)))
+  const origins=new Set(list.map(s=>steps.includes(s)?'phone':s.split('.')[0]))
+  requireValid(origins.size>=2)
+  return {type:'bundle',steps:list.join(',')}
+}
+
+// Only a structural dependency error in an otherwise authorized offer is repairable.
+function invalidGraph70(args) {
+  const done=new Set()
+  for (const {id,dependsOn} of JSON.parse(args).goals) {
+    if (done.has(id) || dependsOn.some(parent=>!done.has(parent))) return true
+    done.add(id)
+  }
+  return false
 }
 
 function validSteps(list) {
@@ -215,7 +256,7 @@ export function safePlanHistory({ answer }) {
   return !imitatesCall(answer) && !sentences(answer).some(unsafeSpeech)
 }
 
-const imitatesCall = text => /SYSTEM_PROMPT|[\[\]{}<>]|\b(?:now|first|last)\.[a-z]+|\b(?:android_control|click|scroll|done|abort|notifications|agenda|proposal|gmail_read|resume_reading|calculate|shift_clock|shift_date|read_phone|give_advice|end_conversation|choose_voice|refuse)\s*\(/i.test(text)
+const imitatesCall = text => /SYSTEM_PROMPT|[\[\]{}<>]|\b(?:now|first|last)\.[a-z]+|\b(?:request_review|read_sequence|android_control|click|scroll|done|abort|notifications|agenda|proposal|gmail_read|resume_reading|calculate|shift_clock|shift_date|read_phone|give_advice|end_conversation|choose_voice|refuse)\s*\(/i.test(text)
 
 function requireValid(ok) {
   if (!ok) throw Error('Invalid generation')
@@ -270,10 +311,12 @@ function refusal(options, reason) {
   return { type: 'refuse' }
 }
 
-export async function* qwenPlan(options) {
+export {agentPlan as qwenPlan}
+export async function* agentPlan(options) {
   const { input, signal } = options
   let call, text = ''
-  for await (const { delta, reason } of qwenChunks(options, payload(input))) {
+  const body=options.body??prepare70(input)
+  for await (const { delta, reason } of modelChunks(options, body)) {
     if (text.length <= 900) text += delta.content ?? ''
     if (delta.tool_calls != null) {
       requireValid(Array.isArray(delta.tool_calls) && delta.tool_calls.length <= 1)
@@ -286,8 +329,20 @@ export async function* qwenPlan(options) {
   signal.throwIfAborted()
   let event, advice
   try {
-    if(input.screen) {
+    if (call && !assertOffered70(body,call)) {
+      yield refusal(options,'model')
+      return
+    }
+    const canReview=body.tools.some(t=>t.function.name==='request_review')
+    if(call?.name==='request_review'){
+      requireValid(canReview && /^\s*\{\s*"reason"\s*:\s*"(?:complexity|uncertain|obstacle)"\s*\}\s*$/.test(call.args))
+      event={type:'review70',reason:JSON.parse(call.args).reason}
+    } else if (call?.name==='plan_android' && canReview && invalidGraph70(call.args)) {
+      event={type:'review70',reason:'invalid_plan'}
+    } else if (input.screen) {
       event=screenAction(call,input.screen,input.task)
+    } else if (call?.name==='read_sequence') {
+      event=bundle70(call.args,input)
     } else if (call?.name==='use_android'||call?.name==='plan_android'){
       event=launch60(call,input.task)
     } else if (call?.name==='android_control'){

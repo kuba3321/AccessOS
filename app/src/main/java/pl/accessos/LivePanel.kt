@@ -216,7 +216,7 @@ internal class LivePanel(
 
     fun privatePause(action:()->Unit){ face?.onPrivatePause=action }
 
-    fun discloseMic(scribe: Boolean) { face?.cloudMic = scribe }
+    fun discloseMic(scribe: Boolean, recipient:Recipient70) { face?.cloudMic = scribe; face?.recipient=recipient }
 
     fun confirmStart(action: () -> Unit) {
         if (finished || nav) return

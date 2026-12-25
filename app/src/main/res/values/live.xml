@@ -1,3 +1,3 @@
 <resources>
-    <string name="nav_service_description">Tylko podczas zadania. W Pracowni używa tekstu. Po osobnej zgodzie w pilocie może otwierać wybrane aplikacje, wysyłać treść i obraz ich okna do Qwena i wykonywać gesty. Wyłącznie urządzenie testowe bez prywatnych danych. Przerwij dolnym paskiem STOP.</string>
+    <string name="nav_service_description">Tylko podczas zadania. W Pracowni używa tekstu. Po osobnej zgodzie w pilocie może otwierać wybrane aplikacje, wysyłać treść i obraz ich okna do usługi zatwierdzonej podczas parowania i wykonywać gesty. Wyłącznie urządzenie testowe bez prywatnych danych. Przerwij dolnym paskiem STOP.</string>
 </resources>

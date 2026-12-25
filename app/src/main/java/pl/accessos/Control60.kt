@@ -401,6 +401,7 @@ internal class Control60(
         val phase=scope.phase(correction,runtime).also{if(!task.supportsDefer)it.remove("defer")}
         val ops=runtime.availableOps(v,Wire60.operations(v,grant.mode,photo!=null,task.supports63,planner==null && correction.isBlank()).toSet())
         val history=runtime.history(includeTab=photo==null && !grant.network)
+        val progress=if(task.supports70) runtime.progress70(planner?.remaining ?: 1,scope.completed) else null
         val snapshotGrant=grant
         val needsConsent=localCorrection
         call=client
@@ -409,7 +410,7 @@ internal class Control60(
             val result=runCatching{
                 val body=Wire60.packet(task,seq,alias,v,history,photo,snapshotGrant,phase,offer,ops)
                 require(!needsConsent || consent63())
-                Shape63.measure(Wire60.authorized(client.next60(body),v,body.getJSONObject("screen")),photo)
+                Shape63.measure(Wire60.authorized(client.next60(body,progress),v,body.getJSONObject("screen")),photo)
             }
             main.post {
                 if(!active() || ending || protected || call!==client)return@post

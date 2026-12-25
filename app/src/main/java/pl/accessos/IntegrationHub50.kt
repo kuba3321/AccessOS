@@ -80,11 +80,11 @@ internal object IntegrationHub50 {
         catch (_: RuntimeException) { false }
 
     fun optedIn(c: Context): Boolean = available {
-        c.getSharedPreferences(STORE, Context.MODE_PRIVATE).getBoolean(CONTROL, false)
+        MilaVault.permissions(c,STORE).getBoolean(CONTROL, false)
     }
 
     fun setOptedIn(c: Context, enabled: Boolean) {
-        c.getSharedPreferences(STORE, Context.MODE_PRIVATE).edit { putBoolean(CONTROL, enabled) }
+        MilaVault.permissions(c,STORE).edit { putBoolean(CONTROL, enabled) }
     }
 
     fun offered(c: Context): List<String> = status(c).offered + Apps60.grants(c)

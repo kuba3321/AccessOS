@@ -226,6 +226,17 @@ internal class Runtime60(
         }
     }
 
+    // Derive routing from the same observation and edge record used by the local
+    // checker. No interpretation of app strings, the user's words or trail prose.
+    fun progress70(remaining:Int, completed:Int):String {
+        val page = checkNotNull(offered).page()
+        val last = attempts.lastOrNull()
+        val blocked = last != null && (last.edge.op == "replan" ||
+            last.edge.op !in setOf("vision","defer","pause","read_image","done") &&
+                last.page == page)
+        return Progress70.encode(remaining,completed,blocked,replans,resumedOffer || checkpointHint != null)
+    }
+
     fun history(includeTab:Boolean=true): List<String> {
         val lines = trail.toMutableList()
         checkpointHint?.let { lines += it }

@@ -16,6 +16,8 @@ import kotlin.concurrent.thread
 class MilaSetupActivity : Activity() {
     private val scribeConsent = "Zgadzam się na rozpoznawanie głosu przez ElevenLabs Scribe. Fragmenty dźwięku z mikrofonu, także głosy w tle, trafią przez serwer w Warszawie do globalnej usługi ElevenLabs. Przetwarzanie i przechowywanie zależą od warunków usługi. Bez tej zgody telefon rozpoznaje mowę lokalnie."
     private lateinit var audioConsent: CheckBox
+    private var recipient=Recipient70.standard
+    private fun disclosure()="Zgadzam się na przekazanie kodu serwerowi. Tekst moich pytań i maksymalnie sześć tur wybranych spośród ostatnich szesnastu w bieżącej rozmowie, w tym nazwy odczytów, otrzyma przez ten serwer ${recipient.display}. Przetwarzanie może odbywać się także w innych krajach. Zgody na dostęp do aplikacji dotyczą wyłącznie tego odbiorcy."
     private var replacing = false
     private var checking: MilaClient? = null
     private lateinit var token: EditText
@@ -136,6 +138,8 @@ class MilaSetupActivity : Activity() {
         }
         val saved = runCatching { MilaVault.read(this) }.getOrNull()
         if (saved != null && ready) {
+            recipient=saved.processor
+            label("Odbiorca pytań i kontekstu. ${recipient.display}.")
             label("Rozpoznawanie głosu",column).isAccessibilityHeading = true
             val choice = CheckBox(this).apply {
                 text = scribeConsent
@@ -149,8 +153,8 @@ class MilaSetupActivity : Activity() {
                     val updated = runCatching {
                         val current = checkNotNull(MilaVault.read(this@MilaSetupActivity))
                         check(current.bearer == saved.bearer && checking == null)
-                        LiveSetup.closeLive?.invoke()
-                        MilaVault.save(this@MilaSetupActivity, MilaProfile(current.origin,current.bearer,current.externalVoice,isChecked))
+                        closeSession()
+                        MilaVault.save(this@MilaSetupActivity, MilaProfile(current.origin,current.bearer,current.externalVoice,isChecked,current.processor,current.selectiveContext))
                     }.isSuccess
                     if (!updated) isChecked = !isChecked
                     status.text = when {
@@ -179,7 +183,7 @@ class MilaSetupActivity : Activity() {
             filters = arrayOf(android.text.InputFilter.LengthFilter(8))
             filterTouchesWhenObscured = true
         }
-        allow = consent("Zgadzam się na przekazanie kodu serwerowi oraz na przesyłanie tekstu moich pytań i maksymalnie sześciu poprzednich tur rozmowy, w tym nazw wykonanych odczytów, przez ten serwer do Qwena przez punkt dostępu w Singapurze. Przetwarzanie może odbywać się także w innych krajach.")
+        allow = consent(disclosure())
         val audio = consent(scribeConsent)
         audioConsent = audio
         speech = consent("Opcjonalnie zezwalam na odczyt głosem ElevenLabs. Tekst odpowiedzi modelu, odmów i potwierdzeń zmiany głosu trafi wtedy przez serwer do ElevenLabs. Wyniki odczytów telefonu są wypowiadane lokalnie.")
@@ -190,7 +194,7 @@ class MilaSetupActivity : Activity() {
         disconnect = button("Odłącz i usuń kod z telefonu") {
             if (checking != null || !MilaVault.configured(this)) return@button
             cancel()
-            LiveSetup.closeLive?.invoke()
+            closeSession()
             val cleared = runCatching { MilaVault.clear(this) }.isSuccess
             MilaVoices.updateServer(this, emptyList())
             MilaVoices.choose(this,"local")
@@ -229,6 +233,7 @@ class MilaSetupActivity : Activity() {
         val pin = token.text.toString()
         val external = speech.isChecked
         val cloud = audioConsent.isChecked
+        val policy = recipient
         if (!pin.matches(Regex("[0-9]{8}"))) {
             report(R.string.mila_setup_3)
             return
@@ -240,16 +245,27 @@ class MilaSetupActivity : Activity() {
         refresh()
         report(R.string.mila_setup_4)
         thread(isDaemon = true) {
-            val result = runCatching { client.exchange(pin, external).let { MilaProfile(it.origin,it.bearer,external,cloud) } }
+            val result = runCatching { client.exchange(pin, external,policy).let { MilaProfile(it.origin,it.bearer,external,cloud,it.processor) } }
             runOnUiThread {
                 if (checking !== client) return@runOnUiThread
                 cancel()
+                val changed=result.exceptionOrNull() as? NewRecipient70
+                if(changed!=null){
+                    recipient=changed.recipient
+                    allow.isChecked=false
+                    audioConsent.isChecked=false
+                    speech.isChecked=false
+                    allow.text=disclosure()
+                    status.text="Zmienił się odbiorca danych. ${recipient.display}. Przeczytaj nową zgodę i wpisz kod ponownie. Zgody na inne usługi nie zostaną przeniesione."
+                    panel.scrollTo(0,0)
+                    return@runOnUiThread
+                }
                 val profile = result.getOrNull()
                 if (profile == null) {
                     report(if ((result.exceptionOrNull() as? MilaHttpFailure)?.code in listOf(400, 401)) R.string.mila_setup_3 else R.string.mila_setup_5)
                     return@runOnUiThread
                 }
-                LiveSetup.closeLive?.invoke()
+                closeSession()
                 if (runCatching { MilaVault.save(this,profile) }.isFailure) {
                     report(R.string.mila_setup_6)
                     return@runOnUiThread
@@ -261,6 +277,13 @@ class MilaSetupActivity : Activity() {
                 recreate()
             }
         }
+    }
+
+    private fun closeSession() {
+        // Navigation outlives the original conversation window.
+        NavService.current?.run50?.stop()
+        NavService.current?.run60?.stop()
+        LiveSetup.closeLive?.invoke()
     }
 
     private fun cancel() {

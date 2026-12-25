@@ -37,8 +37,8 @@ internal object DailyAccess {
         if(!connected()){ disconnect();return null }
         return reader ?: Mail48(checkNotNull(token)).also { reader=it }
     }
-    fun allowsVoice(c:Context)=c.getSharedPreferences("access48",0).getBoolean("daily",false)
-    fun setVoice(c:Context,allowed:Boolean)=c.getSharedPreferences("access48",0).edit().putBoolean("daily",allowed).apply()
+    fun allowsVoice(c:Context)=MilaVault.permissions(c,"access48").getBoolean("daily",false)
+    fun setVoice(c:Context,allowed:Boolean)=MilaVault.permissions(c,"access48").edit().putBoolean("daily",allowed).apply()
     fun profile(value:String) = OkHttpClient.Builder()
         .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false)
         .callTimeout(8,TimeUnit.SECONDS).build()

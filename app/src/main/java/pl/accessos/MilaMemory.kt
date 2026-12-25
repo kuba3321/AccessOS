@@ -52,6 +52,8 @@ internal class MilaMemory {
     }
 
     /** Called only by the owner of the current turn after the whole queue has played. */
+    @Synchronized fun current(reading: MilaReading) = reading.revision === revision
+
     @Synchronized fun commit(reading: MilaReading) {
         if (reading.revision !== revision) return
         revision = Any()

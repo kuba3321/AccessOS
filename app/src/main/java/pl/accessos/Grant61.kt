@@ -62,7 +62,7 @@ internal data class Grant61(val pkg:String,val signer:String,val version:Long,va
 
 /** Local, explicit approval. The list returned by PackageManager is never sent. */
 internal object Registry61 {
-    private fun prefs(c:Context)=c.getSharedPreferences("pilot61",Context.MODE_PRIVATE)
+    private fun prefs(c:Context)=MilaVault.permissions(c,"pilot61")
     fun enabled(c:Context)=prefs(c).getBoolean("enabled",false)
     fun microphone(c:Context)=enabled(c)&&prefs(c).getBoolean("voice",false)
     fun enable(c:Context,on:Boolean){

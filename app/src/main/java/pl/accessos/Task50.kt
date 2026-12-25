@@ -35,6 +35,7 @@ internal class Task50(val goal:String, val offered:List<String>) {
     // Per task only. The previous server revision never receives the new phase field.
     @Volatile var supportsDefer=false
     @Volatile var supports63=false
+    @Volatile var supports70=false
     val id=java.util.UUID.randomUUID().toString().replace("-","")
     val trail=mutableListOf<String>()
     private val views=Trail50()

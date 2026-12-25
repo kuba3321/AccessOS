@@ -13,7 +13,7 @@
     <string name="mila_hint">Dotknij środka ekranu. Po podwójnej wibracji zadaj pytanie.</string>
     <string name="mila_online_hint">Dotknij środka ekranu. Przed rozmową usłyszysz, jakie dane trafią do usług online.</string>
     <string name="mila_offline">Telefon i diagnostyka bez internetu</string>
-    <string name="mila_cloud">Rozmowa z Qwenem po potwierdzeniu</string>
+    <string name="mila_cloud">Rozmowa online po potwierdzeniu</string>
     <string name="mila_example">„Dlaczego nie mam internetu?”</string>
     <string name="mila_voices">Głos Mili</string>
     <string name="mila_settings">Ustawienia i połączenie</string>

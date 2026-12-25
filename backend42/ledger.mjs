@@ -69,29 +69,33 @@ export function ledger(store, caps, clock=Date.now) {
     }
     throw Error('contention')
   }
-  const identity=(s,device,now)=>device==='owner'?'owner':s.phone&&device===s.phone?'paired':
-    s.probe?.expires>now&&device===s.probe.key?'development':null
+  const recipient=caps.recipient??'qwen-sg'
+  const matchesPolicy=id=>(id??'qwen-sg')===recipient
+  const identity=(s,device,now)=>device==='owner'?'owner':
+    s.phone&&device===s.phone&&matchesPolicy(s.phoneRecipient)?'paired':
+    s.probe?.expires>now&&device===s.probe.key&&matchesPolicy(s.probe.recipient)?'development':null
   return {
+    active:ticket=>!!ticket && !ticket.closed && (ticket.until==null || clock()<ticket.until),
     invite:(development=false)=>update((s,now)=>{
       const pin=String(randomInt(100000000)).padStart(8,'0')
-      s.invite={digest:digest(pin),expires:now+300000,attempts:5,development}
+      s.invite={digest:digest(pin),expires:now+300000,attempts:5,development,recipient}
       return pin
     }),
     exchange:pin=>update((s,now)=>{
-      if(!s.invite||s.invite.expires<=now||!s.invite.attempts)return
+      if(!s.invite||!matchesPolicy(s.invite.recipient)||s.invite.expires<=now||!s.invite.attempts)return
       --s.invite.attempts
       if(!matches(s.invite.digest,pin))return false
       const development=s.invite.development
       delete s.invite
       const token=randomBytes(32).toString('base64url')
-      if(development)s.probe={key:digest(token),expires:now+3600000}
-      else s.phone=digest(token)
+      if(development)s.probe={key:digest(token),expires:now+3600000,recipient}
+      else {s.phone=digest(token);s.phoneRecipient=recipient}
       return token
     }),
     async authorize(key) {
       const {value}=await store.read()
-      if(matches(value.phone,key))return value.phone
-      return value.probe?.expires>clock()&&matches(value.probe.key,key)?value.probe.key:false
+      if(matchesPolicy(value.phoneRecipient)&&matches(value.phone,key))return value.phone
+      return value.probe?.expires>clock()&&matchesPolicy(value.probe.recipient)&&matches(value.probe.key,key)?value.probe.key:false
     },
     reserveAudio:(device,seconds)=>update((s,now)=>{
       const who=identity(s,device,now)
@@ -119,7 +123,7 @@ export function ledger(store, caps, clock=Date.now) {
       const bucket=route==='turn'?'turns':'chars'
       const cost=route==='turn'?1:chars
       if(!Number.isSafeInteger(hold)||hold<0||route==='turn'&&caps.monthNano&&!hold)return
-      let taskKey
+      let taskKey,debit,until=who==='development'?s.probe.expires:undefined
       const interrupt=screen?.interrupt===true
       if(task){
         if(route!=='turn'||!/^[a-f0-9]{32}$/.test(task.id)||!Number.isInteger(task.seq)||task.seq<0||
@@ -148,7 +152,12 @@ export function ledger(store, caps, clock=Date.now) {
         }
         if(item.nano+hold>(caps.taskNano??40000000))return
         item.nano+=hold
-        if(!interrupt){item.seq=task.seq;item.ready=false}
+        // Bind settlement to one in-flight debit even after a lost CAS response
+        // or a new task reusing the same id after expiry.
+        debit=randomBytes(16).toString('hex')
+        until=Math.min(until??Infinity,item.until)
+        if(!interrupt){item.seq=task.seq;item.ready=false;item.debit=debit}
+        else (item.voiceDebits??={})[task.seq]=debit
       }
       for(const [k,period] of [['day',day],['month',month]]) {
         if(s[k]?.period>period)return
@@ -172,35 +181,92 @@ export function ledger(store, caps, clock=Date.now) {
       const recent=(s[route]??[]).filter(ts=>ts>now-60000)
       if(recent.length>=(route==='turn'?12:48))return
       s[route]=[...recent,now]
-      return {day,month,who,route,hold,taskKey,seq:task?.seq,interrupt}
+      return {day,month,who,route,hold,taskKey,seq:task?.seq,interrupt,device,debit,until}
     }),
+    // Replace a settled Fast hold atomically. This is a new billed model call,
+    // never a new task, screen step, grant or dispatch. A CAS loser gets no work.
+    async review(device,ticket,usage,hold) {
+      if (!ticket?.taskKey || ticket.route!=='turn' || ticket.closed || ticket.review ||
+          ticket.interrupt || !Number.isSafeInteger(hold) || hold<=0) return false
+      const spent=Math.round(usage.usd*1e9)
+      if (!Number.isFinite(usage.usd) || spent>ticket.hold ||
+          ![spent,usage.input,usage.output].every(n=>Number.isSafeInteger(n)&&n>=0)) return false
+      const next=await update((s,now)=>{
+        const who=identity(s,device,now), item=s.work?.[ticket.taskKey]
+        if (ticket.closed || device!==ticket.device || !who || who!==ticket.who ||
+            !item || !ticket.debit || ticket.debit!==item.debit || item.ready || item.seq!==ticket.seq ||
+            item.until<=now || item.reviewedSeq===ticket.seq || calendar.format(now)!==ticket.day) return
+        const delta=spent-ticket.hold+hold
+        const recent=(s.turn??[]).filter(ts=>ts>now-60000)
+        if (recent.length>=12 || item.nano+delta>(caps.taskNano??40000000)) return
+        for (const k of ['day','month']) {
+          const totals=s[k]
+          if (totals?.period!==ticket[k] || !totals[who]) return
+          if (k==='month' && totals.nanoUsd+totals.heldNano+delta>caps.monthNano) return
+          for (const row of [totals,totals[who]]) {
+            if (row.turns>=caps[k+'Turns'] || row.missing<1 || row.heldNano<ticket.hold) return
+            row.turns++
+            row.reviews=(row.reviews??0)+1
+            row.heldNano+=hold-ticket.hold
+            row.nanoUsd+=spent
+            row.input+=usage.input
+            row.output+=usage.output
+          }
+        }
+        s.turn=[...recent,now]
+        item.nano+=delta
+        item.reviewedSeq=ticket.seq
+        item.debit=randomBytes(16).toString('hex')
+        return {...ticket,hold,review:true,debit:item.debit}
+      }).catch(error=>{
+        // Unknown persistence outcome. Never refund a reservation on speculation.
+        ticket.closed=true
+        throw error
+      })
+      if (next) ticket.closed=true
+      return next
+    },
     // Reservations are never refunded on timeout or restart. Accounting failure leaves "missing" visible.
-    finish:(ticket,info,binding)=>{
+    finish:async(ticket,info,binding)=>{
       if(ticket.closed)return false
       ticket.closed=true
-      return update(s=>{
-      const speech=ticket.route==='speech'
-      if(speech?!Number.isFinite(info.reportedChars):!Number.isFinite(info.usd))return
-      const task=s.work?.[ticket.taskKey]
-      if(task && (ticket.interrupt||task.seq===ticket.seq)){
-        task.nano=task.nano-ticket.hold+Math.round(info.usd*1e9)
-        if(!ticket.interrupt){
-          task.ready=info.continueControl===true
-          task.voiceActive=Boolean(task.ready && binding?.app && task.voiceAllowed)
-          if(task.ready && binding?.app)task.next=digest(ticket.taskKey+':'+binding.app+':'+Boolean(binding.photo))
+      const release=await update((s,now)=>{
+        const speech=ticket.route==='speech'
+        if(speech ? !Number.isFinite(info.reportedChars) :
+            !Number.isFinite(info.usd) || info.usd<0 ||
+            ![info.input,info.output].every(n=>Number.isSafeInteger(n)&&n>=0))return
+        const task=s.work?.[ticket.taskKey]
+        let current=identity(s,ticket.device,now)===ticket.who
+        if(ticket.taskKey){
+          if(!task || !ticket.debit) return
+          if(ticket.interrupt) {
+            if (task.voiceDebits?.[ticket.seq]!==ticket.debit) return
+            delete task.voiceDebits[ticket.seq]
+            current=current && task.voiceActive && task.controls===ticket.seq
+          } else {
+            if(task.seq!==ticket.seq || task.debit!==ticket.debit) return
+            delete task.debit
+          }
+          current=current && now<task.until
+          task.nano=task.nano-ticket.hold+Math.round(info.usd*1e9)
+          if(!ticket.interrupt){
+            task.ready=current && info.continueControl===true
+            task.voiceActive=Boolean(task.ready && binding?.app && task.voiceAllowed)
+            if(task.ready && binding?.app)task.next=digest(ticket.taskKey+':'+binding.app+':'+Boolean(binding.photo))
+          }
         }
-      }
-      for(const k of ['day','month']) {
-        const totals=s[k]
-        if(totals?.period!==ticket[k])continue
-        for(const row of [totals,totals[ticket.who]]) {
-          row.missing--
-          if(speech)row.credits+=info.reportedChars
-          else {row.heldNano=(row.heldNano??0)-ticket.hold;row.input+=info.input;row.output+=info.output;row.nanoUsd+=Math.round(info.usd*1e9)}
+        for(const k of ['day','month']) {
+          const totals=s[k]
+          if(totals?.period!==ticket[k])continue
+          for(const row of [totals,totals[ticket.who]]) {
+            row.missing--
+            if(speech)row.credits+=info.reportedChars
+            else {row.heldNano=(row.heldNano??0)-ticket.hold;row.input+=info.input;row.output+=info.output;row.nanoUsd+=Math.round(info.usd*1e9)}
+          }
         }
-      }
-      return true
+        return current
       })
+      return release && (ticket.until==null || clock()<ticket.until)
     }
   }
 }

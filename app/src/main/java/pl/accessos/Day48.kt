@@ -91,7 +91,7 @@ internal object Day48 {
             ComponentName(context, Day48Listener::class.java)
         ) == true
 
-    fun notifications(context: Context, mode: String): String {
+    fun notifications(context: Context, mode: String, onRead: () -> Unit = {}): String {
         val unavailable = "Nie mam połączenia z powiadomieniami. Sprawdź dostęp w ustawieniach i spróbuj ponownie."
         return try {
             if (!unlocked(context)) return LOCKED
@@ -103,13 +103,13 @@ internal object Day48 {
             val result = listener.summary(mode)
             if (!unlocked(context)) LOCKED
             else if (!canListen(context) || Day48Listener.current.get() !== listener) unavailable
-            else result
+            else result.also { onRead() }
         } catch (_: RuntimeException) {
             unavailable
         }
     }
 
-    fun agenda(context: Context, date: LocalDate): String {
+    fun agenda(context: Context, date: LocalDate, onRead: () -> Unit = {}): String {
         val unavailable = "Nie udało się odczytać kalendarza. Sprawdź uprawnienie i spróbuj ponownie."
         return try {
             if (!unlocked(context)) return LOCKED
@@ -139,11 +139,11 @@ internal object Day48 {
             if (context.checkSelfPermission(Manifest.permission.READ_CALENDAR) != PackageManager.PERMISSION_GRANTED) {
                 return unavailable
             }
-            PhoneSpeech.date(date) + ". " + when {
+            (PhoneSpeech.date(date) + ". " + when {
                 lines.isEmpty() -> "Nie widzę wydarzeń w dostępnych kalendarzach."
                 lines.size > 5 -> lines.take(5).joinToString(" ") + " Są też kolejne wydarzenia."
                 else -> lines.joinToString(" ")
-            }
+            }).also { onRead() }
         } catch (_: RuntimeException) {
             unavailable
         }

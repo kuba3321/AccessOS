@@ -23,7 +23,8 @@ import javax.net.ssl.HttpsURLConnection
 import kotlin.concurrent.thread
 
 // No provider credentials on the device. Never stringify credentials in a data-class dump.
-internal class MilaProfile(val origin: String, val bearer: String, val externalVoice: Boolean, val scribe: Boolean = false) {
+internal class MilaProfile(val origin: String, val bearer: String, val externalVoice: Boolean, val scribe: Boolean = false,
+    val processor: Recipient70 = Recipient70.standard, val selectiveContext:Boolean = true) {
     init {
         require(MilaEndpoint.valid(origin))
         require(bearer.matches(Regex("[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]")))
@@ -34,6 +35,10 @@ internal object MilaVault {
     private const val ALIAS = "pl.accessos.mila42"
     private fun prefs(c: Context) = c.getSharedPreferences("mila42",Context.MODE_PRIVATE)
     fun configured(c: Context) = prefs(c).contains("sealed")
+    // Only the non-secret consent label is mirrored for local permission keys.
+    // The sealed profile is authoritative and must match before any request.
+    fun recipient(c:Context)=Recipient70.parse(prefs(c).getString("recipient70",null) ?: Recipient70.standard.wire)
+    fun permissions(c:Context,base:String)=c.getSharedPreferences(recipient(c).store(base),Context.MODE_PRIVATE)
     private fun store() = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
 
     @Synchronized fun save(c: Context, profile: MilaProfile) {
@@ -47,10 +52,11 @@ internal object MilaVault {
         val aes = Cipher.getInstance("AES/GCM/NoPadding")
         aes.init(Cipher.ENCRYPT_MODE,key)
         val plain = JSONObject().put("url",profile.origin).put("token",profile.bearer)
-            .put("stt047",profile.scribe).put("tts",profile.externalVoice).put("scope","plans045").toString().toByteArray()
+            .put("stt047",profile.scribe).put("tts",profile.externalVoice).put("scope",if(profile.processor.legacy)"plans045" else "plans070")
+            .put("recipient70",profile.processor.wire).put("context70",profile.selectiveContext).toString().toByteArray()
         check(aes.iv.size == 12)
         val blob = Base64.encodeToString(aes.iv + aes.doFinal(plain),Base64.NO_WRAP)
-        check(prefs(c).edit().putString("sealed",blob).commit())
+        check(prefs(c).edit().putString("sealed",blob).putString("recipient70",profile.processor.wire).commit())
     }
 
     @Synchronized fun read(c: Context): MilaProfile? {
@@ -59,8 +65,11 @@ internal object MilaVault {
         val aes = Cipher.getInstance("AES/GCM/NoPadding")
         aes.init(Cipher.DECRYPT_MODE,store().getKey(ALIAS,null),GCMParameterSpec(128,encrypted,0,12))
         val data = JSONObject(String(aes.doFinal(encrypted,12,encrypted.size-12),Charsets.UTF_8))
-        require(data.optString("scope") == "plans045") // Require fresh disclosure for diagnostic metadata.
-        return MilaProfile(data.getString("url"),data.getString("token"),data.getBoolean("tts"), data.optBoolean("stt047",false))
+        val policy=recipient(c)
+        require(data.optString("scope") == if(policy.legacy)"plans045" else "plans070")
+        require(data.optString("recipient70",Recipient70.standard.wire)==policy.wire)
+        return MilaProfile(data.getString("url"),data.getString("token"),data.getBoolean("tts"),
+            data.optBoolean("stt047",false),policy,data.optBoolean("context70",false))
     }
 
     @Synchronized fun clear(c: Context) {
@@ -86,7 +95,7 @@ internal object MilaWire {
         val key = when (type) {
             "say" -> "text"
             "read" -> "field"
-            "plan" -> "steps"
+            "plan", "bundle" -> "steps"
             "daily" -> "task"
             "step" -> "step"
             "navigate" -> "app"
@@ -126,6 +135,7 @@ internal class MilaHttpFailure(val code: Int) : Exception() {
     val hint = when (code) {
         401 -> "Serwer odrzucił kod telefonu. Sprawdź połączenie Mili w ustawieniach."
         403 -> "Serwer nie pozwala teraz na rozmowę. Wybierz rozmowę bez internetu."
+        412 -> "Zmieniła się usługa rozumienia pytań. Połącz Milę ponownie i sprawdź odbiorcę danych."
         429 -> "Serwer jest zajęty lub osiągnięto limit. Spróbuj później albo wybierz rozmowę bez internetu."
         else -> "Serwer nie odpowiedział prawidłowo. Spróbuj później albo wybierz rozmowę bez internetu."
     }
@@ -142,7 +152,9 @@ internal class MilaClient(private var profile: MilaProfile?,
         URL(BuildConfig.MILA_ORIGIN + it).openConnection() as HttpsURLConnection
     }) { require(MilaEndpoint.provisionable) }
 
-    fun exchange(pin: String, external: Boolean): MilaProfile {
+    private var pairingPolicy=Recipient70.standard
+    fun exchange(pin: String, external: Boolean, policy:Recipient70=Recipient70.standard): MilaProfile {
+        pairingPolicy=policy
         check(profile == null && pin.matches(Regex("[0-9]{8}")))
         val next = request("/v1/pair", JSONObject().put("pin", pin), "application/json") { input ->
             val reader = input.bufferedReader(Charsets.UTF_8)
@@ -153,7 +165,7 @@ internal class MilaClient(private var profile: MilaProfile?,
                 require(text.length < 200)
                 text.append(c.toChar())
             }
-            MilaProfile(BuildConfig.MILA_ORIGIN, JSONObject(text.toString()).getString("token"), external)
+            MilaProfile(BuildConfig.MILA_ORIGIN, JSONObject(text.toString()).getString("token"), external,processor=policy)
         }
         check(!cancelled.get())
         profile = next
@@ -173,9 +185,11 @@ internal class MilaClient(private var profile: MilaProfile?,
 
     private var stepProtocol62=false
     private var stepProtocol63=false
-    private fun <T> request(path: String, body: JSONObject?, expected: String, consume:(InputStream)->T): T {
+    private var stepProtocol70=false
+    private fun <T> request(path: String, body: JSONObject?, expected: String, progress: String?=null, consume:(InputStream)->T): T {
         check(!cancelled.get())
-        val connection = open(path)
+        val policy=profile?.processor ?: pairingPolicy
+        val connection = open(policy.route(path))
         active = connection
         try {
             check(!cancelled.get())
@@ -185,6 +199,15 @@ internal class MilaClient(private var profile: MilaProfile?,
                 instanceFollowRedirects = false
                 useCaches = false
                 if (path != "/v1/pair") setRequestProperty("Authorization","Bearer "+checkNotNull(profile).bearer)
+                if (path == "/v2/turn" || path == "/v1/pair") {
+                    setRequestProperty("X-Mila-Agent","70")
+                    setRequestProperty("X-Mila-Recipient",policy.wire)
+                    if (progress != null) setRequestProperty("X-Mila-State",progress)
+                    if(path=="/v2/turn" && android.os.Build.VERSION.SDK_INT<31 &&
+                        body?.optJSONObject("task")?.optJSONArray("tools")?.let { tools ->
+                            (0 until tools.length()).any { tools.optString(it)=="notifications" }
+                        }==true) setRequestProperty("X-Mila-Restrictions","no-call-category")
+                }
                 setRequestProperty("Accept",expected)
                 setRequestProperty("Accept-Encoding","identity")
                 if (body!=null) {
@@ -205,6 +228,12 @@ internal class MilaClient(private var profile: MilaProfile?,
             val code = connection.responseCode
             stepProtocol62 = path == "/v2/turn" && connection.getHeaderField("X-Mila-Control") == "62"
             stepProtocol63 = stepProtocol62 && connection.getHeaderField("X-Mila-Features") == "control63"
+            stepProtocol70 = stepProtocol63 && connection.getHeaderField("X-Mila-Agent") == "70"
+            if(path=="/v1/pair"){
+                val returned=connection.getHeaderField("X-Mila-Recipient")
+                if(code==412 && returned!=null) throw NewRecipient70(Recipient70.parse(returned))
+                if(code==200) require((returned?:Recipient70.standard.wire)==policy.wire)
+            }
             if (code != 200) throw MilaHttpFailure(code)
             check(connection.contentType?.substringBefore(';')?.trim()==expected)
             if (path == "/v1/voices") checkOnly = connection.getHeaderField("X-Mila-Mode") == "check"
@@ -247,9 +276,11 @@ internal class MilaClient(private var profile: MilaProfile?,
         request(path,json,"application/x-ndjson") { input ->
             task?.supportsDefer = stepProtocol62
             task?.supports63 = stepProtocol63
+            task?.supports70 = stepProtocol70
             val pending = ArrayList<MilaFrame>()
             MilaWire.stream(input) {
                 check(!cancelled.get())
+                require(it.type!="bundle" || (stepProtocol70 && daily && task!=null && ReadSequence70.allowed(it.value,task.offered)))
                 if (path == "/v1/turn") emit(it) else {
                     // A broken stream must not start a voice, even for an apparently valid sentence.
                     require(pending.size < 5)
@@ -273,7 +304,7 @@ internal class MilaClient(private var profile: MilaProfile?,
     private fun taskJson(task:Task50,seq:Int)=JSONObject().put("id",task.id).put("seq",seq)
         .put("tools",JSONArray(if(seq==0)task.offered else listOf("android_control")))
 
-    fun next60(body:JSONObject):String = request("/v2/turn",body,"application/x-ndjson"){ input->
+    fun next60(body:JSONObject,progress:String?=null):String = request("/v2/turn",body,"application/x-ndjson",progress){ input->
         var proposal:String?=null
         MilaWire.stream(input) { f->
             if(f.type!="done"){

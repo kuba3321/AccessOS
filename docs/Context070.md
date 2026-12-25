@@ -1,0 +1,28 @@
+# AccessOS 0.7.0 · Powrót do wątku rozmowy
+
+Celem jest powrót do wcześniejszego wyniku po przerwaniu wyjaśnienia, poprawce lub dygresji. Mila dostaje wybrane tury w kolejności rozmowy. Telefon przekazuje wyniki odczytów do lokalnej syntezy po polsku. Gdy zabraknie kontekstu, można podać temat ponownie. STOP zamyka rozmowę i usuwa odwołania do jej historii. Po ponownym uruchomieniu trzeba od początku podać cel.
+
+## Jak telefon wybiera kontekst
+
+[MilaSession](../app/src/main/java/pl/accessos/MilaSession.kt) przyjmuje do historii tylko odpowiedzi po zakończonym odtworzeniu. [MilaContext70](../app/src/main/java/pl/accessos/MilaContext70.kt) przechowuje w RAM do 16 dopuszczonych par w jednej sesji online. Selekcja z szerszego okna wymaga nowego parowania po przedstawieniu informacji o historii (flaga `context70`). Starsze profile pozostają przy sześciu ostatnich parach. Nowe `takeContext(text)` wybiera maksymalnie sześć, każdą w dotychczasowym formacie `user` i `answer`.
+
+1. Trzy ostatnie dopuszczone pary zachowują kolejność i pełne brzmienie wypowiedzi, także korektę. Gdy użytkownik przerwie wyjaśnienie, dla najbliższej tury telefon rezerwuje jedno z sześciu miejsc na poprzednie pytanie z informacją o przerwaniu. Pomija treść niedokończonej odpowiedzi. Znacznik wygasa również po porzuceniu kolejnej tury.
+2. Telefon porównuje słowa bieżącej wypowiedzi z pytaniami użytkownika i zwykłymi odpowiedziami Mili. Uwzględnia do pięciu początkowych znaków wyrazów o długości co najmniej czterech oraz krótsze liczby zapisane cyframi. Pomija nazwy techniczne odczytów i fragmenty obecne w ponad połowie historii. Pierwszeństwo ma tura z największą liczbą dopasowań. Przy remisie wygrywa nowsza tura.
+3. Do najlepszego dopasowania telefon może dołączyć odpowiedź na doprecyzowanie Mili zakończone znakiem zapytania. Połączenie działa też w drugą stronę. Między pytaniem a odpowiedzią nie może wystąpić pominięta, prywatna ani anulowana tura.
+4. Odwołania `first` i `last` prowadzą do numerów wcześniejszych tur z odpowiednim polem `now`. Telefon rozwiązuje te odwołania przed odnotowaniem nowych pomiarów z tej samej tury. Do kontekstu może dołączyć tylko istniejącą, dopuszczoną parę. Pozostałe miejsca zajmują kolejne dopasowania treści. Na końcu telefon odtwarza kolejność chronologiczną. Bez dopasowań i powiązań pozostają tylko ostatnie tury i ewentualny znacznik przerwania.
+
+Podobieństwo pisowni pomaga odnaleźć temat, ale może pominąć synonim albo przywołać inne znaczenie słowa. Model interpretuje bieżącą wypowiedź. Żaden wpis historii nie zatwierdza czynności, nie uruchamia narzędzia ani nie odnawia uprawnień.
+
+## Prywatność i odzyskanie kontroli
+
+- Tylko sprawdzony plan odczytu może utworzyć znacznik `[plan:…]`. Wartości pomiarów obsługuje lokalna [MilaMemory](../app/src/main/java/pl/accessos/MilaMemory.kt). Złożone odczyty `bundle`, sprawy prywatne `daily`, nawigacja, odmowy i wznowienia nie dodają do historii nawet pytania. Mechanizm nie pobiera obrazu, tekstu z ekranu ani treści poczty.
+- Jeżeli prywatne zadanie mogło zmienić pomiar, telefon zaznacza lokalnie niedostępność powiązanej tury dla tego pola. Dzięki temu `first` lub `last` nie wskazuje błędnej tury jako źródła pomiaru. Inne pytanie o to samo pole może wciąż występować w kontekście ze względu na kolejność lub podobieństwo treści.
+- Telefon pomija tekst rozpoznany jako chroniony przez [Guard60](../app/src/main/java/pl/accessos/Pilot60.kt) i [SecureIdentity62](../app/src/main/java/pl/accessos/SecureIdentity62.kt). Filtry nie rozpoznają każdego sekretu. Nie podawaj danych poufnych w rozmowie. W trybie offline nowa metoda zwraca pusty kontekst dla dostawcy.
+- [MilaConversation](../app/src/main/java/pl/accessos/MilaConversation.kt) zarządza sesją, lokalnym STOP i oddzielną zgodą na sprawy prywatne. Gdy dostęp do bieżącej wiadomości jest dozwolony, ogólna wskazówka o jej wyborze na telefonie zajmuje jedno z sześciu miejsc. Wznowienie prywatnej lektury wymaga ponownego sprawdzenia dostępu. Przy błędzie zamknięta sesja odrzuca spóźnione odtworzenia. Ostatnia pauza zastępuje wcześniejszą zakładkę, również przy zmianie z odpowiedzi ogólnej na prywatny odczyt i odwrotnie. Nie ma automatycznej powtórki.
+- Stan zadania sterowania Androidem pozostaje oddzielny zgodnie z [ARTEMIS 0.6.3](Artemis063.md). Powrót do tematu rozmowy nie odtwarza ekranu, gestu ani zgody. Nie ma zapisu rozmowy na dysku ani pamięci między sesjami.
+
+## Źródła i sprawdzenie
+
+Wzorem są lokalnie sprawdzone mechanizmy Google ARTEMIS z tej samej rewizji co w 0.6.3, w tym [krótkie okno ostatnich kroków](https://github.com/google/artemis/blob/351ca8422f7b5b54e80a9c1ce03a222e02415b6b/artemis/memory/context_policy.py#L49) oraz [wskazówka o powrocie do wcześniejszego stanu](https://github.com/google/artemis/blob/351ca8422f7b5b54e80a9c1ce03a222e02415b6b/artemis/agents/operator/prompts.py#L980). Dobór treści rozmowy, odwołania do pomiarów i jednorazowy znacznik są rozwiązaniami AccessOS w Kotlinie. Selekcja nie wymaga dodatkowego wywołania modelu.
+
+[Testy kontekstu](../app/src/test/java/pl/accessos/MilaContext70Test.kt) korzystają z fikcyjnych danych na JVM. Sprawdzają kolejność, zasięg pamięci, powrót do wyniku i korekty, zakres odczytów, wygaśnięcie znacznika i zamknięcie sesji. Jakość odpowiedzi modelu, odsłuch, telefon i TalkBack wymagają osobnego odbioru. Wycofanie samej selekcji wymaga powrotu do `takeContext()` w rozmowie i zamknięcia aktywnej sesji. Powrót do bufora sześciu par wymaga także przywrócenia poprzedniej implementacji historii z zachowaniem walidacji nowych ramek używanych przez resztę wydania.

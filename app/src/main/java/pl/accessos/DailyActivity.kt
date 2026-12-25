@@ -119,7 +119,7 @@ class DailyActivity : Activity() {
     }
     override fun onResume() {
         super.onResume()
-        if(!dailyUnlocked())return finish()
+        if(!dailyUnlocked() || MilaVault.recipient(this).wire!=displayedRecipient.wire)return finish()
         active=true
         voice.onRouteLost={ stop();finish() }
         val value=if(oauth)null else pending
@@ -243,10 +243,13 @@ class DailyActivity : Activity() {
         if(feedback==null) readInfo(summary) else message(feedback)
     }
 
+    private val displayedRecipient by lazy { MilaVault.recipient(this) }
+    private val processor get() = displayedRecipient.display
+
     private fun visionSettings(){
         page("Sterowanie aplikacjami i obraz")
         if(!dailyUnlocked())return finish()
-        val info="Tylko urządzenie testowe bez kont. Wybierasz aplikacje osobno. Ich nazwy, treść ekranu i za zgodą obraz okna trafią przez Warszawę do Qwena w Singapurze. Przetwarzanie możliwe też w innych krajach. Zgody działają do wyłączenia. Przerwiesz paskiem STOP."
+        val info="Tylko urządzenie testowe bez kont. Wybierasz aplikacje osobno. Ich nazwy, treść ekranu i za zgodą obraz okna otrzyma przez Warszawę $processor. Przetwarzanie możliwe też w innych krajach. Zgody działają do wyłączenia. Przerwiesz paskiem STOP."
         val enabled=Apps60.consented(this)
         label(if(enabled)"Wybierz zakres dla każdej aplikacji. Odłączając, przerwiesz aktywne zadanie." else info)
         val btn=button(if(enabled)"Wyłącz i usuń wszystkie zgody" else "Zgadzam się. Wybierz aplikacje",true){
@@ -261,7 +264,7 @@ class DailyActivity : Activity() {
                 if(voiceOn){Registry61.voice(this,false);visionSettings()}
                 else {
                     page("Głos podczas sterowania")
-                    val notice="Podczas rozpoczętego zadania mikrofon pozostanie aktywny w innych aplikacjach. Głos otrzyma ElevenLabs Scribe przez serwer w Warszawie. Polecenia odczyta Qwen w Singapurze. Po zakończeniu zadania lub STOP mikrofon się wyłączy. Podczas zapowiedzi możesz przerwać głosem. Po dwóch wibracjach podaj dyspozycję ponownie. Używaj tylko mowy testowej."
+                    val notice="Podczas rozpoczętego zadania mikrofon pozostanie aktywny w innych aplikacjach. Głos otrzyma ElevenLabs Scribe przez serwer w Warszawie. Polecenia odczyta $processor. Po zakończeniu zadania lub STOP mikrofon się wyłączy. Podczas zapowiedzi możesz przerwać głosem. Po dwóch wibracjach podaj dyspozycję ponownie. Używaj tylko mowy testowej."
                     label(notice)
                     val agree=button("Zgadzam się na mikrofon w zadaniu",true){Registry61.voice(this,true);visionSettings()}
                     agree.isEnabled=false
@@ -276,7 +279,7 @@ class DailyActivity : Activity() {
                     if(on){Registry61.overlap(this,false);visionSettings()}
                     else{
                         page("Korekty podczas zapowiedzi")
-                        val notice="Podczas zadania możesz przerwać zapowiedź i od razu podać zmianę. Telefon spróbuje rozpoznać ją lokalnie. Sam tekst poprawki może trafić przez serwer w Warszawie do Qwena w Singapurze. Głos z tej próby nie trafi do Scribe. Po poprawce osobno poproś o wznowienie. W razie echa powtórz po wibracjach. Zwykłe polecenia nadal rozpoznaje Scribe. Używaj tylko mowy testowej."
+                        val notice="Podczas zadania możesz przerwać zapowiedź i od razu podać zmianę. Telefon spróbuje rozpoznać ją lokalnie. Tekst poprawki może otrzymać przez serwer w Warszawie $processor. Głos z tej próby nie trafi do Scribe. Po poprawce osobno poproś o wznowienie. W razie echa powtórz po wibracjach. Zwykłe polecenia nadal rozpoznaje Scribe. Używaj tylko mowy testowej."
                         label(notice)
                         val agree=button("Zgadzam się na rozpoznawanie i przesyłanie tekstu",true){Registry61.overlap(this,true);visionSettings()}
                         agree.isEnabled=false
@@ -309,10 +312,10 @@ class DailyActivity : Activity() {
     private fun grantPage(entry:Grant61,current:Grant61?){
         page(entry.label)
         val external=entry.pkg !in Apps60.packages.values
-        val info="Tylko fikcyjne dane, bez logowania. Qwen otrzyma nazwę aplikacji i teksty z jej okna. " +
+        val info="Tylko fikcyjne dane, bez logowania. Nazwę aplikacji i teksty z jej okna otrzyma $processor. " +
             "Nawigacja pozwala przewijać i naciskać, a za potwierdzeniem zmieniać suwak. " +
             (if(entry.network)"Aplikacja może łączyć się z internetem. Mila nie prześle obrazu ani nie wpisze tekstu. "
-                else "Dostęp do obrazu pozwala przesłać zdjęcie okna do Qwena. Maskowanie nie rozpozna każdej poufnej treści. ") +
+                else "Dostęp do obrazu pozwala przesłać zdjęcie okna tej usłudze. Maskowanie nie rozpozna każdej poufnej treści. ") +
             (if(external)"Automatyczne karty pozwalają zmieniać rozpoznane zakładki bez pytania. Włączaj je tylko w zaufanej aplikacji." else "")
         label(info)
         label(entry.pkg)
@@ -344,7 +347,7 @@ class DailyActivity : Activity() {
         val state=IntegrationHub50.status(this)
         if(!state.unlocked) return finish()
         val info="Mila może odczytywać etykiety, przewijać i naciskać przyciski tylko w testowej Pracowni. "+
-            "Serwer Mili przekaże Twoje polecenie i etykiety z Pracowni do Qwena przez punkt dostępu w Singapurze. "+
+            "Twoje polecenie i etykiety z Pracowni otrzyma przez serwer Mili $processor. "+
             "Przetwarzanie może odbywać się także w innych krajach. Mila nie robi zrzutów ekranu. "+
             "Używaj tylko fikcyjnych danych. Aby przerwać, dotknij paska ze STOP u dołu ekranu."
         val service=if(state.navigation)"Usługa dostępności Mili jest połączona."
@@ -392,15 +395,18 @@ class DailyActivity : Activity() {
         val mail=if(IntegrationHub50.status(this).gmailVoicePeriod)
             "Do końca stycznia 2027 roku wyszukiwana fraza z rozmowy może trafić do Gmaila."
             else "Gmail jest dostępny tylko z panelu."
-        val text="Pytanie, historia i nazwy dostępnych funkcji trafiają do Qwena. Przy Scribe głos trafia do ElevenLabs. $mail Odczyty telefonu i treść wiadomości czytam lokalnie na głos po odblokowaniu. Uważaj na osoby w pobliżu. Filtr treści powiadomień jest niedoskonały. Sterowanie Pracownią wymaga osobnej zgody."
+        val text="Pytanie, kontekst i nazwy dostępnych funkcji otrzyma $processor. Przy Scribe głos trafia do ElevenLabs. $mail Odczyty telefonu i treść wiadomości czytam lokalnie na głos po odblokowaniu. Uważaj na osoby w pobliżu. Filtr treści powiadomień jest niedoskonały. Sterowanie Pracownią wymaga osobnej zgody."
         label(text)
-        option(if(enabled)"Wyłącz sprawy w rozmowie" else "Włącz sprawy w rozmowie",true){
+        val choice=button(if(enabled)"Wyłącz sprawy w rozmowie" else "Włącz sprawy w rozmowie",true){
             DailyAccess.setVoice(this,!enabled)
             val result=if(enabled)"Wyłączyłam sprawy w rozmowie." else "Możesz teraz zapytać Milę o swoje sprawy."
             if(fromHub) integrations(result) else { home();message(result) }
         }
+        choice.isEnabled=enabled
+        row(choice)
+        option("Powtórz informację"){readInfo(text){choice.isEnabled=true}}
         option("Powrót"){if(fromHub) integrations() else home()}
-        readInfo(text)
+        readInfo(text){choice.isEnabled=true}
     }
     private fun notifications(){
         page("Aktywne powiadomienia")

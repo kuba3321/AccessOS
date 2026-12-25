@@ -106,12 +106,12 @@ internal class LiveCoordinator(private val context: Context, private val dismiss
                 app.liveVoice.onRouteLost = dismiss
                 val speech = if (profile.externalVoice) " ElevenLabs dostanie tekst wypowiedzi Mili." else ""
                 val asr = if (profile.scribe) "ElevenLabs Scribe otrzyma głos i dźwięki tła. " else ""
-                app.liveVoice.say("${asr}Serwer i Qwen przez Singapur otrzymają pytania, historię i nazwy odczytów.$speech Jeśli się zgadzasz, dotknij Mów. Stop kończy rozmowę.",1f,{}) { ok ->
+                app.liveVoice.say("${asr}Pytania, kontekst i nazwy odczytów otrzyma przez serwer ${profile.processor.display}.$speech Jeśli się zgadzasz, dotknij Mów. Stop kończy rozmowę.",1f,{}) { ok ->
                     if (!stopped) {
                         if (!ok) dismiss()
                         else {
                             disclosed = profile
-                            panel.discloseMic(profile.scribe)
+                            panel.discloseMic(profile.scribe,profile.processor)
                             panel.confirmStart { begin() }
                             buzz(0,40,100,160)
                         }
@@ -170,6 +170,7 @@ internal class LiveCoordinator(private val context: Context, private val dismiss
         if (approved != null) {
             val current = runCatching { MilaVault.read(context) }.getOrNull()
             if (current == null || current.origin != approved.origin || current.bearer != approved.bearer ||
+                current.processor.wire != approved.processor.wire || current.selectiveContext != approved.selectiveContext ||
                 current.scribe != approved.scribe || current.externalVoice != approved.externalVoice) return dismiss()
             return conversation(approved)
         }

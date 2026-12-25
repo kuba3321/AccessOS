@@ -10,6 +10,8 @@
 !qwen.mjs
 !plan.mjs
 !eleven.mjs
-
 !capabilities.mjs
 !providers.mjs
+!adapter70.mjs
+!registry70.mjs
+!runtime70.mjs

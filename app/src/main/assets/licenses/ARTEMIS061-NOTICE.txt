@@ -30,3 +30,10 @@ Runtime60 and Planner61 adapt the historical state hint and bounded checkpoint
 repair ideas in artemis/agents/operator/prompts.py and artemis/graph/checkpoints.py.
 AccessOS adds a task-local transition graph, ordinal resume points and a ranking
 interface restricted to offered actions. No persistent trace or host runtime.
+
+AccessOS 0.7.0 modifications at the same upstream revision
+Runtime60 exposes a bounded progress indicator based on the existing recent
+state comparison. MilaContext70 applies the recent-window policy idea from
+artemis/memory/context_policy.py to completed dialogue turns. The selection
+of previous topics and the Fast/Advanced handoff are AccessOS implementations.
+No Python runtime, ADB client or upstream model selection code was added.

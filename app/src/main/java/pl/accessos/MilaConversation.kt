@@ -64,7 +64,7 @@ internal class MilaConversation(
     private val client: (MilaProfile) -> MilaClient = { MilaClient(it) },
     private val level: (Float) -> Unit = {}
 ) {
-    private val session = MilaSession(online = profile != null)
+    private val session = MilaSession(online = profile != null, expanded = profile?.selectiveContext == true)
     private val bookmark = MilaBookmark()
     private val memory = MilaMemory()
     private var candidate: MilaReading? = null
@@ -235,10 +235,12 @@ internal class MilaConversation(
         val dailyAllowed = context is MilaFrontActivity && DailyAccess.allowsVoice(context) && context.dailyUnlocked()
         val task=if(context is MilaFrontActivity)Task50(text,IntegrationHub50.offered(context)) else null
         task50=task
-        val previous = session.takeContext()
+        val previous = if(profile.selectiveContext) session.takeContext(text) else session.takeContext()
+        bookmark.checkAccess(::privateAllowed)
+        if (!dailyAllowed || task?.offered?.contains("gmail_read") != true) mailContext=false
         val history = if (mailContext && dailyAllowed) previous.takeLast(5) +
             MilaExchange("Poczta Gmail.", "Bieżąca wiadomość jest wybierana na telefonie.") else previous
-        val canResume = bookmark.available || pausedPrivate.isNotEmpty()
+        val canResume = bookmark.available
         val options = voices
         val call = client(profile)
         request = call
@@ -283,15 +285,16 @@ internal class MilaConversation(
                         return
                     }
                     "daily" -> return daily(id,command.value)
+                    "bundle" -> return sequence(id,command.value)
                     "plan" -> return execute(id, command.value)
                     "read" -> return execute(id, "now." + command.value)
                     "resume" -> {
-                        if(pausedPrivate.isNotEmpty()){
-                            require(context.dailyUnlocked() && DailyAccess.allowsVoice(context))
+                        val paused=bookmark.takePrivate(::privateAllowed)
+                        if(paused!=null){
                             if(waiting)stopSound()
-                            protectPrivate()
-                            queue.addAll(pausedPrivate)
-                            pausedPrivate=emptyList()
+                            protectPrivate(paused.grants)
+                            candidate=paused.reading?.takeIf(memory::current)
+                            queue.addAll(paused.remaining)
                         } else {
                             check(bookmark.available)
                             queue.addAll(bookmark.take())
@@ -372,8 +375,7 @@ internal class MilaConversation(
             try {
                 val result = memory.prepare(steps) { field ->
                     check(pending.get())
-                    if (field in diagnosticNames) PhoneDiagnostics(context).measured(field)
-                    else PhoneTools(context).spoken(field)
+                    readNative(field)
                 }
                 handler.post { deliver(result, "") }
             } catch (e: Exception) {
@@ -385,15 +387,79 @@ internal class MilaConversation(
         }
     }
 
+    private fun readNative(field:String) = if (field in diagnosticNames) PhoneDiagnostics(context).measured(field)
+        else PhoneTools(context).spoken(field)
+
+    private fun sequence(id: Long, raw: String) {
+        val task = checkNotNull(task50)
+        require(context is MilaFrontActivity && task.supports70 && ReadSequence70.allowed(raw,task.offered))
+        val grants = ReadSequence70.grants(raw)
+        require(privateAllowed(grants))
+        complete=false
+        state("Wykonuję")
+        val pending=AtomicBoolean(true)
+        lookup=pending
+        fun finish(result: ReadResults70?, expired: Boolean=false) {
+            if (!pending.getAndSet(false) || !session.current(id) || task !== task50) return
+            lookup=null
+            if (!privateAllowed(grants)) return dismiss()
+            if (waiting) stopSound()
+            protectPrivate(grants)
+            bookmark.forgetPrivate()
+            mailContext=false
+            candidate=result?.measurements()
+            when {
+                result != null -> queue.addAll(result.speech())
+                expired -> queue.addLast("Odczyt trwał za długo. Spróbuj ponownie.")
+                else -> queue.addLast("Nie udało mi się potwierdzić dostępu do danych.")
+            }
+            complete=true
+            drain(id)
+        }
+        handler.postDelayed({finish(null,true)},12_000)
+        thread(name="Mila-sequence",isDaemon=true) {
+            val result=runCatching {
+                val today=java.time.LocalDate.now()
+                ReadSequence70.run(raw,task.offered,pending::get,{IntegrationHub50.status(context).offered}) { step ->
+                    var verified=false
+                    val key=step.substringAfter('.')
+                    when (step.substringBefore('.')) {
+                        "agenda" -> {
+                            val day=DailyTask.parse("agenda|"+key).date(today)
+                            val text=Day48.agenda(context,day) { verified=true }
+                            LocalEvidence70(text,verified)
+                        }
+                        "notifications" -> {
+                            val text=Day48.notifications(context,key) { verified=true }
+                            LocalEvidence70(text,verified)
+                        }
+                        else -> {
+                            val reading=memory.prepare(step) {
+                                check(pending.get())
+                                readNative(it)
+                            }
+                            LocalEvidence70(reading.speech.single(),reading.remember,reading)
+                        }
+                    }
+                }
+            }.getOrNull()
+            if(pending.get()) handler.post { finish(result) }
+        }
+    }
+
     // Private sources never pass through the remote voice, bookmark or provider history.
     private var readingDaily=false
     private var currentPrivate=""
-    private var pausedPrivate=emptyList<String>()
     private var mailInFlight=false
     private var localMuted=false
     private var mailContext=false
 
-    private fun protectPrivate() {
+    private var activeGrants=emptySet<String>()
+    private fun privateAllowed(grants:Set<String>) = context.dailyUnlocked() && DailyAccess.allowsVoice(context) &&
+        (grants.isEmpty() || IntegrationHub50.status(context).offered.containsAll(grants))
+
+    private fun protectPrivate(grants:Set<String>) {
+        activeGrants=grants
         readingDaily=true
         localResult=true
         if(microphone is MilaListen) {
@@ -405,6 +471,7 @@ internal class MilaConversation(
     }
 
     private fun finishPrivate() {
+        activeGrants=emptySet()
         readingDaily=false
         currentPrivate=""
         if(localMuted && !closed && !ending){
@@ -416,7 +483,7 @@ internal class MilaConversation(
 
     fun pauseDaily() {
         if(!readingDaily || !started || !session.current(work))return
-        pausedPrivate=listOf(currentPrivate)+queue.toList()
+        bookmark.pausePrivate(listOf(currentPrivate)+queue.toList(),activeGrants,candidate)
         interrupt()
         finishPrivate()
         state("Wstrzymano")
@@ -451,25 +518,28 @@ internal class MilaConversation(
             lookup=null
             if(expired && mailInFlight)DailyAccess.clearReader()
             mailInFlight=false
-            if(!context.dailyUnlocked() || !DailyAccess.allowsVoice(context))return dismiss()
+            if(!privateAllowed(setOf(grant)))return dismiss()
             mailContext=task.kind=="mail" && mail!=null && !expired
             if(waiting)stopSound()
-            protectPrivate()
-            if(task.kind=="mail" && task.mode in setOf("search","read","thread"))pausedPrivate=emptyList()
+            protectPrivate(setOf(grant))
+            if(task.kind=="mail" && task.mode in setOf("search","read","thread"))bookmark.forgetPrivate()
             queue.addAll(privateChunks(result))
             complete=true
             drain(id)
         }
         handler.postDelayed({finish("Odczyt trwał za długo. Spróbuj ponownie.",true)},15_000)
         thread(name="Mila-private",isDaemon=true) {
-            val result=runCatching {readDaily(context,task,mail)}.getOrDefault("Nie udało mi się odczytać danych.")
+            val result=runCatching {
+                check(pending.get() && privateAllowed(setOf(grant)) && pending.get())
+                readDaily(context,task,mail)
+            }.getOrDefault("Nie udało mi się odczytać danych.")
             handler.post{finish(result)}
         }
     }
 
     private fun drain(id: Long) {
         if (!session.current(id) || playing) return
-        if(readingDaily && !context.dailyUnlocked())return dismiss()
+        if(readingDaily && !privateAllowed(activeGrants))return dismiss()
         if (queue.isNotEmpty()) return speak(id,queue.removeFirst())
         if (!complete) return
         val selected = pendingVoice
@@ -477,7 +547,8 @@ internal class MilaConversation(
             return fail("Nie udało mi się zmienić głosu. Zachowuję poprzedni.")
         pendingVoice = null
         val completed = candidate
-        check(session.played(id, remember = !localResult || completed?.remember == true))
+        check(session.played(id, remember = !localResult || completed?.remember == true,
+            measured = completed?.measurements?.keys.orEmpty()))
         if (completed != null) memory.commit(completed)
         candidate = null
         if(readingDaily)finishPrivate()
@@ -608,7 +679,7 @@ internal class MilaConversation(
         session.close()
         memory.clear()
         bookmark.clear()
-        pausedPrivate=emptyList()
+        activeGrants=emptySet()
         currentPrivate=""
         DailyAccess.clearReader()
         ++captureId

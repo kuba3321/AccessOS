@@ -1,5 +1,11 @@
 # AccessOS
 
+**0.7.0 · Intelligence & Architecture** · [Wynik i ograniczenia](dowody/0.7.0/README.md) · [Plan](docs/superpowers/plans/2026-12-25-intelligence-070.md) · [ADR 0024](docs/adr/0024-intelligence-070.md) · [Adaptery](docs/Provider070.md) · [Kontekst](docs/Context070.md) · [Narzędzia](docs/Tools070.md) · [Zgodność i wycofanie](docs/Uruchomienie070.md). Podpisany pilot i serwer lokalnie, bez wdrożenia. Odbiór użytkowy 0.6.x i 0.7.0 pozostaje otwarty.
+
+Mila może zaplanować kilka lokalnych odczytów w jednej odpowiedzi. System wybiera kontekst aktywnej rozmowy, filtruje narzędzia według uprawnień i umożliwia dodatkową ocenę trudnej decyzji w granicach budżetu. Advanced pozostaje wyłączony. Użycie nowego protokołu wymaga zgodnego serwera.
+
+Kolejne etapy według bieżącej dyrektywy to 0.8.x pamięć i uczenie aplikacji, 0.9.x Secure Identity, 0.10.x integracje i komunikacja, 0.11.x ekosystem urządzeń, 0.12.x głos i dostępność, 0.13.x optymalizacja inteligencji, 0.14.x odbiór użytkowy, 1.0 Mila Daily. Poniżej historia projektu.
+
 **0.6.3 · infrastruktura sterowania Androidem** · [Stan, ograniczenia i pakiety](dowody/0.6.3/README.md) · [Plan](docs/superpowers/plans/2026-12-25-android-063.md) · [ADR 0023](docs/adr/0023-autonomia-063.md) · [Obraz](docs/Vision063.md) · [Głos](docs/Voice063.md) · [ARTEMIS](docs/Artemis063.md) · [Zgodność i powrót](docs/Uruchomienie063.md). Podpisany pilot. Backend wyłącznie lokalnie. Odbiór urządzenia i AI odłożony. Główna infrastruktura 0.6.x gotowa do dalszych prac 0.7.x. Wznawianie i alternatywne drogi w obrębie zadania, maskowanie pikseli, pola formularza, proste kształty i korekty głosowe. Wyłącznie dla środowiska testowego bez kont. Poniżej historia.
 
 **0.6.2 · prywatny build deweloperski** · [Możliwości i ograniczenia](dowody/0.6.2/README.md) · [Sterowanie i obraz](docs/Vision062.md) · [Przerwanie głosem](docs/Voice062.md) · [Planowanie](docs/Artemis062.md) · [Secure Identity](docs/SecureIdentity062.md). W kodzie dostęp do wybranych programów zewnętrznych, automatyczna zmiana kart za osobną zgodą i bezpieczniejsze wskazywanie kontrolek. Podpisano APK. Serwer pozostał na 0.6.1. Brak prób urządzenia i AI w tym etapie. Wyłącznie dla środowiska testowego bez kont. [Wycofanie](docs/Uruchomienie062.md).

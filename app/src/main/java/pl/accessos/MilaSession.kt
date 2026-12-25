@@ -18,22 +18,29 @@ internal class MilaFrame(val type: String, val value: String = "")
 internal class MilaExchange(val user: String, val answer: String)
 
 /** Owned by one foreground window. All operations run on the main looper. */
-internal class MilaSession(private val online: Boolean = false) {
-    private val turns = mutableListOf<MilaExchange>()
-    val history get() = turns.toList()
-    private var cutOff: MilaExchange? = null
+internal class MilaSession(private val online: Boolean = false, expanded:Boolean = true) {
+    private val context = MilaContext70(online,expanded)
+    private var turn = 0L
+    val history get() = context.history
+    private class Interrupted(val turn: Long, val marker: MilaExchange)
+    private var cutOff: Interrupted? = null
     // A follow-up may refer to a topic even when none of the answer was completed.
     // The marker is consumed once and never becomes a committed answer or a tool result.
     fun breakSpeech(id: Long) {
         if (!current(id)) return
-        if (online && done && chosen == null && parts.isNotEmpty())
-            cutOff = MilaExchange(question, "Wypowiedź została przerwana w trakcie wyjaśnienia.")
+        if (online && done && chosen == null && parts.isNotEmpty() && context.shareable(question))
+            cutOff = Interrupted(turn, MilaExchange(question, "Wypowiedź została przerwana w trakcie wyjaśnienia."))
         interrupt()
     }
     fun takeContext(): List<MilaExchange> {
-        val previous = cutOff ?: return history
+        val previous = cutOff?.marker ?: return history
         cutOff = null
-        return turns.takeLast(5) + previous
+        return history.takeLast(5) + previous
+    }
+    fun takeContext(text: String): List<MilaExchange> {
+        val previous = cutOff?.marker
+        cutOff = null
+        return context.select(text, previous)
     }
     private var epoch = 0L
     private var closed = false
@@ -47,6 +54,8 @@ internal class MilaSession(private val online: Boolean = false) {
         check(!closed)
         require(text.isNotBlank() && text.length <= 500)
         interrupt()
+        if (cutOff?.turn != turn) cutOff = null
+        turn++
         question = text
         return epoch
     }
@@ -61,7 +70,7 @@ internal class MilaSession(private val online: Boolean = false) {
         closed = true
         interrupt()
         cutOff = null
-        turns.clear()
+        context.clear()
     }
 
     // A proposed side effect without explicit local authorization becomes a spoken
@@ -99,6 +108,7 @@ internal class MilaSession(private val online: Boolean = false) {
                     "voice", "end" -> require(checkedControl(id,frame,voices) === frame)
                     "read" -> require(!online && permits(question, frame.value))
                     "plan" -> require(online && MilaMemory.valid(frame.value))
+                    "bundle" -> require(online && ReadSequence70.valid(frame.value))
                     "navigate" -> require(online && frame.value.length<=2048 && frame.value.substringBefore('|').let{
                         it in Apps60.packages || Regex("""x[0-9a-f]{8}_[\p{L}\p{N}_]{1,36}""").matches(it)
                     })
@@ -116,19 +126,25 @@ internal class MilaSession(private val online: Boolean = false) {
     fun clarification(id: Long): String? = if (!online && current(id)) DiagnosticLanguage.clarify(question) else null
     fun command(id: Long) = if (current(id) && done) chosen else null
 
-    fun played(id: Long, remember: Boolean = true): Boolean {
+    fun played(id: Long, remember: Boolean = true, measured: Set<String>? = null): Boolean {
         if (!current(id) || !done) return false
         // Never put local tool values or rejected input in the next provider request.
-        val answer = when (chosen?.type) {
-            "plan" -> "[plan:" + chosen!!.value + "]"
-            "read" -> chosen!!.value.takeUnless { it in diagnosticNames }?.let { "[$it]" }
+        val frame = chosen
+        val answer = when (frame?.type) {
+            "plan" -> "[plan:" + frame.value + "]"
+            "read" -> frame.value.takeUnless { it in diagnosticNames }?.let { "[$it]" }
             null -> parts.joinToString(" ")
             else -> null
         }
-        if (remember && answer != null) {
-            if (turns.size == 6) turns.removeAt(0)
-            turns.add(MilaExchange(question, answer))
+        val steps = when (frame?.type) {
+            "plan" -> frame.value.split(',')
+            // A private batch may supersede a measurement. Expose only affected device field names.
+            "bundle", "resume" -> measured?.map { "now.$it" }
+                ?: frame.value.split(',').filter { it.startsWith("now.") }
+            else -> emptyList()
         }
+        val pair = if (remember && answer != null) MilaExchange(question, answer) else null
+        if (pair != null || steps.isNotEmpty()) context.played(turn, pair, steps)
         interrupt()
         return true
     }

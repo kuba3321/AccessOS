@@ -85,6 +85,7 @@ internal class MilaFrontFace(
     }
 
     var cloudMic = false
+    var recipient:Recipient70?=null
     fun level(value: Float) = art.level(value)
 
     fun update(caption: String, waiting: Boolean) {
@@ -100,7 +101,8 @@ internal class MilaFrontFace(
         detail.visibility = if (short) GONE else VISIBLE
         detail.text = when {
             stage == MilaStage.ERROR -> "Wróć do ekranu głównego i sprawdź połączenie."
-            waiting && cloudMic -> "Mów oznacza zgodę na dźwięk dla ElevenLabs Scribe i tekst dla Qwena."
+            waiting && cloudMic -> "Mów oznacza zgodę na dźwięk dla ElevenLabs Scribe. Tekst otrzyma ${recipient?.name}."
+            waiting && recipient!=null -> "Mów oznacza zgodę na przekazanie tekstu. Odbiorca to ${recipient?.name}."
             waiting -> context.getString(R.string.mila_confirm)
             stage == MilaStage.LISTEN -> "Możesz mówić"
             stage == MilaStage.THINK -> "Już sprawdzam"

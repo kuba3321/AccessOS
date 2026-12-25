@@ -1,38 +1,28 @@
+import { describe70, present70 } from './registry70.mjs'
+export { assertOffered70, dailyGranted70, phoneSteps70, sequenceSteps70 } from './registry70.mjs'
+
 // Server grants are upper bounds. The device checks them again at execution.
 export function tool(name, description, properties = {}) {
   const parameters = { type: 'object', additionalProperties: false, properties, required: Object.keys(properties) }
   return { type: 'function', function: { name, description, parameters } }
 }
-const meta = {
-  plan_android:['app-opt-in','navigate','scope','active-app'],
-  use_android:['app-opt-in','navigate','scope','active-app'],
-  notifications:['notification-listener','private','local-read','active-notices'],
-  agenda:['calendar-read','private','local-read','calendar-instances'],
-  gmail_read:['gmail-test-readonly','private','local-read','account-and-subject'],
-  proposal:['review-on-phone','write','confirm-exact','read-back-or-handoff'],
-  android_control:['practice-opt-in','navigate','local-read','signed-window'],
-  click:['visible-button','navigate','local-read','two-new-snapshots'],
-  scroll:['can-scroll','navigate','local-read','two-new-snapshots'],
-  done:['visible-text','private','local-read','fresh-label'],
-  abort:['none','low','none','stopped'],
-  read_phone:['android-source','private','local-read','fresh-reading'],
-  choose_voice:['voice-catalog','preference','explicit-request','read-back'],
-  resume_reading:['bookmark','private','local-read','bookmark'],
-  end_conversation:['session','low','explicit-request','stopped']
+
+function currentControls({task,screen}) {
+  if ((task || screen) && !validTask(task,screen)) throw Error('invalid tool scope')
+  if (!screen) return [...open60(task), ...(task?.tools.includes('android_control') ? [launch] : [])]
+  if (screen.interrupt) return voiceTools(screen)
+  return screen.app ? actions60(screen,task) : screenTools(screen)
 }
-export function catalog(tools) {
-  const ids=new Set()
-  return tools.map(schema=>{
-    const {name:id,description,parameters}=schema.function
-    if(ids.has(id))throw Error('duplicate tool')
-    ids.add(id)
-    const [permission,risk,confirmation,verification]=meta[id]??['none','low','none','validated-speech']
-    const result = ['click','scroll','done','abort'].includes(id)?'step':
-      ['agenda','proposal','notifications','gmail_read'].includes(id)?'daily':
-      ({plan_android:'navigate',use_android:'navigate',android_control:'control',choose_voice:'voice',read_phone:'plan',resume_reading:'resume',end_conversation:'end',refuse:'refuse'})[id]??'say'
-    return {id,description,parameters,result:{type:result,field:({navigate:'app',step:'step',daily:'task',voice:'id',plan:'steps',say:'text'})[result]??null},
-      permission,risk,confirmation,cancel:'invalidate-before-dispatch',verification,available:true,schema}
-  })
+
+// With a context, rebind the dynamic schema to this precise view and grant.
+// Without it, describe a caller's existing list, as in the older builders.
+export function catalog(tools,input) {
+  return input ? describe70(tools,input,currentControls(input)) : describe70(tools)
+}
+
+export function offer70(input,body) {
+  if (!input) throw Error('missing tool scope')
+  return present70(input,body,catalog(body.tools,input))
 }
 const keys=(obj,names)=>!!obj&&typeof obj==='object'&&!Array.isArray(obj)&&Object.keys(obj).length===names.length&&names.every(k=>Object.hasOwn(obj,k))
 const visibleId=id=>typeof id==='string'&&/^n(?:0[1-9]|[1-9][0-9])$/.test(id)
