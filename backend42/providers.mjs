@@ -35,5 +35,5 @@ export function providers(env){
 // Escalation affects only a new observation after verified steps, never retries a side effect.
 export function choose(pair,input){
   if(!pair)return undefined
-  return pair.advanced && input.screen && input.task.seq>=4 ? pair.advanced : pair.fast
+  return pair.advanced && input.screen && !input.screen.interrupt && input.task.seq>=4 ? pair.advanced : pair.fast
 }

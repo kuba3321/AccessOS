@@ -5,6 +5,7 @@ import android.os.Looper
 
 // Only service-owned stage identifiers may reach either output.
 internal fun controlLabel50(text: String): String = when (text) {
+    "listen" -> "Słucham"
     "start" -> "Zaczynam"
     "open" -> "Otwieram"
     "search" -> "Szukam"

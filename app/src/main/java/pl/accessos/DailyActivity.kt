@@ -246,20 +246,64 @@ class DailyActivity : Activity() {
     private fun visionSettings(){
         page("Sterowanie aplikacjami i obraz")
         if(!dailyUnlocked())return finish()
-        val info="Wyłącznie na urządzeniu testowym bez kont i prywatnych danych. Mila może otwierać systemowy Zegar, Kalendarz i Muzykę, czytać ich ekran i wykonywać gesty. "+
-            "Treść, nazwy aplikacji i na żądanie obraz ich okna otrzyma Qwen przez serwer w Warszawie i punkt w Singapurze. "+
-            "Przetwarzanie może odbywać się także w innych krajach. Zakres obowiązuje do wyłączenia. Po otwarciu aplikacji mikrofon zgaśnie. Przerwij dolnym paskiem STOP."
-        label(info)
+        val info="Tylko urządzenie testowe bez kont. Wybierasz aplikacje osobno. Ich nazwy, treść ekranu i za zgodą obraz okna trafią przez Warszawę do Qwena w Singapurze. Przetwarzanie możliwe też w innych krajach. Zgody działają do wyłączenia. Przerwiesz paskiem STOP."
         val enabled=Apps60.consented(this)
-        val btn=button(if(enabled)"Wyłącz dostęp do aplikacji" else "Zgadzam się na aplikacje i obraz",true){
+        label(if(enabled)"Wybierz zakres dla każdej aplikacji. Odłączając, przerwiesz aktywne zadanie." else info)
+        val btn=button(if(enabled)"Wyłącz i usuń wszystkie zgody" else "Zgadzam się. Wybierz aplikacje",true){
             Apps60.set(this,!enabled)
-            integrations(if(enabled)"Wyłączyłam dostęp." else "Włączono zgodę. Sprawdź usługę dostępności Mili.")
+            visionSettings()
         }
         btn.isEnabled=enabled
         row(btn)
+        if(enabled){
+            val voiceOn=Registry61.microphone(this)
+            option(if(voiceOn)"Wyłącz mikrofon podczas zadania" else "Mikrofon podczas zadania · wyłączony"){
+                if(voiceOn){Registry61.voice(this,false);visionSettings()}
+                else {
+                    page("Głos podczas sterowania")
+                    val notice="Podczas rozpoczętego zadania mikrofon pozostanie aktywny w innych aplikacjach. Głos otrzyma ElevenLabs Scribe przez serwer w Warszawie. Polecenia odczyta Qwen w Singapurze. Po zakończeniu zadania lub STOP mikrofon się wyłączy. Używaj tylko mowy testowej."
+                    label(notice)
+                    val agree=button("Zgadzam się na mikrofon w zadaniu",true){Registry61.voice(this,true);visionSettings()}
+                    agree.isEnabled=false
+                    row(agree)
+                    option("Wróć bez zmiany"){visionSettings()}
+                    readInfo(notice){agree.isEnabled=true}
+                }
+            }
+            val grants=Registry61.grants(this)
+            val choices=Registry61.candidates(this)
+            choices.forEach { entry ->
+                val current=grants[entry.alias]?.mode
+                val mode=when(current){
+                    Access61.READ->"odczyt"
+                    Access61.NAV->"nawigacja"
+                    Access61.VISUAL->"nawigacja i obraz"
+                    null->"bez dostępu"
+                }
+                option(entry.label+" · "+mode){grantPage(entry,current)}
+            }
+            if(choices.isEmpty())label("Brak zgodnych aplikacji testowych.")
+        }
         option("Ustawienia dostępności"){LiveSetup.accessibility(this)}
         option("Wróć do integracji"){integrations()}
-        readInfo(if(enabled)"Dostęp włączony. Możesz go wyłączyć." else info){btn.isEnabled=true}
+        readInfo(if(enabled)"Wybierz aplikację lub mikrofon podczas zadania. Możesz wycofać wszystkie zgody." else info){btn.isEnabled=true}
+    }
+
+    private fun grantPage(entry:Grant61,current:Access61?){
+        page(entry.label)
+        val info="Tylko fikcyjne dane. Odczyt pozwala otworzyć aplikację i przekazać etykiety do Qwena. Nawigacja pozwala też przewijać i naciskać. Obraz pozwala przesłać zdjęcie okna do Qwena i po potwierdzeniu dotknąć wskazanego miejsca."
+        label(info)
+        label(entry.pkg)
+        fun select(mode:Access61?){
+            if(Registry61.change(this,entry,mode))visionSettings()
+            else integrations("Nie włączyłam dostępu. Sprawdź aplikację i limit ośmiu zgód.")
+        }
+        if(current!=null)option("Cofnij dostęp",true){select(null)}
+        option("Tylko odczyt"){select(Access61.READ)}
+        option("Odczyt i nawigacja"){select(Access61.NAV)}
+        option("Nawigacja i obraz okna"){select(Access61.VISUAL)}
+        option("Wróć bez zmiany"){visionSettings()}
+        readInfo(entry.label+". "+info)
     }
 
     private fun controlSettings() {

@@ -1,4 +1,4 @@
-﻿param([switch]$CheckOnly)
+﻿param([switch]$CheckOnly, [switch]$Development)
 # Local device pairing code ONLY. Never access a provider secret or use the clipboard.
 $ErrorActionPreference = 'Stop'
 $path = Join-Path $env:LOCALAPPDATA 'AccessOS\mila045.dpapi'
@@ -34,6 +34,12 @@ $form.Controls.Add($panel)
 $info = [Windows.Forms.Label]::new()
 $info.AutoSize = $true
 $info.Text = "Wpisz kod tylko w AccessOS na własnym telefonie. Nie przesyłaj go nikomu." + [Environment]::NewLine + "8 cyfr. Ważny 5 minut. Kolejny kod zastępuje poprzedni. Esc zamyka okno."
+$inviteBody = '{}'
+if ($Development) {
+    $form.Text = 'AccessOS • Test sterowania na godzinę'
+    $info.Text = "Tylko urządzenie testowe bez kont i prywatnych danych." + [Environment]::NewLine + "Kod na 5 minut. Zastępuje poprzedni kod. Dostęp testowy na godzinę." + [Environment]::NewLine + "Nie przesyłaj kodu nikomu. Esc zamyka okno."
+    $inviteBody = '{"development":true}'
+}
 $panel.Controls.Add($info)
 $button = [Windows.Forms.CheckBox]::new()
 $button.AutoSize = $true
@@ -61,7 +67,7 @@ $button.Add_CheckedChanged({
     $field.Clear()
     if ($button.Checked) {
         try {
-            $pin = Invoke-RestMethod -Uri 'https://accessos.invalid/v1/invite' -Method Post -Body '{}' -ContentType 'application/json' -MaximumRedirection 0 -TimeoutSec 12 -Headers @{Authorization=('Bearer ' + (Read-MilaPairingCode))}
+            $pin = Invoke-RestMethod -Uri 'https://accessos.invalid/v1/invite' -Method Post -Body $inviteBody -ContentType 'application/json' -MaximumRedirection 0 -TimeoutSec 12 -Headers @{Authorization=('Bearer ' + (Read-MilaPairingCode))}
             if ($pin.pin -cnotmatch '^[0-9]{8}$') { throw 'Błąd połączenia' }
             $field.Text = $pin.pin
             $timer.Start()

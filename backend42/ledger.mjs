@@ -53,6 +53,7 @@ function counter(period) {
 }
 const calendar = new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Warsaw',dateStyle:'short'})
 export function ledger(store, caps, clock=Date.now) {
+  if(caps.taskMs!==undefined&&(!Number.isInteger(caps.taskMs)||caps.taskMs<10000||caps.taskMs>600000))throw Error('task time')
   for (const key of ['dayTurns','monthTurns','dayChars','monthChars'])
     if(!Number.isSafeInteger(caps[key])||caps[key]<=0) throw Error('invalid cap')
   for(const key of ['taskSteps','taskNano','monthNano','voiceNano','charNano','secondNano']){
@@ -119,6 +120,7 @@ export function ledger(store, caps, clock=Date.now) {
       const cost=route==='turn'?1:chars
       if(!Number.isSafeInteger(hold)||hold<0||route==='turn'&&caps.monthNano&&!hold)return
       let taskKey
+      const interrupt=screen?.interrupt===true
       if(task){
         if(route!=='turn'||!/^[a-f0-9]{32}$/.test(task.id)||!Number.isInteger(task.seq)||task.seq<0||
           task.seq>(caps.taskSteps??8))return
@@ -128,9 +130,12 @@ export function ledger(store, caps, clock=Date.now) {
         let item=work[taskKey]
         const grants=task.tools?.filter(t=>t.startsWith('app_'))??[]
         if(grants.length&&who!=='development')return
-        if(!task.seq){
+        if(interrupt){
+          if(who!=='development'||!item?.voiceActive||task.seq!==(item.controls??0)+1||task.seq>8)return
+          item.controls=task.seq
+        }else if(!task.seq){
           if(item||Object.keys(work).length>=50)return
-          item=work[taskKey]={seq:0,until:now+150000,nano:0}
+          item=work[taskKey]={seq:0,until:now+(caps.taskMs??150000),nano:0,voiceAllowed:Boolean(grants.length&&task.tools.includes('control61'))}
           if(grants.length)item.scope=digest(JSON.stringify([taskKey,grants,goal]))
         }else {
           if(!item||!item.ready||task.seq!==item.seq+1)return
@@ -143,8 +148,7 @@ export function ledger(store, caps, clock=Date.now) {
         }
         if(item.nano+hold>(caps.taskNano??40000000))return
         item.nano+=hold
-        item.seq=task.seq
-        item.ready=false
+        if(!interrupt){item.seq=task.seq;item.ready=false}
       }
       for(const [k,period] of [['day',day],['month',month]]) {
         if(s[k]?.period>period)return
@@ -159,7 +163,7 @@ export function ledger(store, caps, clock=Date.now) {
         for(const row of [totals,user]) {
           row[bucket]+=cost;row.missing++
           if(route==='turn'){
-            const field=task?.seq?'screenCalls':'tasks'
+            const field=interrupt?'voiceCommands':task?.seq?'screenCalls':'tasks'
             row[field]=(row[field]??0)+1
             row.heldNano=(row.heldNano??0)+hold
           }
@@ -168,7 +172,7 @@ export function ledger(store, caps, clock=Date.now) {
       const recent=(s[route]??[]).filter(ts=>ts>now-60000)
       if(recent.length>=(route==='turn'?12:48))return
       s[route]=[...recent,now]
-      return {day,month,who,route,hold,taskKey,seq:task?.seq}
+      return {day,month,who,route,hold,taskKey,seq:task?.seq,interrupt}
     }),
     // Reservations are never refunded on timeout or restart. Accounting failure leaves "missing" visible.
     finish:(ticket,info,binding)=>{
@@ -178,10 +182,13 @@ export function ledger(store, caps, clock=Date.now) {
       const speech=ticket.route==='speech'
       if(speech?!Number.isFinite(info.reportedChars):!Number.isFinite(info.usd))return
       const task=s.work?.[ticket.taskKey]
-      if(task && task.seq===ticket.seq){
+      if(task && (ticket.interrupt||task.seq===ticket.seq)){
         task.nano=task.nano-ticket.hold+Math.round(info.usd*1e9)
-        task.ready=info.continueControl===true
+        if(!ticket.interrupt){
+          task.ready=info.continueControl===true
+          task.voiceActive=Boolean(task.ready && binding?.app && task.voiceAllowed)
           if(task.ready && binding?.app)task.next=digest(ticket.taskKey+':'+binding.app+':'+Boolean(binding.photo))
+        }
       }
       for(const k of ['day','month']) {
         const totals=s[k]

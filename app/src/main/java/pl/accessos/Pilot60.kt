@@ -4,7 +4,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.provider.MediaStore
-import android.content.pm.ApplicationInfo
 import android.os.Build
 import android.view.accessibility.AccessibilityEvent
 import android.util.Base64
@@ -14,14 +13,9 @@ import org.json.JSONObject
 internal object Apps60 {
     val packages=mapOf("clock" to "com.android.deskclock","calendar" to "com.android.calendar","music" to "com.android.music")
     val supported get()=Build.VERSION.SDK_INT>=34 && BuildConfig.BUILD_TYPE in setOf("pilot","mobileQa")
-    private fun prefs(c:Context)=c.getSharedPreferences("pilot60",Context.MODE_PRIVATE)
-    fun consented(c:Context)=supported && prefs(c).getBoolean("systemApps1",false)
-    fun set(c:Context,on:Boolean){
-        prefs(c).edit().putBoolean("systemApps1",on).apply()
-        if(!on)NavService.current?.run60?.stop()
-    }
+    fun consented(c:Context)=supported && Registry61.enabled(c)
+    fun set(c:Context,on:Boolean)=Registry61.enable(c,on)
     fun launch(pm:PackageManager,pkg:String):Intent? {
-        if(pkg !in packages.values)return null
         pm.getLaunchIntentForPackage(pkg)?.let{return it.takeIf{candidate->candidate.component?.packageName==pkg}}
         if(pkg!=packages["music"])return null
         // Some system music packages expose only the official picker. No URI grants.
@@ -31,23 +25,22 @@ internal object Apps60 {
     }
     fun grants(c:Context):List<String>{
         if(!consented(c)||NavService.current==null||!c.dailyUnlocked())return emptyList()
-        return packages.filterValues { pkg -> runCatching {
-            val pm=c.packageManager
-            val app=pm.getApplicationInfo(pkg,0)
-            val component=launch(pm,pkg)?.component
-            app.enabled && app.flags and ApplicationInfo.FLAG_SYSTEM!=0 && component?.packageName==pkg
-        }.getOrDefault(false) }.keys.map{"app_"+it}
+        val allowed=Registry61.grants(c).keys.sorted().map{"app_"+it}
+        return if(allowed.isEmpty())allowed else allowed+"control61"
     }
 }
 internal enum class Decision60 { DENY, ASK, AUTO }
 internal object Guard60 {
     private val secret=Regex("""(?i)hasł|password|passkey|passcode|kod weryfik|verification code|one.time|authenticat|uwierzytel|logowanie|sign in|log in|zaloguj|\b(pin|otp|totp|2fa|cvv)\b|\b\d{6,}\b|\S+@\S+""")
-    private val blocked=Regex("""(?i)usuń|wyślij|delete|remove|send|buy|zapłać|płatność|allow|grant|zezwól|share|udostępnij|konto|account|reset|factory|restore|erase|instal|purchase|pay now""")
-    fun privateText(s:String)=secret.containsMatchIn(s)
+    private val blocked=Regex("""(?i)wyczyść|wykasuj|clear data|przelew|usuń|wyślij|delete|remove|send|buy|zapłać|płatność|allow|grant|zezwól|share|udostępnij|konto|account|reset|factory|restore|erase|instal|purchase|pay now""")
+    private fun canonical(s:String)=java.text.Normalizer.normalize(s,java.text.Normalizer.Form.NFKC)
+        .lowercase(java.util.Locale.ROOT).replace(Regex("""\p{Cf}"""),"")
+    fun blockedLabel(s:String)=blocked.containsMatchIn(canonical(s))
+    fun privateText(s:String)=secret.containsMatchIn(canonical(s))
     fun classify(i:Item60,op:String):Decision60 {
-        if(op !in i.ops || privateText(i.text) || blocked.containsMatchIn(i.text))return Decision60.DENY
+        if(op !in i.ops || privateText(i.text) || blockedLabel(i.text+" "+i.state))return Decision60.DENY
         if(op in listOf("up","down","left","right"))return Decision60.AUTO
-        if(op=="click"&&i.role in listOf("Tab","TabView","ActionBar\$Tab","TabLayout\$Tab")&&i.text.isNotBlank())return Decision60.AUTO
+        if(op=="click"&&i.verifiedTab&&i.role=="Tab"&&i.text.isNotBlank())return Decision60.AUTO
         return Decision60.ASK
     }
     fun safe(view:View60)=view.items.none{privateText(it.text+" "+it.state)} && view.width>0 && view.height>0
@@ -81,6 +74,24 @@ internal object Guard60 {
             else->false
         }
     }
+    // Android may expose the same duration twice, as text and content description.
+    // Read explicit units only. Keep both sources when their numbers disagree.
+    private val duration=Regex("""(\d{1,4})\s*h(?:ours?)?,?\s+([0-5]?\d)\s*m(?:inutes?)?,?\s+([0-5]?\d)\s*s(?:econds?)?""",RegexOption.IGNORE_CASE)
+    private fun spokenLabel(label:String):String{
+        val parts=label.split(" · ",limit=3)
+        if(parts.size>2)return label
+        val times=parts.map { part ->
+            val match=duration.matchEntire(part)?:return label
+            match.groupValues.drop(1).map{it.toInt()}
+        }
+        val (h,m,s)=times.distinct().singleOrNull()?:return label
+        fun unit(n:Int,stem:String)="$n "+stem+when{
+            n==1->"a"
+            n%10 in 2..4 && n%100 !in 12..14->"y"
+            else->""
+        }
+        return listOf(unit(h,"godzin"),unit(m,"minut"),unit(s,"sekund")).joinToString(", ")
+    }
     fun spoken(i:Item60):String{
         val suffix=when{
             "checked=true" in i.state->"Włączone."
@@ -89,7 +100,7 @@ internal object Guard60 {
             "selected" in i.state->"Zaznaczone."
             else->""
         }
-        return (i.text+" "+suffix).trim()
+        return (spokenLabel(i.text)+" "+suffix).trim()
     }
 }
 
@@ -101,21 +112,38 @@ internal object Wire60 {
         val y=unit(b.top,view.height).coerceAtMost(999)
         return JSONArray(listOf(x,y,maxOf(x+1,unit(b.right,view.width)),maxOf(y+1,unit(b.bottom,view.height))))
     }
-    fun packet(task:Task50,seq:Int,app:String,view:View60,history:List<String>,photo:Photo60?):JSONObject{
-        require(Guard60.safe(view)&&view.pkg==Apps60.packages[app]&&seq in 1..24)
+    fun operations(view:View60,mode:Access61,picture:Boolean):List<String>{
+        val visual=mode==Access61.VISUAL && !view.dialog
+        if(visual && !picture && view.items.none{it.text.isNotBlank() || it.ops.isNotEmpty()})
+            return listOf("vision")
+        return buildList<String>{
+            add("wait")
+            if(mode!=Access61.READ)add("back")
+            if(visual){
+                if(!picture)add("vision")
+                else addAll(listOf("tap","swipe_up","swipe_down","swipe_left","swipe_right"))
+            }
+        }
+    }
+    fun packet(task:Task50,seq:Int,app:String,view:View60,history:List<String>,photo:Photo60?, grant:Grant61?=null, phase:JSONObject?=null, offer:View60=view):JSONObject{
+        require(Guard60.safe(view)&&view.pkg==(grant?.takeIf{it.alias==app}?.pkg?:Apps60.packages[app])&&seq in 1..24)
+        val mode=grant?.mode?:Access61.VISUAL
+        require(photo==null||mode==Access61.VISUAL)
         val nodes=JSONArray()
         var budget=23000
-        for(item in view.items){
+        val selected=Navigation61.selected(view)
+        // Put the current page (with its actual content) ahead of destinations.
+        for(item in offer.items.sortedByDescending{it.id==selected?.id}){
             val obj=JSONObject().put("id",item.id).put("role",clean(item.role,60))
-                .put("text",clean(item.text,300)).put("state",clean(item.state,120))
-                .put("box",box(view,item.box)).put("ops",JSONArray(item.ops.filter{ Guard60.classify(item,it)!=Decision60.DENY }))
+                .put("text",clean(item.text,300)).put("state",clean(
+                    if(item.id==selected?.id)item.state+" · "+Navigation61.describe(view) else item.state,120))
+                .put("box",box(view,item.box)).put("ops",JSONArray(item.ops.filter{ mode.allows(it)&&Guard60.classify(item,it)!=Decision60.DENY }))
             budget-=obj.toString().length+1
             if(budget<0)break
             nodes.put(obj)
         }
-        val ops=mutableListOf("back","wait","home")
-        if(!view.dialog)ops.add(if(photo==null)"vision" else "tap")
-        val screen=JSONObject().put("app",app).put("dialog",view.dialog).put("nodes",nodes)
+        val ops=operations(view,mode,photo!=null).filter{grant!=null||!it.startsWith("swipe_")}
+        val screen=JSONObject().put("phase",phase).put("app",app).put("dialog",view.dialog).put("nodes",nodes)
             .put("ops",JSONArray(ops)).put("trail",JSONArray(history.map{clean(it,160)}))
             .put("image",photo?.let{require(it.view==view);Base64.encodeToString(it.jpeg,Base64.NO_WRAP)}?:"")
         return JSONObject().put("text",task.goal).put("history",JSONArray()).put("voices",JSONArray(listOf("local")))

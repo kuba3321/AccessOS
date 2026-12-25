@@ -20,8 +20,8 @@ android {
         applicationId = "pl.accessos"
         minSdk = 28
         targetSdk = 36
-        versionCode = 23
-        versionName = "0.6.0"
+        versionCode = 24
+        versionName = "0.6.1"
         buildConfigField("String", "MILA_ORIGIN", "\"$origin\"")
         manifestPlaceholders["appLabel"] = "AccessOS"
         manifestPlaceholders["liveLabel"] = "Mila Live"

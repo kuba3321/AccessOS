@@ -14,7 +14,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 /** Gate silence locally, keep a short pre-roll so quiet initial consonants survive. */
-internal class CloudGate {
+internal class CloudGate(private val beforeSend: () -> Boolean = { true }) {
     private val pre = ArrayDeque<ByteArray>()
     private var voiced = 0
     private var quiet = 0
@@ -35,6 +35,12 @@ internal class CloudGate {
             pre.addLast(pcm)
             voiced = if (high) voiced+1 else 0
             if (voiced < 3) return false
+            // Atomically claim this utterance before transmitting even the pre-roll.
+            if (!beforeSend()) {
+                pre.clear()
+                voiced = 0
+                return false
+            }
             sending = true
             while(pre.isNotEmpty()) send(pre.removeFirst())
         } else {
@@ -43,6 +49,9 @@ internal class CloudGate {
         }
         // 40 ms frames. Keep room for a correction after a longer question.
         return quiet >= when {
+            // A long utterance may continue after a sentence break. Preserve a
+            // restriction in the next clause even with 1–3 frames of jitter.
+            voiced >= 60 -> 24
             voiced >= 24 -> 21
             voiced >= 16 -> 14
             else -> 10
@@ -97,7 +106,22 @@ internal class MilaCloudEar(context: Context, private val profile: MilaProfile) 
     }
 
     override fun start(onReady: () -> Unit, onPartial: (String) -> Unit, onSpeech: () -> Unit,
-        onFinal: (String) -> Unit, onError: () -> Unit) {
+        onFinal: (String) -> Unit, onError: () -> Unit) =
+        listen(onReady, onPartial, onSpeech, onFinal, onError, null)
+
+    // Called only when the navigation gate has proved no utterance is in flight.
+    // Retire the recorder and its queued PCM. Keep this single consented socket.
+    fun muteNavigation() {
+        active?.cancel()
+        active = null
+    }
+
+    fun navigate(onReady: () -> Unit, claim: () -> Boolean,
+        onFinal: (String) -> Unit, onError: () -> Unit) =
+        listen(onReady, {}, {}, onFinal, onError, claim)
+
+    private fun listen(onReady: () -> Unit, onPartial: (String) -> Unit, onSpeech: () -> Unit,
+        onFinal: (String) -> Unit, onError: () -> Unit, claim: (() -> Boolean)?) {
         if (closed) return
         active?.cancel()
         val capture = Capture(stopper)
@@ -115,7 +139,8 @@ internal class MilaCloudEar(context: Context, private val profile: MilaProfile) 
                 }
                 var answer: String? = null
                 val input = DuplexRecorder()
-                var gate = CloudGate()
+                fun newGate() = if (claim == null) CloudGate() else CloudGate(claim)
+                var gate = newGate()
                 val epoch = privateEpoch
                 fun forward(action: () -> Unit) = post { if (epoch == privateEpoch) action() }
                 fun newDialog() = MilaDialog({ forward { onPartial(it) } }, { forward(onSpeech) }).apply { cloudMode=true }
@@ -175,7 +200,7 @@ internal class MilaCloudEar(context: Context, private val profile: MilaProfile) 
                         }
                         answer = dialog.cloudFinal(text)
                         if (answer==null) {
-                            gate=CloudGate()
+                            gate=newGate()
                             dialog=newDialog()
                         }
                     }
@@ -186,7 +211,7 @@ internal class MilaCloudEar(context: Context, private val profile: MilaProfile) 
                         if (epoch == privateEpoch) onFinal(text)
                         else start(onReady,onPartial,onSpeech,onFinal,onError)
                     }
-                    if (!warming && !closed && !milaStop(text)) {
+                    if (claim == null && !warming && !closed && !milaStop(text)) {
                         warming = true
                         mic.prepareModel()
                     }

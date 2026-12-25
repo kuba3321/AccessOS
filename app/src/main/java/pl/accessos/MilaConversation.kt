@@ -308,7 +308,8 @@ internal class MilaConversation(
         }
     }
 
-    private fun start60(id:Long,app:String){
+    private fun start60(id:Long,route:String){
+        val app=route.substringBefore('|')
         if(closed || ending || !session.current(id))return
         val goal=task50
         val service=NavService.current
@@ -316,14 +317,16 @@ internal class MilaConversation(
             service.run50!=null || service.run60!=null ||
             "app_"+app !in goal.offered || "app_"+app !in Apps60.grants(context))
             return fail("Nie mogę otworzyć aplikacji. Sprawdź dostęp w integracjach.")
+        val scope=runCatching{Scope61.parse(route,goal,Registry61.grants(context))}.getOrNull()
+            ?:return fail("Nie mogę potwierdzić planu. Sprawdź dostęp do aplikacji.")
         ending=true
         teardown()
-        val run=Control60(service,goal,profile,app){
+        val run=Control60(service,goal,profile,app,scope){
             launch60=null
             dismiss()
         }
         launch60=run
-        run.start(announced)
+        run.start(announced,context)
     }
 
     private fun startControl(id:Long) {

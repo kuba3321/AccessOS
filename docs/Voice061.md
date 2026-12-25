@@ -1,0 +1,24 @@
+# Sterowanie głosem podczas zadania w innej aplikacji
+
+Osoba niewidoma może przerwać pracę Mili, zapytać o postęp, skorygować prosty cel przed pierwszym działaniem lub odpowiedzieć na pytanie o konkretną czynność. Dwie krótkie wibracje sygnalizują, że mikrofon otrzymał pierwszą ramkę. Poczekaj na koniec pytania i wibracje przed odpowiedzią. Gdy Mila mówi lub trwa oczekiwanie na decyzję, zawsze można nacisnąć **Stop** na pasku. Samodzielne słowo „stop” przerywa sterowanie po otrzymaniu końcowej transkrypcji. Głos wymaga łączności z rozpoznawaniem mowy. Stop na pasku działa lokalnie i nie czeka na sieć.
+
+Przy korekcie planu z kilkoma odczytami albo po wydaniu operacji Mila zatrzymuje zadanie i prosi o nowy cel po powrocie. Korekta nie rozszerza listy aplikacji. Polecenia sterujące są dostępne w oknach nasłuchu. W czasie mowy Mili działa dotykowy STOP.
+
+## Przekazanie mikrofonu
+
+1. Po świeżym rozpoczęciu rozmowy, zgodzie na sterowanie głosem, zgodzie na Scribe i przyznaniu mikrofonu widoczna aktywność zamyka wejście rozmowy. [Voice61](../app/src/main/java/pl/accessos/Voice61.kt) sprawdza widoczność, zgodę, uprawnienie, odblokowanie oraz gotowość kontrolera. Uruchamia [usługę pierwszoplanową](../app/src/main/java/pl/accessos/Mic61Service.kt) przed przejściem do innej aplikacji. Brak gotowości przerywa przekazanie.
+2. Usługa jest nieeksportowana. Losowy identyfikator wiąże zgłoszenie i przycisk Stop w powiadomieniu z jedną sesją w pamięci. Android nie wznawia nasłuchu po zniszczeniu procesu. Powiadomienie nie zawiera nazwy celu, transkrypcji ani elementów ekranu. Po odmowie powiadomień użytkownik może nie widzieć go na liście. Osobny pasek Stop jest nadal wymagany.
+3. [MilaCloudEar](../app/src/main/java/pl/accessos/MilaCloudEar.kt) korzysta z istniejącej ścieżki `/v3/listen` do ElevenLabs Scribe przez serwer w Warszawie. Sygnał może zawierać głosy z otoczenia. W ramach sterowania pozostaje jedno połączenie z serwerem, również w przerwach. Obowiązują bieżące limity i [rozliczanie czasu na serwerze](../backend42/asr.mjs). Transkrypcja służy do decyzji modelu. Moduł nie zapisuje treści w logach ani preferencjach.
+4. [Bramka](../app/src/main/java/pl/accessos/Voice61Gate.kt) zatrzymuje dalsze ruchy po trzech kolejnych głośnych ramkach po 40 ms, jeszcze przed przekazaniem bufora do Scribe. Kontroler sprawdza blokadę także przed gestem. Już zleconej czynności nie da się w ten sposób cofnąć. Przed komunikatem zamykany jest rejestrator. Dopiero po odtworzeniu i 600 ms na wybrzmienie głosu powstaje nowy. Może to pominąć zbyt wczesną odpowiedź.
+5. Model interpretuje wypowiedź. Potwierdzenie i odmowa muszą dotyczyć tego samego, w pełni odtworzonego pytania. Identyfikator pytania wstawia kontroler. Można wykorzystać tylko jeden raz dokładnie tę turę, w której zebrano odpowiedź. Brak rozpoznanej treści lub niedopuszczalna decyzja daje wynik niejednoznaczny. Wznowienie wymaga wcześniejszej pauzy. Kontroler ponownie sprawdza aktualny ekran, dozwolone działanie i zgodę.
+6. Górny limit wynosi 150 s. Proste zadanie ma krótszy budżet 110 s. Pauza i oczekiwanie na odpowiedź na pytanie mają po 20 s od rozpoczęcia nasłuchu. Stop, utrata dostępu, błąd lub przekroczenie czasu zamykają sesję i unieważniają jej odpowiedzi. Po błędzie trzeba ponownie uruchomić Milę i w razie potrzeby sprawdzić, czy poprzednia czynność już nastąpiła.
+
+Rozpoznawanie zamyka długą wypowiedź po 960 ms ciszy, gdy wykryto łącznie przynajmniej 60 ramek głosu po 40 ms. To dodatkowe 120 ms w stosunku do poprzedniego progu. Krótsze wypowiedzi zachowują 400, 560 i 840 ms. Jeśli „stop” jest końcówką wciąż otwartej długiej wypowiedzi, końcowa transkrypcja także może się opóźnić. Lokalne wstrzymanie decyzji po wykryciu mowy ma odrębną blokadę.
+
+[Wyniki prób w emulatorze](../dowody/0.6.1/README.md) obejmują syntetyczną mowę w wirtualnym mikrofonie. Nie potwierdzają działania na fizycznym głośniku.
+
+## Zakres sprawdzenia
+
+[Testy JVM](../app/src/test/java/pl/accessos/Voice61Test.kt) obejmują warunki otwarcia, limit czasu, kolejność blokady i wysyłania próbek, wyścig z wyciszeniem, STOP, powtórzenie odpowiedzi, błędną dyspozycję oraz pauzę. Potrzebna jest oddzielna próba urządzenia z kontrolą zgód, stanu usługi, dźwięku, wibracji, utraty okna, blokady ekranu, reakcji na echo oraz odebrania uprawnień w trakcie pracy. Testy jednostkowe nie mierzą opóźnienia STOP ani skuteczności rozpoznawania mowy. Nie wykonywano prób z TalkBackiem.
+
+Projekt używa SDK 36. Context7 zwrócił aktualną dokumentację Androida bez potwierdzenia rewizji SDK. Warunki uruchomienia opisują [typ usługi mikrofonowej](https://developer.android.com/develop/background-work/services/fgs/service-types#microphone), [ograniczenia startu z tła](https://developer.android.com/develop/background-work/services/fgs/restrictions-bg-start#wiu-restrictions) i [uprawnienie do powiadomień](https://developer.android.com/develop/ui/compose/notifications/notification-permission).

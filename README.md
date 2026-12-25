@@ -1,5 +1,7 @@
 # AccessOS
 
+**0.6.1 · sterowanie głosem podczas nawigacji** · [Odsłuch, obrazy, wyniki i ograniczenia](dowody/0.6.1/README.md) · [Dostęp i wycofanie](docs/Uruchomienie061.md) · [Planowanie ARTEMIS](docs/Artemis061.md) · [Głos](docs/Voice061.md) · [Obraz](docs/Vision061.md). Mila otworzyła dwie aplikacje w jednym zadaniu, po zgodzie nacisnęła przycisk poza drzewem Androida i odczytała informację widoczną tylko na obrazie w osobnej próbie. Wydanie testowe bez kont i prywatnych danych. Odbiór Samsunga i pełnego zakresu 0.6.x pozostają otwarte.
+
 **0.6.0 · Android i obraz okna** · [Próby, odsłuch i ograniczenia](dowody/0.6.0/README.md) · [Test i wycofanie](docs/Uruchomienie060.md) · [ARTEMIS](docs/Artemis060.md) · [ADR 0020](docs/adr/0020-sterowanie-obraz.md). W odizolowanym pilocie Mila znalazła stoper, odczytała nagłówek Muzyki i opisała wygląd ekranu. Wyłącznie dla testów deweloperskich, bez prywatnych danych i odbioru na Samsungu.
 
 **0.5.0 · Autonomous Foundation** · [Odbiór, głos i ograniczenia](dowody/0.5.0/README.md) · [Instalacja i wycofanie](docs/Uruchomienie050.md) · [Decyzja o ARTEMIS](docs/adr/0019-autonomia.md) · [Gmail](docs/Gmail050.md). W prywatnym pilocie Mila wybiera elementy ekranu podpisanej Pracowni, a telefon wykonuje i sprawdza działania. Osobny moduł poczty działa tylko do odczytu na koncie testowym. Odbiór dotyczy emulatorów. Wpisy poniżej są historyczne.

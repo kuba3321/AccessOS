@@ -101,7 +101,11 @@ class Pilot60Test {
         val a=Item60("n01","Element","Button","",b,listOf("click"))
         assertEquals(Decision60.ASK,Guard60.classify(a,"click"))
         assertEquals(Decision60.DENY,Guard60.classify(a.copy(text="Usuń"),"click"))
-        assertEquals(Decision60.AUTO,Guard60.classify(a.copy(role="Tab",text="Widok"),"click"))
+        assertEquals(Decision60.AUTO,Guard60.classify(a.copy(role="Tab",text="Widok",verifiedTab=true),"click"))
+        for (role in listOf("Tab","TabView")) {
+            assertEquals(Decision60.ASK,Guard60.classify(a.copy(role=role,text="Widok"),"click"))
+            assertEquals(Decision60.DENY,Guard60.classify(a.copy(role=role,text="Wyczyść"),"click"))
+        }
         assertEquals(Decision60.DENY,Guard60.classify(a,"toggle"))
     }
 }

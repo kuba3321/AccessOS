@@ -99,7 +99,9 @@ internal class MilaSession(private val online: Boolean = false) {
                     "voice", "end" -> require(checkedControl(id,frame,voices) === frame)
                     "read" -> require(!online && permits(question, frame.value))
                     "plan" -> require(online && MilaMemory.valid(frame.value))
-                    "navigate" -> require(online && frame.value in Apps60.packages)
+                    "navigate" -> require(online && frame.value.length<=2048 && frame.value.substringBefore('|').let{
+                        it in Apps60.packages || Regex("""x[0-9a-f]{8}_[\p{L}\p{N}_]{1,36}""").matches(it)
+                    })
                     "control" -> require(online && frame.value.isEmpty())
                     "daily" -> require(online && DailyTask.valid(frame.value))
                     "resume" -> require(online && frame.value.isEmpty())

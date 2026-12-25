@@ -1,0 +1,16 @@
+Google ARTEMIS · Copyright 2026 Google LLC
+Apache License 2.0. See the accompanying ARTEMIS-Apache-2.0.txt.
+https://github.com/google/artemis/tree/351ca8422f7b5b54e80a9c1ce03a222e02415b6b/artemis
+
+Modified by AccessOS for Planner61.kt and Runtime60.kt. Partial Kotlin
+adaptations of agents/planner/planner.py (plan format and verification gates),
+graph/graph.py (convergence and protected plan), graph/checkpoints.py (evidence
+ledger and completed/partial/blocked outcome), agents/checker/checker.py
+(absence of evidence remains inconclusive), agents/explorer/explorer.py
+(structural pre-pass for a unique exact label and region provenance).
+
+Changes include immutable obligations ordered by explicit dependencies,
+local synchronous release only upon positive evidence, transient summaries
+of direct prerequisites and a bounded alternative-step policy across pauses.
+AccessOS does not store plan files, invoke host tools or run a Python agent.
+Prior adaptations remain described in ARTEMIS060-NOTICE.txt.

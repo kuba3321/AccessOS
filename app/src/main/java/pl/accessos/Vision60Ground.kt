@@ -2,6 +2,7 @@ package pl.accessos
 
 import android.graphics.BitmapFactory
 import java.security.MessageDigest
+import java.text.Normalizer
 import java.util.Base64
 import kotlin.math.abs
 
@@ -9,6 +10,31 @@ import kotlin.math.abs
 // screen_index.py (Copyright 2026 Google LLC, Apache 2.0). See docs/Vision060.md.
 // Keep separate Android nodes and never give OCR text an action.
 internal object Ground60 {
+    // Hash original ARGB on the encoder thread. Never keep a second copy of the full bitmap.
+    fun rawStamp(width: Int, height: Int, read: (Int, IntArray) -> Unit): String {
+        require(width in 1..16384 && height in 1..16384 && width.toLong() * height <= 8_000_000)
+        val digest = MessageDigest.getInstance("SHA-256")
+        val row = IntArray(width)
+        val bytes = ByteArray(width * 4)
+        try {
+            for (y in 0 until height) {
+                read(y, row)
+                for (i in row.indices) {
+                    val pixel = row[i]
+                    bytes[i * 4] = (pixel ushr 24).toByte()
+                    bytes[i * 4 + 1] = (pixel ushr 16).toByte()
+                    bytes[i * 4 + 2] = (pixel ushr 8).toByte()
+                    bytes[i * 4 + 3] = pixel.toByte()
+                }
+                digest.update(bytes)
+            }
+            return Base64.getEncoder().encodeToString(digest.digest())
+        } finally {
+            row.fill(0)
+            bytes.fill(0)
+        }
+    }
+
     private val spaces = Regex("[\\s\\p{Z}]+")
     private fun clean(text: String) = text.trim().replace(spaces, " ")
 
@@ -25,7 +51,9 @@ internal object Ground60 {
 
     // Scroll containers are not tap controls. A different interactive
     // element, including a disabled one, must not become a raw gesture.
-    private fun Item60.control() = ops.any { it !in scrollOps } || "disabled" in state.split(' ')
+    private fun Item60.control() = ops.any { it !in scrollOps } || state.split(' ').any {
+        it in listOf("disabled", "editable", "interactive") || it.startsWith("range=") || it.startsWith("checked=")
+    }
     private val scrollOps = setOf("up", "down", "left", "right")
 
     fun unmapped(view: View60, box: Box60) = box.inside(view) &&
@@ -35,11 +63,16 @@ internal object Ground60 {
         val width = region.right - region.left
         val rowA = IntArray(width)
         val rowB = IntArray(width)
-        for (y in region.top until region.bottom) {
-            read(y, rowA, rowB)
-            if (!rowA.contentEquals(rowB)) return false
+        try {
+            for (y in region.top until region.bottom) {
+                read(y, rowA, rowB)
+                if (!rowA.contentEquals(rowB)) return false
+            }
+            return true
+        } finally {
+            rowA.fill(0)
+            rowB.fill(0)
         }
-        return true
     }
 
     fun match(view: View60, box: Box60): Item60? {
@@ -57,13 +90,33 @@ internal object Ground60 {
         }
     }
 
+    private val unsafe = Regex("""[\p{C}\p{Zl}\p{Zp}\uFFFD@]""")
+    private val grouped = Regex("""\p{Nd}(?:[\p{Zs}\p{Pd}./()]*\p{Nd}){5}""")
+
+    fun safeLabel(text: String): Boolean {
+        if (text.isBlank() || text.length > 256 || unsafe.containsMatchIn(text)) return false
+        val normalized = Normalizer.normalize(text, Normalizer.Form.NFKC)
+        return normalized.length <= 256 && !unsafe.containsMatchIn(normalized) &&
+            !Guard60.privateText(normalized.lowercase()) && !grouped.containsMatchIn(normalized)
+    }
+
+    fun reading(view: View60, text: String, box: Box60): Item60? {
+        if (!box.inside(view) || !safeLabel(text)) return null
+        val label = clean(text)
+        // A whole-screen OCR box that happens to contain one matching caption is
+        // insufficient evidence. Require most of this line in one matching node.
+        return view.items.singleOrNull { item ->
+            item.role != "ocr" && item.box.inside(view) && clean(item.text).equals(label, ignoreCase = true) &&
+                item.box.intersection(box) >= box.area * 0.75
+        } ?: Item60("", label, "ocr", "", box, emptyList())
+    }
+
     fun ocr(view: View60, lines: List<Item60>): List<Item60> {
         val merged = view.items.toMutableList()
         var next = 1
         for (line in lines.take(40)) {
-            if (!line.box.inside(view) || line.text.length !in 1..256) continue
+            if (!line.box.inside(view) || !safeLabel(line.text)) continue
             val label = clean(line.text)
-            if (label.isEmpty() || label.any { it.isISOControl() }) continue
             if (merged.any { item ->
                     item.box.inside(view) && clean(item.text).equals(label, ignoreCase = true) &&
                         item.box.intersection(line.box) >= minOf(item.box.area, line.box.area) * 0.5
@@ -99,24 +152,33 @@ internal object Ground60 {
     // compare the entire target rectangle, never just its centre pixel.
     fun samePixels(before: Photo60, after: Photo60, box: Box60): Boolean {
         val view = before.view
-        if (view.copy(items = after.view.items) != after.view || !box.inside(view) ||
-            before.jpeg.size !in 1..240_000 || after.jpeg.size !in 1..240_000 ||
-            before.stamp != stamp(before.jpeg) || after.stamp != stamp(after.jpeg)) return false
+        if (view.copy(items = after.view.items) != after.view ||
+            (before.capturedAt != 0L || after.capturedAt != 0L) && after.capturedAt <= before.capturedAt) return false
+        return sameCrop(before, after, box) == true
+    }
+
+    // Post-action comparison allows a later revision, never an unrelated window.
+    // An invalid comparison is distinct from a change.
+    fun sameCrop(before: Photo60, after: Photo60, box: Box60): Boolean? {
+        val view = before.view
+        if (view.copy(items = after.view.items, revision = after.view.revision) != after.view ||
+            !box.inside(view) || before.jpeg.size !in 1..240_000 || after.jpeg.size !in 1..240_000 ||
+            before.stamp != stamp(before.jpeg) || after.stamp != stamp(after.jpeg)) return null
         if (before.stamp == after.stamp) return before.jpeg.contentEquals(after.jpeg)
         return try {
-            val a = BitmapFactory.decodeByteArray(before.jpeg, 0, before.jpeg.size) ?: return false
+            val a = BitmapFactory.decodeByteArray(before.jpeg, 0, before.jpeg.size) ?: return null
             try {
-                val region = crop(view, box, a.width, a.height) ?: return false
-                val b = BitmapFactory.decodeByteArray(after.jpeg, 0, after.jpeg.size) ?: return false
+                val region = crop(view, box, a.width, a.height) ?: return null
+                val b = BitmapFactory.decodeByteArray(after.jpeg, 0, after.jpeg.size) ?: return null
                 try {
-                    if (a.width != b.width || a.height != b.height) return false
+                    if (a.width != b.width || a.height != b.height) return null
                     equalRows(region) { y, rowA, rowB ->
                         a.getPixels(rowA, 0, rowA.size, region.left, y, rowA.size, 1)
                         b.getPixels(rowB, 0, rowB.size, region.left, y, rowB.size, 1)
                     }
                 } finally { b.recycle() }
             } finally { a.recycle() }
-        } catch (_: RuntimeException) { false }
+        } catch (_: RuntimeException) { null }
     }
 
     fun crop(view: View60, box: Box60, width: Int, height: Int): Box60? {

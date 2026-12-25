@@ -729,3 +729,22 @@ test('device grant, selectable nodes and fresh observation only',async t=>{
   assert.deepEqual(read.function.parameters.required,['answer','box'])
   assert.equal(JSON.parse(calls.at(-1).opts.body).messages.at(-1).content.at(-1).type,'image_url')
 })
+
+test('61 · app grants, plan dependency and visual transition',async t=>{
+  const app='x12345678_Galeria', tools=['app_clock','app_'+app,'control61']
+  const first={...mobile60,task:{...mobile60.task,tools}}
+  const goals=[{id:'a',app,objective:'odczyt',dependsOn:[]},{id:'b',app:'clock',objective:'godzina',dependsOn:['a']}]
+  const cases=[['plan_android',{goals}],['plan_android',{goals:goals.toReversed()}],['done',{id:'n01'}],['tap',{box:[20,20,190,50],value:'Szczegóły'}],['confirm',{}],['confirm',{}]]
+  const {post,calls}=await local(t,()=>{let [n,a]=cases[calls.length-1];return tool(n,JSON.stringify(a))+finish})
+  assert.equal((await frames(await post(first)))[0].app,app+'|'+JSON.stringify(goals))
+  assert.equal((await post(first)).status,502)
+  const next={...view60,task:{...view60.task,tools:tools.slice(0,2)},screen:{...view60.screen,app,phase:{context:['odczyt'],next:'clock'}}}
+  assert.equal(JSON.parse((await frames(await post(next)))[0].step).advance,'clock')
+  assert.equal((await post({...next,screen:{...next.screen,app:'x12345678_Inna'}})).status,400)
+  const picture={...next,screen:{...next.screen,image:'/9j/AAAA/9k=',ops:['tap','swipe_down']}}
+  assert.equal(JSON.parse((await frames(await post(picture)))[0].step).value,'Szczegóły')
+  const interrupt={...view60,task:{...view60.task,tools:['voice61']},screen:{interrupt:true,pending:false,paused:false}}
+  assert.equal((await post(interrupt)).status,502)
+  interrupt.screen.pending=true
+  assert.equal((await frames(await post(interrupt)))[0].step,'confirm')
+})

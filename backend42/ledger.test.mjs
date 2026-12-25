@@ -136,3 +136,23 @@ test('mobile binds the first grants, app, photo request and goal across calls',a
  assert.equal(await request(2,'clock'),false)
  assert.ok(await request(2,'clock','jpeg'))
 })
+
+test('61 · microphone controls cannot advance a screen sequence or escape task budget',async()=>{
+ const store=memory(), a=ledger(store,{...caps,dayTurns:40,monthTurns:50,taskSteps:18,taskNano:40},()=>now)
+ const probe=await a.exchange(await a.invite(true)),device=await a.authorize(probe)
+ const task={id:'b'.repeat(32),tools:['app_clock','control61'],seq:0}
+ const voice=(seq)=>a.reserve(device,'turn',1,{...task,seq,tools:['voice61']},10,{interrupt:true},'cmd')
+ assert.equal(await voice(1),false)
+ const start=await a.reserve(device,'turn',1,task,10,undefined,'goal')
+ assert.equal(await voice(1),false)
+ await a.finish(start,{usd:1e-8,input:1,output:1,continueControl:true},{app:'clock'})
+ const cmd=await voice(1)
+ assert.ok(cmd)
+ assert.equal(await voice(1),false)
+ await a.finish(cmd,{usd:1e-8,input:1,output:1})
+ const read=await a.reserve(device,'turn',1,{...task,seq:1,tools:['app_clock']},20,{app:'clock'},'goal')
+ assert.ok(read)
+ assert.equal(await voice(2),false)
+ await a.finish(read,{usd:0,input:1,output:1})
+ assert.equal(await voice(2),false)
+})

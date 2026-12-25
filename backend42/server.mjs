@@ -37,7 +37,7 @@ export function settings(env) {
   const book=env.USAGE_BUCKET && ledger(storage(env.USAGE_BUCKET),{
     dayAudio:Number(env.DAY_AUDIO_SECONDS),monthAudio:Number(env.MONTH_AUDIO_SECONDS),
     dayTurns:maxTurns, dayChars:maxSpeechChars,
-    taskSteps:Number(env.TASK_STEPS??8), taskNano:Number(env.TASK_NANO??40000000),
+    taskMs:Number(env.TASK_MS??150000), taskSteps:Number(env.TASK_STEPS??8), taskNano:Number(env.TASK_NANO??40000000),
     monthNano:Number(env.MODEL_MONTH_NANO??600000000),voiceNano:Number(env.VOICE_MONTH_NANO??460003200),
     monthTurns:Number(env.MONTH_TURNS),monthChars:Number(env.MONTH_CHARS)
   })
@@ -109,11 +109,11 @@ function limits(maxTurns, maxSpeechChars) {
   const active = new Set()
   const recent = { turn: [], speech: [] }
   return {
-    take(route, chars) {
+    take(route, chars, slot=route) {
       const now = performance.now()
       const starts = recent[route]
       while (starts.length && starts[0] <= now - 60_000) starts.shift()
-      if (active.has(route) || starts.length >= (route === 'turn' ? 12 : 48)) return false
+      if (active.has(slot) || starts.length >= (route === 'turn' ? 12 : 48)) return false
       if (route === 'turn') {
         if (maxTurns < 1) return false
         maxTurns--
@@ -121,7 +121,7 @@ function limits(maxTurns, maxSpeechChars) {
         if (maxSpeechChars < chars) return false
         maxSpeechChars -= chars
       }
-      active.add(route)
+      active.add(slot)
       starts.push(now)
       return true
     },
@@ -226,6 +226,7 @@ export function makeServer({ hash, apiKey, pair, book, scribeKey, maxTurns, maxS
     const budget = isTurn ? 'turn' : 'speech'
     const controller = new AbortController()
     const { signal } = controller
+    let slot=budget
     let upstream, ticket, acquired = false, firstMs, outcome = 'error'
     const info = isTurn ? { usd: null } : { reportedChars: null }
     const deadline = setTimeout(() => {
@@ -256,7 +257,8 @@ export function makeServer({ hash, apiKey, pair, book, scribeKey, maxTurns, maxS
         input.text = speechText(input.text)
         if (!allowed(input.text, 450)) return fail(400)
       }
-      if (!slots.take(budget, input.text.length)) return fail(429)
+      if (book && input.screen?.interrupt===true)slot='voice61'
+      if (!slots.take(budget, input.text.length,slot)) return fail(429)
       acquired = true
       const provider=isTurn?choose(pair,input):null
       if(book){
@@ -279,10 +281,10 @@ export function makeServer({ hash, apiKey, pair, book, scribeKey, maxTurns, maxS
           onUsage: ({ usd, input, output, qwenFirstMs, qwenUsageMs }) => Object.assign(info, { usd, input, output, qwenFirstMs, qwenUsageMs })
         }, input.task&&book?async chunk=>pending.push(chunk):send)
         if(input.task)info.continueControl=next60(choice)
-        if(choice?.type==='navigate')binding={app:choice.app}
+        if(choice?.type==='navigate')binding={app:choice.app.split('|')[0]}
         if(input.screen?.app && info.continueControl){
           const step=JSON.parse(choice.step)
-          binding={app:step.op==='open'?step.app:input.screen.app,photo:step.op==='vision'}
+          binding={app:step.op==='open'?step.app:(step.advance??input.screen.app),photo:step.op==='vision'}
         }
       } else {
         info.requestedChars = input.text.length
@@ -308,7 +310,7 @@ export function makeServer({ hash, apiKey, pair, book, scribeKey, maxTurns, maxS
     } finally {
       clearTimeout(deadline)
       if (acquired) {
-        slots.release(budget)
+        slots.release(slot)
         if(ticket)info.accounted=await book.finish(ticket,info).catch(()=>false)
         log({ route, outcome, firstMs, ...(book ? {cold} : {}), elapsedMs: Math.round(performance.now() - start),
           ...record(route, outcome, firstMs), ...info })

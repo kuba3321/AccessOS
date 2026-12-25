@@ -248,7 +248,7 @@ internal class MilaClient(private var profile: MilaProfile?,
                     // A broken stream must not start a voice, even for an apparently valid sentence.
                     require(pending.size < 5)
                     require(it.type != "daily" || daily)
-                    require(it.type!="navigate" || task?.offered?.contains("app_"+it.value)==true)
+                    require(it.type!="navigate" || task?.offered?.contains("app_"+it.value.substringBefore('|'))==true)
                     require(it.type != "control" || task?.offered?.contains("android_control")==true)
                     require(it.type != "resume" || canResume)
                     pending += it

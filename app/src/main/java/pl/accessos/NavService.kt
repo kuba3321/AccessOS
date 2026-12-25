@@ -27,7 +27,7 @@ internal class NavService : AccessibilityService(), NavSurface {
         private set
     var run60:Control60?=null
     fun scope60(pkg:String?){
-        require(pkg==null || pkg in Apps60.packages.values)
+        require(pkg==null || run60!=null && Registry61.grants(this).values.any{it.pkg==pkg})
         val info=serviceInfo
         info.packageNames=arrayOf(pkg?:NAV_PACKAGE)
         serviceInfo=info
@@ -57,7 +57,7 @@ internal class NavService : AccessibilityService(), NavSurface {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        if (run60!=null && event!=null && event.packageName?.toString() in Apps60.packages.values &&
+        if (run60!=null && event!=null && event.packageName?.toString()==serviceInfo?.packageNames?.singleOrNull() &&
             Guard60.boundary(event.eventType,event.contentChangeTypes)) {
             ++revision60
             run60?.settling?.event(event.eventType,event.contentChangeTypes,android.os.SystemClock.elapsedRealtime())
