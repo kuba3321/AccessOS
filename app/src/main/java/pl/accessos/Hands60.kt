@@ -68,6 +68,7 @@ internal class TabBar61 private constructor(private val rows: Int, private val c
 
 /** Called by the authorised coordinator. Android handles never live beyond a single call. */
 internal class Hands60(private val service: AccessibilityService, private val permitted: () -> Boolean = {true}, private val revision: () -> Long) : Observation60, Actuator60 {
+    val form=Form63()
     var handoffRequired = false
         private set
     private fun protectedWindow(): Boolean {
@@ -82,7 +83,7 @@ internal class Hands60(private val service: AccessibilityService, private val pe
     override fun dispatch(before: View60, move: Move60): Dispatch60 {
         if (Build.VERSION.SDK_INT < 34 || move.op !in capabilities) return Dispatch60.UNSUPPORTED
         val fresh = inspect(before.pkg, move.id) ?: return Dispatch60.STALE
-        if (move.op == "set_text" && fresh.view.items.singleOrNull { it.id == move.id }?.emptyEditor != true)
+        if (move.op == "set_text" && fresh.view.items.singleOrNull { it.id == move.id }?.let { Fields63.offer(fresh.view,it) && Fields63.safeValue(move.value) } != true)
             return Dispatch60.STALE
         if (move.op == "progress" && fresh.view.items.singleOrNull { it.id == move.id }
                 ?.let { Slider62.permits(it, move.value) } != true) return Dispatch60.STALE
@@ -139,7 +140,10 @@ internal class Hands60(private val service: AccessibilityService, private val pe
             if (node.windowId != window.id) return null
             val owner = node.packageName?.toString() ?: return null
             if (owner != (if (overlay) service.packageName else pkg)) return null
-            if (!overlay && Mask62.forbidden(window.title?.toString().orEmpty())) return null
+            if (!overlay && Mask62.forbidden(window.title?.toString().orEmpty())) {
+                protectedWindow()
+                return null
+            }
             if (window.isActive) root = node
             layers += Layer60(window.id, owner, rect.box(), window.isActive, window.isFocused, overlay, window.parent?.id)
         }
@@ -164,12 +168,19 @@ internal class Hands60(private val service: AccessibilityService, private val pe
         var selected: Node? = null
         var visited = 0
 
-        fun visit(node: Node, depth: Int, parent: String, tabs: TabBar61? = null): Boolean {
+        fun visit(node: Node, depth: Int, parent: String, tabs: TabBar61? = null, search: Boolean = false): Boolean {
             if (++visited > 512 || depth > 32 || node.windowId != window || node.packageName?.toString() != pkg) return false
             if (!HandsPolicy60.safeInput(node.inputType, node.isPassword, node.isAccessibilityDataSensitive))
                 return protectedWindow()
             var context = parent
             val name = node.className?.toString() ?: "View"
+            val plainText = node.inputType and android.text.InputType.TYPE_MASK_CLASS == android.text.InputType.TYPE_CLASS_TEXT &&
+                when (node.inputType and android.text.InputType.TYPE_MASK_VARIATION) {
+                    android.text.InputType.TYPE_TEXT_VARIATION_NORMAL,android.text.InputType.TYPE_TEXT_VARIATION_FILTER -> true
+                    else -> false
+                }
+            val inSearch = search || name in setOf("android.widget.SearchView","androidx.appcompat.widget.SearchView",
+                "android.widget.SearchView\$SearchAutoComplete","androidx.appcompat.widget.SearchView\$SearchAutoComplete")
             val resource = node.viewIdResourceName
             val editable = node.isEditable || node.inputType != 0 || name.endsWith("EditText") ||
                 node.actionList.any { it.id == Action.ACTION_SET_TEXT.id }
@@ -203,7 +214,7 @@ internal class Hands60(private val service: AccessibilityService, private val pe
                 val area = surface.target.box
                 if (rect.intersect(area.left, area.top, area.right, area.bottom) &&
                     rect.intersect(0, 0, surface.display.right, surface.display.bottom) && !rect.isEmpty) {
-                    if (text.isNotEmpty() || actions.isNotEmpty() || state.isNotEmpty()) {
+                    if (role=="WebView" || text.isNotEmpty() || actions.isNotEmpty() || state.isNotEmpty()) {
                         if (items.size >= 160 || text.length > 512) return false
                         val id = "n" + (items.size + 1).toString().padStart(2, '0')
                         val candidate = !surface.dialog && tabs != null && cell != null && collection == null &&
@@ -216,9 +227,14 @@ internal class Hands60(private val service: AccessibilityService, private val pe
                         val offeredActions = if (inferredTab && node.isSelected) emptyList() else actions
                         val item = Item60(id, text, if (inferredTab) "Tab" else role, tags, rect.box(), offeredActions,
                             verifiedTab = inferredTab, slider = slider, editable = editable,
-                            emptyEditor = editable && node.isEditable && node.isEnabled &&
-                                (node.text.isNullOrEmpty() || node.isShowingHintText) &&
-                                text == node.hintText?.toString()?.trim() && text.isNotBlank())
+                            emptyEditor = editable && plainText && node.isEditable && node.isEnabled &&
+                                Fields63.editorLabel(node.text?.toString(),node.hintText?.toString(),
+                                    node.contentDescription?.toString(),node.isShowingHintText)==text,
+                            searchField = editable && inSearch,
+                            editorHint = if (editable && plainText) Fields63.editorLabel(null,node.hintText?.toString(),
+                                node.contentDescription?.toString(),false) else null,
+                            editorText = if (editable && node.isEditable && plainText && !node.isShowingHintText)
+                                node.text?.toString()?.takeIf{it.length in 1..100} else null)
                         items += item
                         if (!system && candidate && node.isEnabled)
                             tabs.addExternal(cell.rowIndex, cell.columnIndex, item, node.isSelected)
@@ -231,10 +247,10 @@ internal class Hands60(private val service: AccessibilityService, private val pe
             val count = node.childCount
             if (count !in 0..256) return false
             for (index in 0 until count) {
-                if (!visit(node.getChild(index, 0) ?: return false, depth + 1, context, childTabs)) return false
+                if (!visit(node.getChild(index, 0) ?: return false, depth + 1, context, childTabs, inSearch)) return false
             }
             val group = items.subList(descendants, items.size)
-            if (context != parent && group.size == 1)
+            if (context != parent && group.size in 1..3)
                 items[descendants - 1] = Perception62.caption(items[descendants - 1], group)
             if (!system && collection != null && childTabs != null) {
                 val external = childTabs.externalIds(group)
@@ -256,7 +272,7 @@ internal class Hands60(private val service: AccessibilityService, private val pe
 
         if (!visit(root, 0, "") || foreground(pkg)?.first != surface || revision() != rev) return null
         val view = View60(pkg, window, rev, surface.display.right, surface.display.bottom, items.toList(), surface.dialog)
-        return Capture(view, surface, selected)
+        return Capture(form.observe(view), surface, selected)
     }
 
     @TargetApi(34)
@@ -328,6 +344,8 @@ internal class Hands60(private val service: AccessibilityService, private val pe
             if (!authorized()) return Dispatch60.STALE
             val fresh = inspect(before.view.pkg, null) ?: return Dispatch60.STALE
             val surface = fresh.surface
+            val box = move.box ?: return Dispatch60.STALE
+            if (!Pixel63.clear(before,box) || !Pixel63.clear(latest,box)) return Dispatch60.STALE
             val stroke = Visual61.plan(before, latest, fresh.view, move, surface.target.box, surface.blocked,
                 surface.inner, SystemClock.uptimeMillis(), authorized()) ?: return Dispatch60.STALE
             val swipe = stroke.x != stroke.endX || stroke.y != stroke.endY

@@ -24,3 +24,9 @@ agents/flash/context_compressor.py. Perception62 and Hands60 use a local,
 per-observation index with reduced roles in the spirit of
 agents/explorer/screen_index.py. No upstream executable, ADB transport
 or cloud credentials are included.
+
+AccessOS 0.6.3 modifications at the same upstream revision
+Runtime60 and Planner61 adapt the historical state hint and bounded checkpoint
+repair ideas in artemis/agents/operator/prompts.py and artemis/graph/checkpoints.py.
+AccessOS adds a task-local transition graph, ordinal resume points and a ranking
+interface restricted to offered actions. No persistent trace or host runtime.

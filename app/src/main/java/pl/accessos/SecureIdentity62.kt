@@ -35,7 +35,7 @@ internal object Disclosure62 {
     fun restricted(v:View60):List<Item60>{
         val fields=v.items.filter(::sensitive)
         if(fields.isEmpty())return emptyList()
-        val values=fields.flatMap { it.text.split('·') }.map(::canonical).filter{it.isNotEmpty()}.toSet()
+        val values=fields.flatMap { it.text.split('·')+listOfNotNull(it.editorText) }.map(::canonical).filter{it.isNotEmpty()}.toSet()
         return v.items.filter { item ->
             item in fields || values.isNotEmpty() &&
                 canonical(item.text+" "+item.state).let{ data -> values.any{it in data} }

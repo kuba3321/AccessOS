@@ -98,14 +98,13 @@ internal class Vision60(private val service: AccessibilityService) {
     }
 
     private fun encode(view: View60, bitmap: Bitmap, capturedAt: Long): Photo60? {
-        val mask = Mask62.plan(view) ?: return null
         if (!bitmap.isMutable || bitmap.width != view.width || bitmap.height != view.height) return null
         // Keep the original fingerprint local. Redact at source resolution before any filtering or JPEG.
-        val raw = Ground60.rawStamp(view.width, view.height, afterHash = { y, row ->
-            if (mask.redact(y, row)) bitmap.setPixels(row, 0, row.size, 0, y, row.size, 1)
-        }) { y, row ->
+        val prepared = Pixel63.prepare(view, read = { y, row ->
             bitmap.getPixels(row, 0, row.size, 0, y, row.size, 1)
-        }
+        }, write = { y, row ->
+            bitmap.setPixels(row, 0, row.size, 0, y, row.size, 1)
+        }) ?: return null
         for (limit in intArrayOf(1536, 1024, 768)) {
             val scale = minOf(1.0, limit.toDouble() / maxOf(bitmap.width, bitmap.height))
             val scaled = Bitmap.createScaledBitmap(bitmap, (bitmap.width * scale).roundToInt(),
@@ -115,7 +114,7 @@ internal class Vision60(private val service: AccessibilityService) {
                 if (!scaled.compress(Bitmap.CompressFormat.JPEG, if (limit == 1536) 85 else 68, out)) return null
                 if (out.size() in 1..240_000) {
                     val jpeg = out.toByteArray()
-                    return Photo60(view, jpeg, Ground60.stamp(jpeg), capturedAt, raw)
+                    return Photo60(view, jpeg, Ground60.stamp(jpeg), capturedAt, prepared.raw, prepared.zones)
                 }
             } finally { if (scaled !== bitmap) scaled.recycle() }
         }

@@ -2,13 +2,15 @@ package pl.accessos
 
 /**
  * One prompt, on the main thread. Production uses the offline MilaListen only.
- * The controller can receive STOP or pause, never words, consent or a new goal.
+ * Without a separately authorised proposal channel the controller can
+ * receive only STOP or pause. Neither path can authorise an action.
  */
 internal class Barge62(
     private val local: MilaEar,
     private val cut: () -> Unit,
     private val interrupted: (stop: Boolean) -> Unit,
-    private val done: (Boolean) -> Unit
+    private val done: (Boolean) -> Unit,
+    private val overlap: Voice63? = null
 ) {
     private var listening = false
     private var retired = false
@@ -20,11 +22,11 @@ internal class Barge62(
         if (retired || listening) return
         listening = true
         local.speaking(text)
-        // MilaDialog requires stable independent words and AEC for general speech.
+        // MilaDialog requires independent words and AEC before releasing speech.
         // A provisional hypothesis can cut sound, never decide an action.
         local.start({}, {}, ::silence, { words ->
             silence()
-            settle(emergencyVoice61(words))
+            settle(words)
         }, { if (checking) timeout() else close() })
     }
 
@@ -34,13 +36,14 @@ internal class Barge62(
         cut()
     }
 
-    fun timeout() = settle(false)
+    fun timeout() = settle(null)
 
-    private fun settle(stop: Boolean) {
+    private fun settle(words: String?) {
         if (retired || !checking) return
         finished = true
         close()
-        interrupted(stop)
+        if (words != null && emergencyVoice61(words)) interrupted(true)
+        else if (words == null || overlap?.offer(words) != true) interrupted(false)
     }
 
     // Retiring the microphone when a task ends must not swallow the completion

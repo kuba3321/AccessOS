@@ -17,6 +17,7 @@ internal class Voice61(
     private val profile: MilaProfile,
     private val valid: () -> Boolean,
     private val freeze: () -> Unit,
+    private val permittedWindow: () -> Boolean,
     private val heard: (Voice61Turn) -> Unit,
     private val stop: () -> Unit,
     private val failure: (String) -> Unit = { stop() }
@@ -102,29 +103,42 @@ internal class Voice61(
     }
 
     /** After mute(), only a fresh local recorder may hear this prompt. */
-    fun announce(voice: PolishVoice, text: String, interrupted: () -> Unit, done: (Boolean) -> Unit) {
+    fun announce(voice: PolishVoice, text: String, interrupted: () -> Unit, done: (Boolean) -> Unit) =
+        announce(voice, text, interrupted, done, { false }, {})
+
+    fun announce(voice: PolishVoice, text: String, interrupted: () -> Unit, done: (Boolean) -> Unit,
+        allowOverlap: () -> Boolean, overlap: (Voice61Turn) -> Unit) {
         if (!active()) return
         if (current != null || cue != null || gate.blocked) return halt()
         val mic = ear ?: return unavailable()
         val owner = service ?: return unavailable()
         lateinit var prompt: Barge62
-        prompt = Barge62(MilaListen(owner), cut = {
+        val expiry = Runnable { prompt.timeout() }
+        fun retire() {
+            main.removeCallbacks(expiry)
+            cue = null
+            tail.played()
+        }
+        val proposal = Voice63(text, gate, allowOverlap) { turn ->
+            if (cue === prompt && active()) {
+                retire()
+                deadline(20_000)
+                overlap(turn)
+            }
+        }
+        prompt = Barge62(MilaListen(owner, proposal.evidence), cut = {
             voice.interruptClip()
             tail.played()
             freeze()
             // Bound local recognition even if noise prevents a Vosk endpoint.
-            main.postDelayed({ prompt.timeout() }, 1_600L)
+            main.postDelayed(expiry, if (proposal.evidence != null) 4_800L else 1_600L)
         }, interrupted = { stop ->
-            cue = null
-            if (stop) halt() else if (active()) {
-                tail.played()
-                interrupted()
-            }
+            retire()
+            if (stop) halt() else if (active()) interrupted()
         }, done = { ok ->
-            cue = null
-            tail.played()
+            retire()
             done(ok)
-        })
+        }, overlap = proposal)
         cue = prompt
         mic.afterNavigationMuted {
             if (cue === prompt && active()) prompt.watch(text)
@@ -150,15 +164,7 @@ internal class Voice61(
                 try {
                     mic.navigate(
                         onReady = { recording(input) },
-                        claim = {
-                            if (!gate.detect(input)) false
-                            else main.post {
-                                if (current === input && active()) {
-                                    deadline(24_000)
-                                    freeze()
-                                }
-                            }
-                        },
+                        claim = { claimAudio(input) },
                         onFinal = { text -> transcript(input, text) },
                         onError = { if (current === input) unavailable() },
                         onStop = { if (current === input && gate.blocked && active()) halt() }
@@ -171,6 +177,30 @@ internal class Voice61(
         // Initial cloud capture must not wait for the local decoder to preload.
         if (host != null) startCapture()
         else (owner.application as AccessApp).liveMic.afterDecoder(main, ::startCapture)
+    }
+
+    // The recorder claims STOP synchronously. Only the worker waits for the UI's
+    // fresh, local window check before the first byte (including pre-roll).
+    private fun claimAudio(input: Voice61Gate.Input): Boolean {
+        if (!gate.detect(input)) return false
+        val checked=java.util.concurrent.CountDownLatch(1)
+        val accepted=java.util.concurrent.atomic.AtomicBoolean(false)
+        if (!main.post {
+            try {
+                if (current === input && active()) {
+                    freeze()
+                    if (runCatching(permittedWindow).getOrDefault(false) && current === input && active()) {
+                        deadline(24_000)
+                        accepted.set(true)
+                    } else if(!closed) halt()
+                }
+            } finally { checked.countDown() }
+        }) return false
+        if (!checked.await(650,java.util.concurrent.TimeUnit.MILLISECONDS)) {
+            main.post { if(current===input)halt() }
+            return false
+        }
+        return accepted.get()
     }
 
     private fun recording(input: Voice61Gate.Input) {

@@ -42,7 +42,7 @@ internal class MilaCallbacks(
 
 // Main-thread entry points. The existing Live microphone owns the model,
 // worker, callback generation and independent hardware STOP for both modes.
-internal class MilaListen(context: Context) : MilaEar {
+internal class MilaListen(context: Context, private val overlap: Voice63.Evidence? = null) : MilaEar {
     private val mic = (context.applicationContext as AccessApp).liveMic
     @Volatile private var output: String? = null
     private var active: Capture? = null
@@ -69,7 +69,7 @@ internal class MilaListen(context: Context) : MilaEar {
         active = request
         fun post(action: () -> Unit) = mic.calls.dispatch(request, action = action)
         mic.decode(request, onError) { recognizer ->
-            val dialog = MilaDialog({ text -> post { onPartial(text) } }, { post(onSpeech) })
+            val dialog = MilaDialog({ text -> post { onPartial(text) } }, { post(onSpeech) }, overlap)
             var poll = false
             var final: String? = null
             val input = open()

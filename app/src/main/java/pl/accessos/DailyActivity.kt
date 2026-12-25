@@ -270,6 +270,22 @@ class DailyActivity : Activity() {
                     readInfo(notice){agree.isEnabled=true}
                 }
             }
+            if(voiceOn){
+                val on=Registry61.overlap(this)
+                option(if(on)"Wyłącz korekty podczas zapowiedzi" else "Korekty podczas zapowiedzi · wyłączone"){
+                    if(on){Registry61.overlap(this,false);visionSettings()}
+                    else{
+                        page("Korekty podczas zapowiedzi")
+                        val notice="Podczas zadania możesz przerwać zapowiedź i od razu podać zmianę. Telefon spróbuje rozpoznać ją lokalnie. Sam tekst poprawki może trafić przez serwer w Warszawie do Qwena w Singapurze. Głos z tej próby nie trafi do Scribe. Po poprawce osobno poproś o wznowienie. W razie echa powtórz po wibracjach. Zwykłe polecenia nadal rozpoznaje Scribe. Używaj tylko mowy testowej."
+                        label(notice)
+                        val agree=button("Zgadzam się na rozpoznawanie i przesyłanie tekstu",true){Registry61.overlap(this,true);visionSettings()}
+                        agree.isEnabled=false
+                        row(agree)
+                        option("Wróć bez zmiany"){visionSettings()}
+                        readInfo(notice){agree.isEnabled=true}
+                    }
+                }
+            }
             val grants=Registry61.grants(this)
             val choices=Registry61.candidates(this)
             choices.forEach { entry ->

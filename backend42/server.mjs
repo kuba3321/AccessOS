@@ -245,7 +245,10 @@ export function makeServer({ hash, apiKey, pair, book, scribeKey, maxTurns, maxS
       if (!res.headersSent) {
         firstMs = Math.round(performance.now() - start)
         if(book)info.upstreamMs=Math.round(performance.now()-upstream)
-        if(route==='plan')res.setHeader('X-Mila-Control','62')
+        if(route==='plan'){
+          res.setHeader('X-Mila-Control','62')
+          res.setHeader('X-Mila-Features','control63')
+        }
         res.writeHead(200, { 'Content-Type': isTurn ? 'application/x-ndjson; charset=utf-8' : 'audio/pcm' })
       }
       if (!res.write(data)) await once(res, 'drain', { signal })

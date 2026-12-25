@@ -16,6 +16,13 @@ internal class Scope61 private constructor(
     val completed get() = planner?.completed ?: 0
     fun current(c:Context)=grants.values.all{Registry61.current(c,it)}
 
+    /** Called after the controller's live consent, window and generation checks. */
+    fun observe(app: String, view: View60, runtime: Runtime60): Boolean {
+        val grant = grants[app] ?: return false
+        if (grant.pkg != view.pkg || !Guard60.safe(view) || planner?.canObserve(app) == false) return false
+        return runtime.observe(view, grant) && planner?.restore(runtime) != false
+    }
+
     private fun revised(goal: String?, correction: String) =
         if (goal == null) "Korekta użytkownika: $correction" else "$goal. Korekta użytkownika: $correction"
 
@@ -25,6 +32,8 @@ internal class Scope61 private constructor(
         revised(planner?.current?.objective, correction).length <= 160
 
     fun snapshot(correction: String, runtime: Runtime60): Phase62 {
+        // Never expose prerequisites to a caller still waiting for the resumed offer.
+        if (planner?.restore(runtime) == false) return Phase62(emptyList(), "")
         val sub = planner?.context().orEmpty()
         val context = if (correction.isBlank() || planner != null && sub.isEmpty()) sub else {
             require(correct(correction))
@@ -73,8 +82,10 @@ internal class Scope61 private constructor(
 }
 
 internal fun Voice61Turn.packet(id:String,seq:Int):JSONObject{
+    require(!overlap || paused && pending==null)
     require(text.length in 1..500&&!Guard60.privateText(text)&&seq in 1..8)
     return JSONObject().put("text",text).put("history",JSONArray()).put("voices",JSONArray(listOf("local")))
         .put("task",JSONObject().put("id",id).put("seq",seq).put("tools",JSONArray(listOf("voice61"))))
-        .put("screen",JSONObject().put("interrupt",true).put("paused",paused).put("pending",pending!=null))
+        .put("screen",JSONObject().put("interrupt",true).put("paused",paused).put("pending",pending!=null)
+            .apply{if(overlap)put("overlap",true)})
 }

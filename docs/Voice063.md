@@ -1,0 +1,21 @@
+# Poprawianie zadania podczas zapowiedzi
+
+W pilocie możesz osobno zgodzić się na przekazanie krótkiego tekstu rozpoznanego podczas zapowiedzi do Qwen International przez serwer w Warszawie. Mikrofon może usłyszeć osoby w pobliżu. Korzystaj z tej opcji wyłącznie w odizolowanym środowisku testowym bez kont i prywatnych danych. Nigdy nie dyktuj haseł ani kodów.
+
+1. Powiedz poprawkę, kiedy Mila podaje postęp. Jeśli Mila przerwie zapowiedź, dokończ zdanie i poczekaj.
+2. Jeżeli usłyszysz proponowaną zmianę, sprawdź jej treść. Zadanie pozostaje wstrzymane. Po dwóch krótkich wibracjach możesz poprosić o wznowienie. Jeśli treść jest błędna, zatrzymaj zadanie i podaj cel od nowa.
+3. Gdy po przerwaniu usłyszysz prośbę o powtórzenie lub poczujesz dwie wibracje bez odczytania poprawki, podaj ją po wibracjach. Bez dodatkowej zgody obowiązuje [wcześniejszy sposób przerywania](Voice062.md).
+
+**Zgodę na konkretną czynność wyraź dopiero po pełnym pytaniu i dwóch wibracjach.** Przerwane pytanie traci ważność. Samodzielne „stop” działa lokalnie również podczas zapowiedzi, jeśli rozpoznawanie odróżni je od echa. Gdy Mila nie reaguje, użyj przycisku **Stop** na pasku. Po błędzie sprawdź, czy telefon zdążył wykonać ostatni ruch. Przerwanie nie cofa przekazanej już operacji.
+
+## Granice rozpoznawania
+
+- [Voice61](../app/src/main/java/pl/accessos/Voice61.kt) wycisza wejście do Scribe i czeka na zwolnienie rejestratora. Podczas zapowiedzi korzysta z osobnego, [lokalnego rozpoznawania Vosk](../app/src/main/java/pl/accessos/MilaListen.kt). Próbki tego wejścia pozostają na telefonie. Istniejące połączenie Scribe pozostaje otwarte i nadal podlega [limitom sesji](Voice061.md).
+- [MilaDialog](../app/src/main/java/pl/accessos/MilaDialog.kt) i [Barge62](../app/src/main/java/pl/accessos/Barge62.kt) mogą wyciszyć głos i zablokować następny krok po stabilnym rozpoznaniu. Przy włączonej opcji silny sygnał co najmniej trzech niezależnych słów bez redukcji echa może wstrzymać zadanie. Echo samej zapowiedzi nie wystarcza. Od wyciszenia detektor czeka na zakończenie wypowiedzi do 4,8 s z dodatkową zgodą lub do 1,6 s bez niej. Wcześniejszy limit zadania nadal obowiązuje.
+- [Voice63](../app/src/main/java/pl/accessos/Voice63.kt) sprawdza dodatkową zgodę i brak konfliktu przed otwarciem tej ścieżki oraz przed przekazaniem tekstu. Wymaga ciągłej redukcji echa, tej samej zapowiedzi, spójnych rozpoznań częściowych i wyniku końcowego. Jedna próbka rozpoznania ani pojedyncze słowo nie wystarczą. Zmiana wcześniej rozpoznanego słowa, wspólne słowo z zapowiedzią, cyfra w zapowiedzi, więcej niż 135 znaków, znaki inne niż litery i odstępy, oznaki danych chronionych lub ciąg cyfr wypowiedzianych słowami mogą spowodować odrzucenie poprawki. Filtry nie rozpoznają każdego sekretu ani każdego echa.
+- [Bramka](../app/src/main/java/pl/accessos/Voice61Gate.kt) przekazuje tylko jedną turę oznaczoną jako wypowiedź podczas zapowiedzi i pauzy, bez identyfikatora zgody. Interpretacja należy do modelu. Bramka dopuszcza wyłącznie propozycję poprawki, pytanie o stan, pauzę lub anulowanie. Żadna odpowiedź modelu w tej turze nie może zatwierdzić operacji, poszerzyć listy aplikacji, zmienić zgody ani wznowić zadania. [Kontroler](../app/src/main/java/pl/accessos/Control60.kt) odpowiada za ponowną kontrolę uprawnień, wstrzymanie i zapowiedź propozycji.
+- Po niepewnym przerwaniu kontroler wraca do zwykłego nasłuchu na pauzie, o ile sesja jest nadal ważna. Kolejne wejście do Scribe wymaga zwolnienia lokalnego mikrofonu i wybrzmienia zapowiedzi przez 600 ms. Dwie wibracje oznaczają dostarczenie pierwszej ramki z nowego rejestratora. Jeśli lokalny mikrofon nie ruszy dostatecznie szybko, krótka zapowiedź może się skończyć bez wykrycia wtrącenia.
+
+## Co sprawdzono lokalnie
+
+[Testy JVM](../app/src/test/java/pl/accessos/Voice63Test.kt) podstawiają źródło dźwięku i hipotezy rozpoznawania. Sprawdzają końcowy tekst, utratę redukcji echa, konflikt rozpoznań, ochronę danych, cofnięcie zgody, nieaktualne wejście, upływ czasu, odmowę wznowienia i lokalny STOP. Dodatkowo sprawdzono wcześniejsze testy bramki, dialogu i rejestratora. Nie wykonywano prób na urządzeniu, z TalkBackiem, modelem ani usługami głosowymi. Skuteczność akustyczna, wibracje i czas reakcji pozostają niezweryfikowane.

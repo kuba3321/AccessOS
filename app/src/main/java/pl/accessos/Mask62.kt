@@ -6,6 +6,13 @@ import java.text.Normalizer
 internal class Mask62 private constructor(private val screen: Box60, private val zones: List<Box60>) {
     fun clear(box: Box60) = HandsPolicy60.clear(box, screen, zones)
 
+    fun withPixels(extra: List<Box60>): Mask62? {
+        if (extra.size > Pixel63.MAX_ZONES || extra.any { !HandsPolicy60.clear(it, screen, emptyList()) }) return null
+        return if (extra.isEmpty()) this else Mask62(screen, zones + extra)
+    }
+
+    fun covers(y: Int) = zones.any { y in it.top until it.bottom }
+
     fun redact(y: Int, row: IntArray): Boolean {
         var changed = false
         for (zone in zones) if (y in zone.top until zone.bottom) {

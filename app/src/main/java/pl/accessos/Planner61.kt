@@ -1,6 +1,7 @@
 // Copyright 2026 Google LLC (original ARTEMIS algorithms), Apache-2.0.
 // AccessOS changes: bounded Kotlin graph, local checks and transient result ledger.
 // 0.6.2: bounded reordering of ready goals without editing the graph or its proofs.
+// 0.6.3: seal the ledger across pause until a fresh observation in the expected app.
 // See assets/licenses/ARTEMIS061-NOTICE.txt.
 package pl.accessos
 
@@ -48,12 +49,14 @@ internal class Planner61 private constructor(
     private var reordered = false
     private val evidence = linkedMapOf<String, String>()
     private var paused = false
+    private var checkpoint: Resume63? = null
+    private val awaitingView get() = paused || checkpoint != null
     private var stopped = false
     private var uncertainImage = false
     private var postponed: String? = null
     val completed get() = evidence.size
     val remaining get() = pending.size
-    val nextApp get() = if (paused) null else pending.getOrNull(1)?.app
+    val nextApp get() = if (awaitingView) null else pending.getOrNull(1)?.app
     val current get() = pending.firstOrNull()?.let { it.copy(dependsOn = it.dependsOn.toList()) }
     val outcome: Outcome61 get() = when {
         stopped -> Outcome61.STOPPED
@@ -68,7 +71,7 @@ internal class Planner61 private constructor(
     /** First entry is the current objective. The rest are untrusted readings from
      * direct prerequisites only. The caller must recheck all corresponding grants. */
     fun context(): List<String> {
-        if (paused) return emptyList()
+        if (awaitingView) return emptyList()
         val goal = current ?: return emptyList()
         return listOf(goal.objective) + goal.dependsOn.map { id -> "$id — ${evidence.getValue(id)}".bounded() }
     }
@@ -77,7 +80,7 @@ internal class Planner61 private constructor(
     // already proved, so moving it earlier preserves the entire topological order.
     // No nested deferral or bouncing between two blocked goals.
     private fun alternative(): Subgoal61? {
-        if (paused || postponed != null) return null
+        if (awaitingView || postponed != null) return null
         return pending.drop(1).firstOrNull { evidence.keys.containsAll(it.dependsOn) }
     }
 
@@ -97,7 +100,7 @@ internal class Planner61 private constructor(
     fun verify(app: String, observed: View60, fresh: View60?, move: Move60,
                pixelsVerified: Boolean = false): Boolean {
         val goal = current ?: return false
-        if (paused || app != goal.app || fresh == null || fresh.pkg != packages[app] ||
+        if (awaitingView || app != goal.app || fresh == null || fresh.pkg != packages[app] ||
             !Guard60.safe(fresh) || !evidence.keys.containsAll(goal.dependsOn)) return false
         val item = when (move.op) {
             "done" -> {
@@ -127,15 +130,32 @@ internal class Planner61 private constructor(
         return true
     }
 
+    private fun position(): Resume63 {
+        fun point(id: String) = originalOrder.indexOf(id) + 1
+        return Resume63(pending.map { point(it.id) }, evidence.keys.map(::point), postponed?.let(::point))
+    }
+
     fun pause(): Boolean {
         if (paused || current == null) return false
+        checkpoint = position()
         paused = true
         return true
     }
 
     fun resume(app: String): Boolean {
-        if (!paused || current?.app != app) return false
+        if (!paused || current?.app != app || checkpoint != position()) return false
         paused = false
+        return true
+    }
+
+    fun canObserve(app: String) = !paused && current?.app == app
+
+    fun restore(runtime: Runtime60): Boolean {
+        val saved = checkpoint ?: return !paused
+        val goal = current ?: return false
+        if (paused || position() != saved || !evidence.keys.containsAll(goal.dependsOn) ||
+            !runtime.bindResume(packages.getValue(goal.app), saved)) return false
+        checkpoint = null
         return true
     }
 
@@ -158,6 +178,7 @@ internal class Planner61 private constructor(
         stopped = true
         pending.clear()
         evidence.clear()
+        checkpoint = null
         postponed = null
         uncertainImage = false
     }

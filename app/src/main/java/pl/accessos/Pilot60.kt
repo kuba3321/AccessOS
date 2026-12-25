@@ -44,7 +44,7 @@ internal object Guard60 {
         if(i.editable || op=="set_text"){
             return if(op=="set_text" && i.editable && i.emptyEditor && g!=null && !g.network && view!=null &&
                 g.pkg==view.pkg && !view.dialog && i.text.length in 1..64 && !Mask62.risk(i.text+" "+i.state) &&
-                view.items.singleOrNull{it.editable}==i && distinct(view,i)) Decision60.ASK else Decision60.DENY
+                Fields63.offer(view,i)) Decision60.ASK else Decision60.DENY
         }
         if(op in listOf("up","down","left","right"))return Decision60.AUTO
         if(op=="click" && view!=null && g!=null && PublicAccess62.canSwitch(view,i,g))return Decision60.AUTO
@@ -69,7 +69,8 @@ internal object Guard60 {
         val old=before.items.singleOrNull{it.id==m.id}?:return false
         val item=after.items.singleOrNull{it.id==m.id}?:return false
         if(old.box!=item.box||old.role!=item.role||m.op !in old.ops)return false
-        if(m.op=="set_text")return old.emptyEditor && !item.emptyEditor && item.editable && item.text.substringBefore(" · ")==m.value && item.text!=old.text
+        if(m.op=="set_text")return old.emptyEditor && old.editorText==null && !item.emptyEditor && item.editable &&
+            item.searchField==old.searchField && item.editorHint==old.editorHint && item.editorText==m.value && Fields63.safeValue(m.value)
         if(m.op=="progress")return Slider62.applied(old,item,m.value)
         if(old.text!=item.text || old.state==item.state)return false
         fun flag(i:Item60)=i.state.split(' ').firstOrNull{it.startsWith("checked=")}
@@ -116,7 +117,7 @@ internal object Wire60 {
         val y=unit(b.top,view.height).coerceAtMost(999)
         return JSONArray(listOf(x,y,maxOf(x+1,unit(b.right,view.width)),maxOf(y+1,unit(b.bottom,view.height))))
     }
-    fun operations(view:View60,mode:Access61,picture:Boolean):List<String>{
+    fun operations(view:View60,mode:Access61,picture:Boolean,extra:Boolean=false,single:Boolean=false):List<String>{
         val visual=mode==Access61.VISUAL && !view.dialog
         if(visual && !picture && view.items.none{it.text.isNotBlank() || it.ops.isNotEmpty()})
             return listOf("vision")
@@ -125,7 +126,11 @@ internal object Wire60 {
             if(mode!=Access61.READ)add("back")
             if(visual){
                 if(!picture)add("vision")
-                else addAll(listOf("tap","swipe_up","swipe_down","swipe_left","swipe_right"))
+                else {
+                    addAll(listOf("tap","swipe_up","swipe_down","swipe_left","swipe_right"))
+                    if(extra)add("drag_slider")
+                    if(extra && single)add("read_chart")
+                }
             }
         }
     }
@@ -134,7 +139,10 @@ internal object Wire60 {
         val mode=grant?.mode?:Access61.VISUAL
         require(grant==null || grant.alias==app && PublicAccess62.validMode(mode,grant.network,grant.autoTabs))
         require(photo==null || mode==Access61.VISUAL && grant?.network!=true && Mask62.allowed(view))
-        val exposed=Disclosure62.exposed(view).associateBy{it.id}
+        require(photo==null || photo.view==view && Pixel63.valid(photo))
+        val layout=grant?.takeIf{it.network}?.let{NetworkVision63.layout(view,it).associateBy{r->r.id}}
+        require(layout==null || layout.isNotEmpty())
+        val exposed=(photo?.let(Pixel63::exposed)?:Disclosure62.exposed(view)).associateBy{it.id}
         val nodes=JSONArray()
         var budget=23000
         val selected=Navigation61.selected(view)
@@ -142,8 +150,9 @@ internal object Wire60 {
         for(item in offer.items.sortedByDescending{it.id==selected?.id}){
             val original=view.items.singleOrNull{it.id==item.id}?:continue
             require(item.copy(ops=original.ops)==original && original.ops.containsAll(item.ops))
+            if(layout!=null && item.id !in layout)continue
             val onlyWrite=item.id !in exposed
-            if(onlyWrite && (!item.emptyEditor || "set_text" !in item.ops ||
+            if(onlyWrite && (photo!=null || !item.emptyEditor || "set_text" !in item.ops ||
                     Guard60.classify(original,"set_text",grant,view)!=Decision60.ASK))continue
             val offeredOps=if(onlyWrite) listOf("set_text") else item.ops.filter{
                 mode.allows(it) && Guard60.classify(original,it,grant,view)!=Decision60.DENY &&
@@ -151,22 +160,25 @@ internal object Wire60 {
             }
             val state=when{
                 onlyWrite->"write_only"
-                item.id==selected?.id->item.state+" · "+Navigation61.describe(view)
+                photo==null && layout==null && item.id==selected?.id->item.state+" · "+Navigation61.describe(view)
                 else->item.state
             }
-            val obj=JSONObject().put("id",item.id).put("role",clean(item.role,60))
+            val obj=JSONObject().put("id",item.id).put("role",if(onlyWrite && item.searchField)"SearchField" else clean(item.role,60))
                 .put("text",clean(item.text,300)).put("state",clean(state,120))
-                .put("box",box(view,item.box)).put("ops",JSONArray(offeredOps))
+                .put("box",box(view,layout?.get(item.id)?.box?:item.box)).put("ops",JSONArray(offeredOps))
             budget-=obj.toString().length+1
             if(budget<0)break
             nodes.put(obj)
         }
-        val ops=operations(view,mode,photo!=null).filter{
+        val sentIds=(0 until nodes.length()).map{nodes.getJSONObject(it).getString("id")}.toSet()
+        val hints=history.filter{line->Regex("""\bn\d{2,3}\b""").findAll(line).all{it.value in sentIds}}
+        val simple=phase!=null && phase.getString("next").isEmpty() && phase.getJSONArray("context").length()==0
+        val ops=operations(view,mode,photo!=null,task.supports63 && phase!=null,simple).filter{
             (available==null || it in available) && (grant?.allows(it)?:!it.startsWith("swipe_")) &&
                 (it!="vision" || Mask62.allowed(view))
         }
         val screen=JSONObject().put("phase",phase).put("app",app).put("dialog",view.dialog).put("nodes",nodes)
-            .put("ops",JSONArray(ops)).put("trail",JSONArray(history.map{clean(it,160)}))
+            .put("ops",JSONArray(ops)).put("trail",JSONArray(hints.map{clean(it,160)}))
             .put("image",photo?.let{require(it.view==view);Base64.encodeToString(it.jpeg,Base64.NO_WRAP)}?:"")
         return JSONObject().put("text",task.goal).put("history",JSONArray()).put("voices",JSONArray(listOf("local")))
             .put("task",JSONObject().put("id",task.id).put("seq",seq).put("tools",JSONArray(task.offered.filter{it.startsWith("app_")})))
@@ -198,15 +210,23 @@ internal object Wire60 {
     }
     fun parse(body:String,view:View60):Move60 {
         val json=JSONObject(body)
-        val op=json.getString("op")
+        val op=json.get("op") as String
+        require(!json.has("box") || json.optJSONArray("box")!=null)
+        if(op=="set_text")require(json.length()==3 && json.opt("value") is String && json.opt("id") is String)
         val b=json.optJSONArray("box")?.let{
             require(it.length()==4)
-            fun x(i:Int,d:Int)=it.getInt(i).also{n->require(n in 0..1000)}*d/1000
+            fun x(i:Int,d:Int)=(it.get(i) as Int).also{n->require(n in 0..1000)}*d/1000
             Box60(x(0,view.width),x(1,view.height),x(2,view.width),x(3,view.height)).also{r->require(r.left<r.right&&r.top<r.bottom)}
         }
         val value=json.optString(when(op){"read_image"->"text";"open"->"app";else->"value"},"")
         require(value.length<=180&&value==clean(value,180)&&!Guard60.privateText(value))
-        return Move60(op,json.optString("id",""),value,b)
+        val percent=if(op=="drag_slider"){
+            require(json.length()==4 && b!=null && json.opt("value") is String)
+            (json.opt("percent") as? Int)?.takeIf{it in 1..99}?:error("position")
+        }else{require(!json.has("percent"));null}
+        if(op=="read_chart")require(json.length()==3 && b!=null && json.opt("value") is String)
+        if(op=="read_chart"||op=="drag_slider")require(!json.has("id") && value.length in 1..96)
+        return Move60(op,json.optString("id",""),value,b,percent)
     }
 }
 

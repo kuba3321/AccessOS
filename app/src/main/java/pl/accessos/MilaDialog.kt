@@ -31,7 +31,8 @@ internal fun milaStop(text: String) = milaInterruption(text) == MilaInterruption
 // One utterance. Durations use 40 ms of captured audio, independent of CPU speed.
 internal class MilaDialog(
     private val onPartial: (String) -> Unit,
-    private val onSpeech: () -> Unit
+    private val onSpeech: () -> Unit,
+    private val overlap: Voice63.Evidence? = null
 ) {
     private var noise = 45.0
     private var voiced = 0
@@ -40,6 +41,7 @@ internal class MilaDialog(
     private var pending = ""
     private var shown = ""
     private var interrupted = false
+    private var cutDuringClip = false
     private var lastClip: String? = null
     private var tail = 0
     private val references = mutableSetOf<String>()
@@ -54,7 +56,7 @@ internal class MilaDialog(
     // Null means keep listening, "" means audible but unclear. A provisional
     // hypothesis may cancel playback but can never become the user's request.
     fun cloudFinal(text: String): String? {
-        if (text.isNotBlank() && allowed(text, afterTail = independentFrames >= 10)) {
+        if (text.isNotBlank() && allowed(text, allowUnisolated = independentFrames >= 10)) {
             notifySpeech(text, final=true)
             return text
         }
@@ -64,6 +66,10 @@ internal class MilaDialog(
     var cloudMode = false
     fun frame(rms: Double, playing: String?, isolated: Boolean, words: String?,
         endpoint: Boolean, flush: () -> String): String? {
+        overlap?.frame(playing, isolated)
+        // A cut does not prove that the remaining words are free of speaker echo.
+        // A reply already detected before playback retains the original treatment.
+        if (cutDuringClip && !isolated) canInterrupt = false
         if (playing != null) {
             lastClip = playing
             // A late reflection can start after several quiet frames. Keep
@@ -103,6 +109,7 @@ internal class MilaDialog(
         if (voiced >= 3 && words != null) {
             if (cloudMode) cloudHypothesis = true
             val text = join(words)
+            overlap?.hypothesis(text)
             if (endpoint) {
                 committed = text
                 // In steady ambient noise the decoder can hear a pause before
@@ -115,7 +122,9 @@ internal class MilaDialog(
                     quiet = maxOf(quiet, 13)
                 }
             }
-            if (text.isNotEmpty() && allowed(text)) {
+            // With the task detector, strong independent words without AEC may
+            // cut playback. The final below still requires isolation.
+            if (text.isNotEmpty() && allowed(text, allowUnisolated = overlap != null)) {
                 // A new whole word after a stable partial also confirms the
                 // prefix. Never use a growing STOP as a confirmed command.
                 val stable = pending == text || (pending.isNotEmpty() &&
@@ -183,6 +192,7 @@ internal class MilaDialog(
 
     private fun notifySpeech(text: String, final: Boolean = false) {
         if (!interrupted) {
+            cutDuringClip = !cloudMode && references.isNotEmpty()
             interrupted = true
             onSpeech()
         }
@@ -192,12 +202,12 @@ internal class MilaDialog(
         }
     }
 
-    private fun allowed(text: String, afterTail: Boolean = false): Boolean {
+    private fun allowed(text: String, allowUnisolated: Boolean = false): Boolean {
         if (references.isEmpty()) return true
         // Adding "Mila" or "proszę" does not make an echoed verb safe.
         interruptionVerb(text)?.let { return it !in spoken }
         val heard = tokens(text)
-        if ((!canInterrupt && !afterTail) || spoken.isEmpty() || heard.zipWithNext().any { it in phrases }) return false
+        if ((!canInterrupt && !allowUnisolated) || spoken.isEmpty() || heard.zipWithNext().any { it in phrases }) return false
         // AEC being enabled is not proof of effective echo cancellation.
         // Require independent lexical evidence as well as sustained energy.
         val unique = heard.toSet()

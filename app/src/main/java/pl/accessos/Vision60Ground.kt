@@ -146,6 +146,7 @@ internal object Ground60 {
     }
 
     fun sameTarget(before: Photo60, after: Photo60, box: Box60): Boolean {
+        if (!Pixel63.clear(before, box) || !Pixel63.clear(after, box)) return false
         val node = match(before.view, box) ?: return false
         return node == match(after.view, box) && samePixels(before, after, node.box)
     }
@@ -167,7 +168,8 @@ internal object Ground60 {
     fun sameCrop(before: Photo60, after: Photo60, box: Box60): Boolean? {
         val view = before.view
         if (view.copy(items = after.view.items, revision = after.view.revision) != after.view ||
-            !Mask62.clear(view, box) || !Mask62.sameZones(view, after.view) ||
+            before.blocked63 != after.blocked63 || !Pixel63.clear(before, box) || !Pixel63.clear(after, box) ||
+            !Mask62.sameZones(view, after.view) ||
             before.jpeg.size !in 1..240_000 || after.jpeg.size !in 1..240_000 ||
             before.stamp != stamp(before.jpeg) || after.stamp != stamp(after.jpeg)) return null
         if (before.stamp == after.stamp) return before.jpeg.contentEquals(after.jpeg)

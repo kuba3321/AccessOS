@@ -172,6 +172,7 @@ internal class MilaClient(private var profile: MilaProfile?,
     }
 
     private var stepProtocol62=false
+    private var stepProtocol63=false
     private fun <T> request(path: String, body: JSONObject?, expected: String, consume:(InputStream)->T): T {
         check(!cancelled.get())
         val connection = open(path)
@@ -203,6 +204,7 @@ internal class MilaClient(private var profile: MilaProfile?,
             check(!cancelled.get())
             val code = connection.responseCode
             stepProtocol62 = path == "/v2/turn" && connection.getHeaderField("X-Mila-Control") == "62"
+            stepProtocol63 = stepProtocol62 && connection.getHeaderField("X-Mila-Features") == "control63"
             if (code != 200) throw MilaHttpFailure(code)
             check(connection.contentType?.substringBefore(';')?.trim()==expected)
             if (path == "/v1/voices") checkOnly = connection.getHeaderField("X-Mila-Mode") == "check"
@@ -244,6 +246,7 @@ internal class MilaClient(private var profile: MilaProfile?,
         if (canResume) json.put("canResume",true)
         request(path,json,"application/x-ndjson") { input ->
             task?.supportsDefer = stepProtocol62
+            task?.supports63 = stepProtocol63
             val pending = ArrayList<MilaFrame>()
             MilaWire.stream(input) {
                 check(!cancelled.get())

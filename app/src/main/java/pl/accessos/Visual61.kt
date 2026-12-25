@@ -97,6 +97,7 @@ internal object Visual61 {
     // regions removed from the JPEG. Only the local process sees rawStamp.
     fun validThrough(before: Photo60, latest: Photo60): Long? {
         if (before.view != latest.view || !before.intact() || !latest.intact() ||
+            !Pixel63.valid(before) || before.blocked63 != latest.blocked63 ||
             latest.capturedAt - before.capturedAt !in 1L..60_000L ||
             before.rawStamp != latest.rawStamp || !before.jpeg.contentEquals(latest.jpeg)) return null
         return minOf(before.capturedAt + 60_000L, latest.capturedAt + 2_500L)
@@ -105,10 +106,13 @@ internal object Visual61 {
     // Strict check immediately before a gesture. A moving clock can veto a gesture.
     fun plan(before: Photo60, latest: Photo60, fresh: View60, m: Move60,
         area: Box60, blocked: List<Box60>, inner: Box60, now: Long, granted: Boolean): Stroke61? {
-        if (!granted || fresh != latest.view || fresh != before.view || question(fresh, m) == null ||
+        if (!granted || fresh != latest.view || fresh != before.view ||
+            (if(m.op=="drag_slider") Shape63.question(fresh,m) else question(fresh,m)) == null ||
             now !in latest.capturedAt..(validThrough(before, latest) ?: return null)) return null
         val b = m.box ?: return null
-        if (!HandsPolicy60.clear(b, area, blocked, inner)) return null
+        if (!Pixel63.clear(before, b) || !Pixel63.clear(latest, b) ||
+            !HandsPolicy60.clear(b, area, blocked, inner)) return null
+        if(m.op=="drag_slider")return Shape63.stroke(fresh,m)
         val x = (b.left + b.right) / 2
         val y = (b.top + b.bottom) / 2
         val dx = (b.right - b.left) / 3
@@ -126,7 +130,13 @@ internal object Visual61 {
     // Only the planner can check the next observation against the original goal.
     fun effect(before: Photo60, after: Photo60, m: Move60): VisualEffect61 {
         val b = m.box ?: return VisualEffect61.INVALID
-        if ((question(before.view, m) == null && iconQuestion(before.view, m) == null) || !Guard60.safe(after.view) ||
+        // A slider still needs independent evidence of thumb motion. Only compare the crop here.
+        if (m.op != "drag_slider" && question(before.view, m) == null) {
+            val icon = Ground60.match(before.view, b) ?: return VisualEffect61.INVALID
+            if (iconQuestion(before.view, m) == null || !Pixel63.clear(before, icon.box) ||
+                !Pixel63.clear(after, icon.box)) return VisualEffect61.INVALID
+        }
+        if (!Guard60.safe(after.view) ||
             !before.intact() || !after.intact() || after.capturedAt <= before.capturedAt) return VisualEffect61.INVALID
         return when (Ground60.sameCrop(before, after, b)) {
             null -> VisualEffect61.INVALID

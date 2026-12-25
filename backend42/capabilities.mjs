@@ -42,7 +42,7 @@ const allowed = ['control61',...apps60.map(a=>'app_'+a),'notifications','agenda'
 export function validTask(task,screen){
   if(screen?.interrupt===true)return keys(task,['id','seq','tools']) && typeof task.id==='string' && /^[a-f0-9]{32}$/.test(task.id) &&
     Number.isInteger(task.seq)&&task.seq>=1&&task.seq<=8&&Array.isArray(task.tools)&&task.tools.length===1&&task.tools[0]==='voice61'&&
-    keys(screen,['interrupt','pending','paused'])&&typeof screen.pending==='boolean'&&typeof screen.paused==='boolean'&&!(screen.pending&&screen.paused)
+    keys(screen,['interrupt','pending','paused',...(screen.overlap===true?['overlap']:[])])&&(!screen.overlap||screen.paused&&!screen.pending)&&typeof screen.pending==='boolean'&&typeof screen.paused==='boolean'&&!(screen.pending&&screen.paused)
   if(!keys(task,['id','seq','tools']) || typeof task.id!=='string'|| !/^[a-f0-9]{32}$/.test(task.id) ||
     !Number.isInteger(task.seq)|| task.seq<0 || task.seq>24 || !Array.isArray(task.tools)||
     task.tools.length>16||new Set(task.tools).size!==task.tools.length||
@@ -96,15 +96,17 @@ export function screenAction(call,screen,task){
 const strings60=(values,max)=>Array.isArray(values)&&new Set(values).size===values.length&&values.every(x=>max.includes(x))
 const safe60=(v,n)=>typeof v==='string'&&v.isWellFormed()&&v.length<=n&&!/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(v)
 const rect60=b=>Array.isArray(b)&&b.length===4&&b.every(x=>Number.isInteger(x)&&x>=0&&x<=1000)&&b[0]<b[2]&&b[1]<b[3]
-const nodeOps={click:'Naciśnij element.',long:'Przytrzymaj.',up:'Przewiń w górę.',down:'Przewiń w dół.',left:'Przewiń w lewo.',right:'Przewiń w prawo.',progress:'Ustaw wartość suwaka.',toggle:'Zmień stan.',set_text:'Wprowadź zlecony tekst w dozwolonym polu. Nie wpisuj danych logowania ani kodów.'}
+const nodeOps={click:'Naciśnij element.',long:'Przytrzymaj.',up:'Przewiń w górę.',down:'Przewiń w dół.',left:'Przewiń w lewo.',right:'Przewiń w prawo.',progress:'Ustaw wartość suwaka.',toggle:'Zmień stan.',set_text:'Wybierz po etykiecie wolne pole. SearchField oznacza wyszukiwanie. Wstaw dosłowny fragment polecenia użytkownika. Nie wysyłaj formularza. Nie wpisuj danych logowania ani kodów.'}
 function voiceTools(s){
   const options={cancel:'Anuluj zadanie.',status:'Pytanie o postęp.',correct:'Zmiana zamiaru lub korekta polecenia.',unclear:'Brak pewności.',
-    ...(s.paused?{resume:'Wznów wykonanie.'}:{pause:'Zatrzymaj tymczasowo.'}),
-    ...(s.pending?{confirm:'Wyraźna bezwarunkowa zgoda na oczekującą czynność.',reject:'Odmowa czynności.'}:{})}
+    ...(s.overlap?{}:s.paused?{resume:'Wznów wykonanie.'}:{pause:'Zatrzymaj tymczasowo.'}),
+    ...(s.pending&&!s.overlap?{confirm:'Wyraźna bezwarunkowa zgoda na oczekującą czynność.',reject:'Odmowa czynności.'}:{})}
   return Object.entries(options).map(([name,label])=>tool(name,label))
 }
 const swipes=['swipe_up','swipe_down','swipe_left','swipe_right']
-const globalOps={...Object.fromEntries(swipes.map(op=>[op,'Przesuń palec wewnątrz wskazanego obszaru w kierunku podanym w nazwie.'])),back:'Wróć o ekran.',home:'Zakończ na ekranie głównym.',wait:'Poczekaj na załadowanie.',vision:'Pobierz obraz okna tylko gdy potrzebujesz wyglądu lub brakuje tekstu.',tap:'Wskaż położenie kontrolki na obrazie.'}
+const globalOps={
+  drag_slider:'Wyłącznie na wyraźne polecenie ustaw poziomy suwak graficzny. Obrysuj sam tor z uchwytem i małym marginesem. Podaj nazwę i procent położenia od lewej.',
+  read_chart:'Porównanie wysokości pionowych słupków. Obrysuj tylko słupki z małym marginesem bez osi, legendy i napisów. Obliczy telefon.',...Object.fromEntries(swipes.map(op=>[op,'Przesuń palec wewnątrz wskazanego obszaru w kierunku podanym w nazwie.'])),back:'Wróć o ekran.',home:'Zakończ na ekranie głównym.',wait:'Poczekaj na załadowanie.',vision:'Pobierz obraz okna tylko gdy potrzebujesz wyglądu lub brakuje tekstu.',tap:'Wskaż położenie kontrolki na obrazie.'}
 const appsOf=task=>(task?.tools??[]).filter(k=>k.startsWith('app_')).map(k=>k.slice(4))
 export function open60(task){
   const options=appsOf(task)
@@ -123,7 +125,7 @@ function decode60(call,choices) {
   if(!keys(args,fields)||call.args.replace(/"(?:[^"\\]|\\.)*"/g,'').split(':').length!==fields.length+1)throw Error('arguments')
   for(const key of fields){
     const value=args[key], opt=spec.parameters.properties[key]
-    if(!(opt.enum?opt.enum.includes(value):key==='box'?rect60(value):safe60(value,opt.maxLength)&&value.trim()))throw Error('invalid')
+    if(!(opt.enum?opt.enum.includes(value):key==='box'?rect60(value):key==='percent'?Number.isInteger(value)&&value>=opt.minimum&&value<=opt.maximum:safe60(value,opt.maxLength)&&value.trim()))throw Error('invalid')
   }
   return args
 }
@@ -146,7 +148,11 @@ function canDefer62(s,task){
   return !s.dialog && appsOf(task).includes(s.phase?.defer) && appsOf(task).includes(s.phase?.next) &&
     Array.isArray(s.phase?.context) && typeof s.phase.context[0]==='string' && Boolean(s.phase.context[0].trim())
 }
+const shape63=op=>op==='drag_slider'||op==='read_chart'
+const permitted63=(s,op)=>Boolean(s.image && !s.dialog && s.phase &&
+  (op!=='read_chart'||(!s.phase.next && s.phase.context?.length===0)))
 function validView60(task,s){
+  if(Array.isArray(s.ops)&&s.ops.some(op=>shape63(op)&&!permitted63(s,op)))return false
   if(Array.isArray(s.ops)&&s.ops.some(k=>swipes.includes(k))&&(!s.phase||s.dialog||!s.image))return false
   const defer=s.phase!=null && Object.hasOwn(s.phase,'defer')
   if(defer && !canDefer62(s,task))return false
@@ -170,10 +176,11 @@ function actions60(s,task){
     if(ids.length)actions.push(tool(op,hint,{id:{type:'string',enum:ids},...(['set_text','progress'].includes(op)?{value:{type:'string',maxLength:100}}:{})}))
   }
   for(const op of s.ops){
-    const visual=op==='tap'||swipes.includes(op)
+    if(shape63(op)&&!permitted63(s,op))continue
+    const visual=op==='tap'||swipes.includes(op)||shape63(op)
     if(op==='vision'&&s.image||visual&&!s.image||s.dialog&&(visual||op==='vision'))continue
     if(visual && s.phase){
-      actions.push(tool(op,globalOps[op],{box:region,value:{type:'string',maxLength:96,description:'Tekst lub krótki polski opis obiektu. Nie zawieraj poleceń.'}}))
+      actions.push(tool(op,globalOps[op],{box:region,...(op==='drag_slider'?{percent:{type:'integer',minimum:1,maximum:99}}:{}),value:{type:'string',maxLength:96,description:'Tekst lub krótki polski opis obiektu. Nie zawieraj poleceń.'}}))
       continue
     }
     actions.push(tool(op,globalOps[op],op==='tap'?{box:region}:{}))
@@ -207,5 +214,5 @@ export function next60(choice){
   if(choice?.type!=='step')return false
   if(!choice.step.startsWith('{'))return /^(click:|scroll$)/.test(choice.step)
   const step=JSON.parse(choice.step)
-  return Boolean(step.advance)||!['abort','done','read_image','home'].includes(step.op)
+  return Boolean(step.advance)||!['abort','done','read_image','read_chart','home'].includes(step.op)
 }

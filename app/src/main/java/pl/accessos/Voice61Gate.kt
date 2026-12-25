@@ -2,7 +2,8 @@ package pl.accessos
 
 // Identity, not the contents of the transcript, is the one-use capability.
 // Avoid data classes: their default toString would expose the transcription.
-internal class Voice61Turn(val text: String, val pending: String?, val paused: Boolean)
+internal class Voice61Turn(val text: String, val pending: String?, val paused: Boolean,
+    val overlap: Boolean = false)
 
 internal fun emergencyVoice61(text: String): Boolean =
     text.trim().trimEnd('.', '!').equals("stop", ignoreCase = true)
@@ -53,11 +54,21 @@ internal class Voice61Gate {
         return Voice61Turn(text, input.pending, input.paused).also { awaiting = it }
     }
 
+    @Synchronized fun propose(text: String): Voice61Turn? {
+        if (closed || blocked || current != null || awaiting != null) return null
+        blocked = true
+        return Voice61Turn(text, null, paused = true, overlap = true).also { awaiting = it }
+    }
+
     @Synchronized fun resolve(turn: Voice61Turn, action: String): String? {
         if (closed || awaiting !== turn) return null
         awaiting = null
         blocked = false
         if (turn.text.isBlank()) return "unclear"
+        if (turn.overlap) return when (action) {
+            "correct", "cancel", "pause", "status" -> action
+            else -> "unclear"
+        }
         return when (action) {
             "confirm", "reject" -> if (turn.pending != null && !turn.paused) action else "unclear"
             "resume" -> if (turn.paused) action else "unclear"

@@ -3,6 +3,7 @@
 // positive evidence only, no generic tool execution. See assets/licenses/ARTEMIS060-NOTICE.txt.
 // AccessOS 0.6.1 adds checkpoints, pause and alternate attempts. See ARTEMIS061-NOTICE.txt.
 // AccessOS 0.6.2 keeps retry protection across branches and limits context to the live goal.
+// AccessOS 0.6.3 adds task-local navigation hints and binds a resumed plan to a new observation.
 package pl.accessos
 
 /** One bounded task on the control looper. The caller verifies consent and re-reads
@@ -10,6 +11,7 @@ package pl.accessos
 internal class Runtime60(
     private val maxSteps: Int = 18,
     private val maxMs: Long = 150_000,
+    private val learning: Learning63 = Learning63.local,
     private val now: () -> Long
 ) {
     // Fingerprints can veto a retry but can never establish freshness or prove success.
@@ -18,10 +20,21 @@ internal class Runtime60(
     private data class Edge(val op: String, val target: String = "", val box: Box60? = null,
                             val anchor: Anchor? = null)
     private data class Step(val page: Page, val edge: Edge, val action: String)
+    private data class Proposal(val window: Int, val revision: Long, val move: Move60)
+
+    private var proposal: Proposal? = null
+    private var via: Way63? = null
+    private var route = Route63()
+    private var postponedRoute: Route63? = null
+    private var routeHint: String? = null
+    private var offeredGrant: Grant61? = null
 
     private val start = now()
     private var stopped = false
     private var paused = false
+    private var resuming = false
+    private var resumedOffer = false
+    private var checkpointHint: String? = null
     private var replans = 0
     private val attempts = mutableListOf<Step>()
     private val trail = ArrayDeque<String>()
@@ -42,12 +55,22 @@ internal class Runtime60(
         if (clock) it.copy(text = "").hashCode() else it.hashCode()
     })
 
-    fun observe(view: View60): Boolean {
+    fun observe(view: View60, grant: Grant61? = null): Boolean {
         if (!active() || attempts.size >= maxSteps || offered != null) return false
+        if (grant != null && grant.pkg != view.pkg) return false
+        resumedOffer = resuming
+        resuming = false
         val page = view.page()
         visual = requested == view.tree()
         requested = null
         offered = view
+        offeredGrant = grant
+        val first = attempts.indexOfFirst { it.page == page }
+        val step = attempts.size + 1
+        val link = via.takeIf { !resumedOffer && attempts.lastOrNull()?.page?.pkg == view.pkg }
+        route.arrive(if (first < 0) step else first + 1, step, link)
+        proposal = null
+        via = null
         val selected=Navigation61.selected(view)
         liveTab=selected?.let { it.id+" "+it.text.take(48) }
         // One observation before immediately undoing a verified tab change.
@@ -88,7 +111,7 @@ internal class Runtime60(
         if (!active() || offered != view) return false
         val edge = resolve(view, move) ?: return false
         if (edge.op=="click" && edge.target==reverseId) return false
-        if (edge.op == "done" || edge.op == "read_image" || edge.op == "abort") return true
+        if (edge.op in terminal) return true
         // As in the bounded Flash loop, reserve a final turn for the report.
         if (attempts.size + 1 >= maxSteps) return false
         if (edge.op == "vision") return !visual && attempts.lastOrNull()?.edge?.op != "vision"
@@ -122,9 +145,24 @@ internal class Runtime60(
     /** Marks an attempt even when the device did not acknowledge a change. */
     fun sent(view: View60, move: Move60) {
         if (!allows(view, move)) return
-        if (move.op == "done" || move.op == "read_image" || move.op == "abort") return stop()
+        if (move.op in terminal) return stop()
         val edge = resolve(view, move) ?: return
         consume(view, edge, move.op)
+        proposal = Proposal(view.window, view.revision, move.copy(value = ""))
+    }
+
+    /** Receipt for the just-issued proposal. The NEXT observation supplies the destination. */
+    fun accepted(view: View60, move: Move60) {
+        val ticket = proposal ?: return
+        if (!active() || offered != null || ticket.window != view.window || ticket.revision != view.revision) return
+        val step = attempts.lastOrNull() ?: return
+        // A grounded visual tap can reach the actuator as a native click on just that node.
+        val nativeTap = step.action == "tap" && step.edge.op == "click" && move == Move60("click", step.edge.target)
+        if (step.page != view.page() || !nativeTap && ticket.move != move.copy(value = "")) return
+        proposal = null
+        if (move.op == "toggle") return
+        val motion = motions[step.edge.op] ?: return
+        via = Way63(motion, view.items.indexOfFirst { it.id == step.edge.target })
     }
 
     private fun consume(view: View60, edge: Edge, action: String) {
@@ -136,6 +174,10 @@ internal class Runtime60(
         attempts.add(Step(view.page(), edge, action))
         requested = if (edge.op == "vision") view.tree() else null
         offered = null
+        offeredGrant = null
+        routeHint = null
+        resumedOffer = false
+        checkpointHint = null
         offeredAlternative = null
         liveTab = null
         visual = false
@@ -145,7 +187,7 @@ internal class Runtime60(
     private fun resolve(view: View60, move: Move60): Edge? {
         val (op, id, value, box) = move
         val swipe = op in setOf("swipe_left", "swipe_right", "swipe_up", "swipe_down")
-        if (op == "tap" || op == "read_image" || swipe) {
+        if (op == "tap" || op == "read_image" || op == "read_chart" || op == "drag_slider" || swipe) {
             if (!visual || view.dialog || box == null || id.isNotEmpty()) return null
             if (box.left < 0 || box.top < 0 || box.left >= box.right || box.top >= box.bottom ||
                 box.right > view.width || box.bottom > view.height) return null
@@ -184,21 +226,48 @@ internal class Runtime60(
         }
     }
 
-    fun history(): List<String> {
-        val tab=liveTab?:return trail.toList()
-        return trail.toList().takeLast(7)+"Otwarta zakładka $tab. done z tym id czyta zawartość strony. Jeśli konieczny powrót do poprzedniej zakładki, najpierw wait."
+    fun history(includeTab:Boolean=true): List<String> {
+        val lines = trail.toMutableList()
+        checkpointHint?.let { lines += it }
+        routeHint?.let { lines += it }
+        if(includeTab)liveTab?.let { lines += "Otwarta zakładka $it. done z tym id czyta zawartość strony. Jeśli konieczny powrót do poprzedniej zakładki, najpierw wait.".take(160) }
+        return lines.takeLast(8)
     }
     // Narrow the controller's offer only. A visual target is checked again once known.
     fun availableOps(view: View60, ops: Set<String>): Set<String> {
         if (!active() || offered != view) return emptySet()
-        return ops.filterTo(linkedSetOf()) { op ->
+        val available = ops.filterTo(linkedSetOf()) { op ->
             when (op) {
                 "wait", "back", "home", "vision" -> allows(view, Move60(op))
-                "tap", "swipe_up", "swipe_down", "swipe_left", "swipe_right" ->
+                "read_chart" -> visual && !view.dialog
+                "tap", "drag_slider", "swipe_up", "swipe_down", "swipe_left", "swipe_right" ->
                     visual && !view.dialog && attempts.size + 1 < maxSteps
                 else -> true
             }
         }
+        offeredGrant?.let { grant ->
+            val back = "back" in available && grant.allows("back") && reverseId == null
+            routeHint = route.hint(choices(view, grant), back, learning)
+        }
+        return available
+    }
+
+    // Generate hints only from this offer. The packet and the controller check it again.
+    private fun choices(view: View60, grant: Grant61): Map<Way63, String> {
+        if (grant.mode == Access61.READ || view.dialog) return emptyMap()
+        val visible = Disclosure62.exposed(view).mapTo(mutableSetOf()) { it.id }
+        val result = linkedMapOf<Way63, String>()
+        available(view).items.forEachIndexed { index, item ->
+            if (item.id !in visible || !nodeId.matches(item.id)) return@forEachIndexed
+            val original = view.items[index]
+            for (op in item.ops) {
+                if (op !in nodeMotions || !grant.allows(op) ||
+                    Guard60.classify(original, op, grant, view) == Decision60.DENY ||
+                    op == "click" && !Guard60.distinct(view, original)) continue
+                result[Way63(motions.getValue(op), index)] = "$op ${item.id}"
+            }
+        }
+        return result
     }
 
     fun available(view: View60): View60 {
@@ -228,6 +297,8 @@ internal class Runtime60(
         replans++
         consume(view, Edge("defer"), "defer")
         independent = true
+        postponedRoute = route
+        route = Route63()
         trail.clear()
         return true
     }
@@ -238,6 +309,8 @@ internal class Runtime60(
         if (attempts.size + 1 >= maxSteps || !allows(view, move)) return false
         val action = if (independent) "${move.op}, wróć do odłożonego celu inną drogą" else move.op
         consume(view, Edge(move.op), action)
+        route = postponedRoute ?: Route63()
+        postponedRoute = null
         independent = false
         trail.clear()
         return true
@@ -258,10 +331,13 @@ internal class Runtime60(
     fun pause(unissued:Boolean=false): Boolean {
         if (!active()) return false
         paused = true
-        if(unissued && offered==null && attempts.isNotEmpty()){
+        if (unissued && proposal != null && offered == null && attempts.isNotEmpty()) {
             val last=attempts.removeAt(attempts.lastIndex)
             attempts.add(Step(last.page,Edge("pause"),"pause"))
+            transition = null
         }
+        proposal = null
+        via = null
         offered?.let { consume(it, Edge("pause"), "pause") }
         requested = null
         visual = false
@@ -276,11 +352,29 @@ internal class Runtime60(
     fun resume(): Boolean {
         if (!paused || !withinDeadline() || attempts.size >= maxSteps) return false
         paused = false
+        resuming = true
+        return true
+    }
+
+    fun bindResume(pkg: String, point: Resume63): Boolean {
+        val view = offered ?: return false
+        if (!active() || !resumedOffer || view.pkg != pkg || !Guard60.safe(view)) return false
+        checkpointHint = point.hint()
+        resumedOffer = false
         return true
     }
 
     fun stop() {
         stopped = true
+        offeredGrant = null
+        proposal = null
+        via = null
+        routeHint = null
+        route = Route63()
+        postponedRoute = null
+        checkpointHint = null
+        resumedOffer = false
+        resuming = false
         offered = null
         offeredAlternative = null
         independent = false
@@ -291,5 +385,12 @@ internal class Runtime60(
         transition=null
         reverseId=null
         trail.clear()
+    }
+
+    private companion object {
+        val terminal = setOf("done", "read_image", "read_chart", "abort")
+        val motions = Motion63.entries.associateBy { it.name.lowercase() }
+        val nodeMotions = setOf("click", "up", "down", "left", "right")
+        val nodeId = Regex("""n\d{2,3}""")
     }
 }

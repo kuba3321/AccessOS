@@ -11,7 +11,7 @@ internal enum class Access61 {
     READ, NAV, VISUAL;
     fun allows(op:String)=when(op){
         "done","wait","abort"->true
-        "vision","tap","read_image","swipe_up","swipe_down","swipe_left","swipe_right"->this==VISUAL
+        "vision","tap","drag_slider","read_chart","read_image","swipe_up","swipe_down","swipe_left","swipe_right"->this==VISUAL
         "up","down","left","right","click","back","toggle","set_text","progress","long"->this!=READ
         else->false
     }
@@ -44,7 +44,7 @@ internal data class Grant61(val pkg:String,val signer:String,val version:Long,va
             val pinned=pkg in Apps60.packages.values
             val label=pm.getApplicationLabel(info).toString().trim()
             val permissions=data.requestedPermissions.orEmpty().toSet()
-            val network=!pinned && PublicAccess62.INTERNET in permissions
+            val network= PublicAccess62.INTERNET in permissions
             if(!info.enabled || (pinned && info.flags and ApplicationInfo.FLAG_SYSTEM==0) ||
                 !PublicAccess62.validMode(mode,network,autoTabs) || (pinned && autoTabs))return null
             if(network){
@@ -71,7 +71,12 @@ internal object Registry61 {
     }
     fun voice(c:Context,on:Boolean){
         NavService.current?.run60?.stop()
-        if(enabled(c))prefs(c).edit().putBoolean("voice",on).apply()
+        if(enabled(c))prefs(c).edit().putBoolean("voice",on).apply{if(!on)remove("overlap63")}.apply()
+    }
+    fun overlap(c:Context)=microphone(c)&&prefs(c).getBoolean("overlap63",false)
+    fun overlap(c:Context,on:Boolean){
+        NavService.current?.run60?.stop()
+        prefs(c).edit().putBoolean("overlap63",on && microphone(c)).apply()
     }
     @Suppress("DEPRECATION")
     fun candidates(c:Context):List<Grant61>{
