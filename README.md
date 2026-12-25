@@ -1,5 +1,7 @@
 # AccessOS
 
+**0.6.0 · Android i obraz okna** · [Próby, odsłuch i ograniczenia](dowody/0.6.0/README.md) · [Test i wycofanie](docs/Uruchomienie060.md) · [ARTEMIS](docs/Artemis060.md) · [ADR 0020](docs/adr/0020-sterowanie-obraz.md). W odizolowanym pilocie Mila znalazła stoper, odczytała nagłówek Muzyki i opisała wygląd ekranu. Wyłącznie dla testów deweloperskich, bez prywatnych danych i odbioru na Samsungu.
+
 **0.5.0 · Autonomous Foundation** · [Odbiór, głos i ograniczenia](dowody/0.5.0/README.md) · [Instalacja i wycofanie](docs/Uruchomienie050.md) · [Decyzja o ARTEMIS](docs/adr/0019-autonomia.md) · [Gmail](docs/Gmail050.md). W prywatnym pilocie Mila wybiera elementy ekranu podpisanej Pracowni, a telefon wykonuje i sprawdza działania. Osobny moduł poczty działa tylko do odczytu na koncie testowym. Odbiór dotyczy emulatorów. Wpisy poniżej są historyczne.
 
 **0.4.8 · Moje sprawy** · [Odbiór](dowody/0.4.8/README.md) · [Decyzje](docs/adr/0018-sprawy.md) · [Poczta](docs/Gmail048.md) · [Kalendarz i powiadomienia](docs/Day048.md) · [Głos](docs/Voice048.md). Zgoda na sprawy w rozmowie jest osobna. Tylko fikcyjne dane na odizolowanym AVD 5576. Wyjątek na 5582 dotyczy wyłącznie autoryzacji przez właściciela i odczytu testowego Gmaila za jego zgodą. Bez zrzutów, treści w logach, modelu i syntezie zdalnej. Nie zmieniaj limitów. Kolejne sekcje dokumentują poprzednie wersje.

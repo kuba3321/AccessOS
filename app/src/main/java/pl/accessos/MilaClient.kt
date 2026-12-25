@@ -89,6 +89,7 @@ internal object MilaWire {
             "plan" -> "steps"
             "daily" -> "task"
             "step" -> "step"
+            "navigate" -> "app"
             "control" -> null
             "voice" -> "id"
             "resume","done","end","refuse" -> null
@@ -189,6 +190,7 @@ internal class MilaClient(private var profile: MilaProfile?,
                     doOutput=true
                     setRequestProperty("Content-Type","application/json")
                     val data=body.toString().toByteArray()
+                    if(path=="/v2/turn" && data.size>65536)setRequestProperty("X-Mila-Vision","1")
                     setFixedLengthStreamingMode(data.size)
                     check(!cancelled.get())
                     outputStream.use {
@@ -246,6 +248,7 @@ internal class MilaClient(private var profile: MilaProfile?,
                     // A broken stream must not start a voice, even for an apparently valid sentence.
                     require(pending.size < 5)
                     require(it.type != "daily" || daily)
+                    require(it.type!="navigate" || task?.offered?.contains("app_"+it.value)==true)
                     require(it.type != "control" || task?.offered?.contains("android_control")==true)
                     require(it.type != "resume" || canResume)
                     pending += it
@@ -263,6 +266,18 @@ internal class MilaClient(private var profile: MilaProfile?,
 
     private fun taskJson(task:Task50,seq:Int)=JSONObject().put("id",task.id).put("seq",seq)
         .put("tools",JSONArray(if(seq==0)task.offered else listOf("android_control")))
+
+    fun next60(body:JSONObject):String = request("/v2/turn",body,"application/x-ndjson"){ input->
+        var proposal:String?=null
+        MilaWire.stream(input) { f->
+            if(f.type!="done"){
+                require(f.type=="step" && proposal==null)
+                proposal=f.value
+            }
+        }
+        check(!cancelled.get())
+        checkNotNull(proposal)
+    }
 
     fun screen(task:Task50,view:NavFrame):String {
         require(NavPolicy.valid(view) && view.opened && task.seq in 1..8)

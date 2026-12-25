@@ -711,3 +711,21 @@ test('control instruction cannot escape when accounting cannot commit',async t=>
   const {post}=await local(t,tool('android_control','{}')+finish,{book})
   assert.equal((await post(first50)).status,503)
 })
+
+const mobile60={...first50,task:{...task50,tools:['app_clock']}}
+const view60={...mobile60,task:{...mobile60.task,seq:1},screen:{app:'clock',dialog:false,image:'',trail:[],ops:['vision','back','wait'],nodes:[
+  {id:'n01',text:'Dodatki',role:'Button',state:'',box:[20,20,150,60],ops:['click']}]}}
+test('device grant, selectable nodes and fresh observation only',async t=>{
+  const cases=[['use_android',{app:'clock'}],['click',{id:'n01'}],['done',{id:'n09'}],['tap',{box:[2,3,200,40]}],['read_image',{answer:'Widzę dwie linie.',box:[20,20,100,50]}]]
+  const {post,calls}=await local(t,()=>{let [n,a]=cases[calls.length-1];return tool(n,JSON.stringify(a))+finish})
+  assert.deepEqual((await frames(await post(mobile60)))[0],{type:'navigate',app:'clock'})
+  assert.deepEqual(JSON.parse((await frames(await post(view60)))[0].step),{op:'click',id:'n01'})
+  for(let i=0;i<2;i++)assert.equal((await post(view60)).status,502)
+  assert.equal((await post({...view60,screen:{...view60.screen,app:'music'}})).status,400)
+  const image='/9j/AAAA/9k='
+  const visual=await post({...view60,screen:{...view60.screen,image}})
+  assert.deepEqual(JSON.parse((await frames(visual))[0].step),{op:'read_image',text:'Widzę dwie linie.',box:[20,20,100,50]})
+  const read=JSON.parse(calls.at(-1).opts.body).tools.find(t=>t.function.name==='read_image')
+  assert.deepEqual(read.function.parameters.required,['answer','box'])
+  assert.equal(JSON.parse(calls.at(-1).opts.body).messages.at(-1).content.at(-1).type,'image_url')
+})

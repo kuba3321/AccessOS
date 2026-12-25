@@ -87,6 +87,7 @@ internal class MilaConversation(
     private var ending = false
     private var closed = false
     private var task50:Task50?=null
+    private var launch60:Control60?=null
     private var launch50:Control50?=null
     private val navigationCue=ControlHandoff50()
     private var announced=false
@@ -271,6 +272,10 @@ internal class MilaConversation(
                         pendingVoice = command.value
                         queue.addLast("Teraz mówi " + MilaVoices.name(command.value) + ".")
                     }
+                    "navigate" -> {
+                        navigationCue.offer(waiting && started && playing) { start60(id,command.value) }
+                        return
+                    }
                     "control" -> {
                         navigationCue.offer(waiting && started && playing) { startControl(id) }
                         return
@@ -303,6 +308,24 @@ internal class MilaConversation(
         }
     }
 
+    private fun start60(id:Long,app:String){
+        if(closed || ending || !session.current(id))return
+        val goal=task50
+        val service=NavService.current
+        if(context !is MilaFrontActivity || goal==null || service==null || profile==null ||
+            service.run50!=null || service.run60!=null ||
+            "app_"+app !in goal.offered || "app_"+app !in Apps60.grants(context))
+            return fail("Nie mogę otworzyć aplikacji. Sprawdź dostęp w integracjach.")
+        ending=true
+        teardown()
+        val run=Control60(service,goal,profile,app){
+            launch60=null
+            dismiss()
+        }
+        launch60=run
+        run.start(announced)
+    }
+
     private fun startControl(id:Long) {
         if(closed || ending || !session.current(id))return
         val goal=task50
@@ -310,7 +333,7 @@ internal class MilaConversation(
         val service=NavService.current
         val pilot=profile
         if(goal==null || host==null || service==null || pilot==null ||
-            "android_control" !in goal.offered || "android_control" !in IntegrationHub50.offered(host))
+            service.run60!=null || "android_control" !in goal.offered || "android_control" !in IntegrationHub50.offered(host))
             return fail("Nie mogę teraz sterować Pracownią. Sprawdź dostęp w integracjach.")
         ending=true
         teardown()
@@ -610,6 +633,8 @@ internal class MilaConversation(
     fun close() {
         if (closed) return
         closed = true
+        launch60?.stop()
+        launch60=null
         launch50?.stop()
         launch50=null
         teardown()

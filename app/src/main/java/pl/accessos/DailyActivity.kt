@@ -214,6 +214,7 @@ class DailyActivity : Activity() {
         val summary=listOf(state.controlState,daily,state.noticeState,state.calendarState,state.mailState)
             .joinToString(" ")
         option("Przeczytaj stan integracji"){ integrations() }
+        if(Apps60.supported)option("Sterowanie aplikacjami i obraz"){visionSettings()}
         section("Sterowanie Pracownią",state.controlState)
         option("Ustaw sterowanie w rozmowie",true){ controlSettings() }
         section("Moje sprawy",daily)
@@ -240,6 +241,25 @@ class DailyActivity : Activity() {
         }
         option("Wróć do spraw"){ home() }
         if(feedback==null) readInfo(summary) else message(feedback)
+    }
+
+    private fun visionSettings(){
+        page("Sterowanie aplikacjami i obraz")
+        if(!dailyUnlocked())return finish()
+        val info="Wyłącznie na urządzeniu testowym bez kont i prywatnych danych. Mila może otwierać systemowy Zegar, Kalendarz i Muzykę, czytać ich ekran i wykonywać gesty. "+
+            "Treść, nazwy aplikacji i na żądanie obraz ich okna otrzyma Qwen przez serwer w Warszawie i punkt w Singapurze. "+
+            "Przetwarzanie może odbywać się także w innych krajach. Zakres obowiązuje do wyłączenia. Po otwarciu aplikacji mikrofon zgaśnie. Przerwij dolnym paskiem STOP."
+        label(info)
+        val enabled=Apps60.consented(this)
+        val btn=button(if(enabled)"Wyłącz dostęp do aplikacji" else "Zgadzam się na aplikacje i obraz",true){
+            Apps60.set(this,!enabled)
+            integrations(if(enabled)"Wyłączyłam dostęp." else "Włączono zgodę. Sprawdź usługę dostępności Mili.")
+        }
+        btn.isEnabled=enabled
+        row(btn)
+        option("Ustawienia dostępności"){LiveSetup.accessibility(this)}
+        option("Wróć do integracji"){integrations()}
+        readInfo(if(enabled)"Dostęp włączony. Możesz go wyłączyć." else info){btn.isEnabled=true}
     }
 
     private fun controlSettings() {

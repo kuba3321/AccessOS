@@ -59,6 +59,10 @@ internal class ControlPanel50(
         }
     }
 
+    fun confirmation(accept:(()->Unit)?) {
+        (surface as? ControlStrip50)?.confirmation(accept)
+    }
+
     fun close() = lifetime.close()
 }
 
@@ -160,6 +164,22 @@ private class ControlStrip50(private val service: AccessibilityService) : Contro
             flags = flags or LayoutParams.FLAG_ALT_FOCUSABLE_IM
             softInputMode = LayoutParams.SOFT_INPUT_ADJUST_RESIZE
         }
+    }
+
+    fun confirmation(accept:(()->Unit)?){
+        if(strip==null)return
+        status.text=if(accept!=null)"Potwierdź" else "Sprawdzam"
+        status.contentDescription=status.text
+        val left=status.parent as LinearLayout
+        left.minimumHeight=service.ice(58)
+        left.importantForAccessibility=if(accept==null)View.IMPORTANT_FOR_ACCESSIBILITY_NO else View.IMPORTANT_FOR_ACCESSIBILITY_YES
+        left.contentDescription=if(accept==null)null else "Potwierdź zapowiedziane działanie"
+        status.importantForAccessibility=if(accept==null)View.IMPORTANT_FOR_ACCESSIBILITY_YES else View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        left.setOnClickListener(if(accept==null)null else View.OnClickListener{
+            if(ready){confirmation(null);accept()}
+        })
+        left.isClickable=accept!=null
+        left.isFocusable=accept!=null
     }
 
     override fun describe(label: String) {

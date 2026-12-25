@@ -1,4 +1,4 @@
-import {catalog,launch,tool,screenPayload,screenAction} from './capabilities.mjs'
+import {open60,launch60,catalog,launch,tool,screenPayload,screenAction} from './capabilities.mjs'
 import { compute } from './compute.mjs'
 import { claimsActionOrTime, fields, model, qwenChunks } from './qwen.mjs'
 
@@ -114,12 +114,12 @@ function payload(input) {
     model, stream: true, stream_options: { include_usage: true }, enable_thinking: false,
     max_completion_tokens: 384, temperature: 0.2, parallel_tool_calls: false, tool_choice: 'auto',
     messages: [
-      { role: 'system', content: rules + (control?' Do odczytu danych w Pracowni wybierz android_control. Nie myl Pracowni z rzeczywistym stanem urządzenia.':'') + (offered.length ? ' Do spraw osobistych używaj tylko dostępnych narzędzi. Telefon odczyta wynik prywatnie. Bez zgadywania zawartości ani twierdzeń o zapisie. Nigdy nie wysyłaj wiadomości.' : '') },
+      { role: 'system', content: rules + (open60(task).length?' Jeżeli użytkownik prosi o sprawdzenie czegoś w dostępnej aplikacji lub na jej ekranie, wybierz use_android. Nie zastępuj tego poradą ani odpowiedzią z pamięci.':'') + (control?' Do odczytu danych w Pracowni wybierz android_control. Nie myl Pracowni z rzeczywistym stanem urządzenia.':'') + (offered.length ? ' Do spraw osobistych używaj tylko dostępnych narzędzi. Telefon odczyta wynik prywatnie. Bez zgadywania zawartości ani twierdzeń o zapisie. Nigdy nie wysyłaj wiadomości.' : '') },
       ...history.flatMap(exchange),
       { role: 'user', content: text }
     ],
     tools: catalog([
-      ...offered, ...(control?[launch]:[]),
+      ...offered, ...open60(task), ...(control?[launch]:[]),
       tool('calculate', 'Oblicz działanie. Wpisz tylko liczby dziesiętne, nawiasy i znaki + - * /. Reszta za zakupy to wpłata minus suma cen. PLN dla kwot w złotych, number dla pozostałych.', {
         expression: {type:'string',maxLength:96}, unit: {type:'string',enum:['PLN','number']}
       }),
@@ -287,7 +287,9 @@ export async function* qwenPlan(options) {
   let event, advice
   try {
     if(input.screen) {
-      event=screenAction(call,input.screen)
+      event=screenAction(call,input.screen,input.task)
+    } else if (call?.name==='use_android'){
+      event=launch60(call,input.task)
     } else if (call?.name==='android_control'){
       requireValid(input.task?.tools.includes('android_control') && /^\s*\{\s*\}\s*$/.test(call.args))
       event={type:'control'}

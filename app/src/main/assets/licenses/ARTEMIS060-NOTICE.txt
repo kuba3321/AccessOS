@@ -1,0 +1,25 @@
+Google ARTEMIS · Copyright 2026 Google LLC
+Apache License 2.0. See the accompanying ARTEMIS-Apache-2.0.txt.
+https://github.com/google/artemis/tree/351ca8422f7b5b54e80a9c1ce03a222e02415b6b/artemis
+
+Modified by AccessOS for Runtime60.kt. Partial Kotlin adaptations from
+agents/operator/operator.py and agents/operator/prompts.py (target provenance
+and screen recurrence), utils/element_hit_test.py (smallest containing target),
+agents/checker/checker.py (bounded history and missing evidence handling)
+and agents/flash/runner.py (reserve the final decision for reporting).
+Changes include one operation per fresh decision, checked local node identities,
+exclusive right/bottom edges, tree fingerprints instead of historical images,
+attempt-based retry suppression and transient content-free summaries.
+No Python runtime, host tools, helper APK, or third_party/mobile_use code included.
+
+Vision60Ground.kt adapts overlap-based deduplication and hit tests from
+agents/explorer/screen_index.py to Android rectangles. Changes preserve
+all Android nodes, keep OCR read-only and refuse ambiguous action targets.
+
+Contract60.kt and Hands60.kt adapt the protocol boundary, capability checks
+and explicit device outcomes from mcp/actuators/base.py and mcp/action_types.py.
+Modifications: no command sequences, no arbitrary coordinate/action endpoints,
+fresh node checks and a separate subsequent observation for actual effects.
+Runtime60.kt also adapts the live-only UI index rule of ScrubEdgeCompressor
+(agents/flash/context_compressor.py). Old frames keep a frozen summary of the
+transition, not the target index, the XML or the image.

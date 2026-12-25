@@ -111,7 +111,7 @@ export function ledger(store, caps, clock=Date.now) {
       }
       return true
     }),
-    reserve:(device,route,chars,task=null,hold=0)=>update((s,now)=>{
+    reserve:(device,route,chars,task=null,hold=0,screen,goal)=>update((s,now)=>{
       const who=identity(s,device,now)
       if(!who)return
       const day=calendar.format(now), month=day.slice(0,7)
@@ -126,10 +126,21 @@ export function ledger(store, caps, clock=Date.now) {
         for(const [key,item] of Object.entries(work))if(item.until<=now)delete work[key]
         taskKey=digest(device+':'+task.id)
         let item=work[taskKey]
+        const grants=task.tools?.filter(t=>t.startsWith('app_'))??[]
+        if(grants.length&&who!=='development')return
         if(!task.seq){
           if(item||Object.keys(work).length>=50)return
           item=work[taskKey]={seq:0,until:now+150000,nano:0}
-        }else if(!item||!item.ready||task.seq!==item.seq+1)return
+          if(grants.length)item.scope=digest(JSON.stringify([taskKey,grants,goal]))
+        }else {
+          if(!item||!item.ready||task.seq!==item.seq+1)return
+          if(item.next || grants.length || screen?.app){
+            if(!item.next||!screen?.app||!grants.includes('app_'+screen.app)||
+              digest(JSON.stringify([taskKey,grants,goal]))!==item.scope||
+              digest(taskKey+':'+screen.app+':'+Boolean(screen.image))!==item.next)return
+            delete item.next
+          }
+        }
         if(item.nano+hold>(caps.taskNano??40000000))return
         item.nano+=hold
         item.seq=task.seq
@@ -160,7 +171,7 @@ export function ledger(store, caps, clock=Date.now) {
       return {day,month,who,route,hold,taskKey,seq:task?.seq}
     }),
     // Reservations are never refunded on timeout or restart. Accounting failure leaves "missing" visible.
-    finish:(ticket,info)=>{
+    finish:(ticket,info,binding)=>{
       if(ticket.closed)return false
       ticket.closed=true
       return update(s=>{
@@ -170,6 +181,7 @@ export function ledger(store, caps, clock=Date.now) {
       if(task && task.seq===ticket.seq){
         task.nano=task.nano-ticket.hold+Math.round(info.usd*1e9)
         task.ready=info.continueControl===true
+          if(task.ready && binding?.app)task.next=digest(ticket.taskKey+':'+binding.app+':'+Boolean(binding.photo))
       }
       for(const k of ['day','month']) {
         const totals=s[k]

@@ -1,4 +1,4 @@
-import { validTask } from './capabilities.mjs'
+import { validTask, next60 } from './capabilities.mjs'
 import { providers,choose } from './providers.mjs'
 import { attachAsr } from './asr.mjs'
 import { ledger, storage } from './ledger.mjs'
@@ -79,7 +79,7 @@ async function parseBody(req) {
   let length = 0
   for await (const chunk of req.iterator({ destroyOnReturn: false })) {
     length += chunk.length
-    if (length > 65536) throw new InvalidInput(413)
+    if (length > (req.headers['x-mila-vision']==='1' ? 410000 : 65536)) throw new InvalidInput(413)
     chunks.push(chunk)
   }
   try {
@@ -260,11 +260,12 @@ export function makeServer({ hash, apiKey, pair, book, scribeKey, maxTurns, maxS
       acquired = true
       const provider=isTurn?choose(pair,input):null
       if(book){
-        ticket=await book.reserve(device,budget,input.text.length,input.task,provider?.reserve??0)
+        ticket=await book.reserve(device,budget,input.text.length,input.task,provider?.reserve??0,input.screen,input.text)
         if(!ticket){outcome='limit';return fail(429)}
         signal.throwIfAborted()
       }
       const pending=[]
+      let binding
       upstream=performance.now()
       if (isTurn) {
         input.voices = input.voices.filter(v => available.includes(v))
@@ -277,7 +278,12 @@ export function makeServer({ hash, apiKey, pair, book, scribeKey, maxTurns, maxS
           },
           onUsage: ({ usd, input, output, qwenFirstMs, qwenUsageMs }) => Object.assign(info, { usd, input, output, qwenFirstMs, qwenUsageMs })
         }, input.task&&book?async chunk=>pending.push(chunk):send)
-        if(input.task)info.continueControl=choice?.type==='control'||(choice?.type==='step'&&/^(click:|scroll$)/.test(choice.step))
+        if(input.task)info.continueControl=next60(choice)
+        if(choice?.type==='navigate')binding={app:choice.app}
+        if(input.screen?.app && info.continueControl){
+          const step=JSON.parse(choice.step)
+          binding={app:step.op==='open'?step.app:input.screen.app,photo:step.op==='vision'}
+        }
       } else {
         info.requestedChars = input.text.length
         await sendSpeech(speech, { ...input, signal,
@@ -286,7 +292,7 @@ export function makeServer({ hash, apiKey, pair, book, scribeKey, maxTurns, maxS
       }
       signal.throwIfAborted()
       if(ticket){
-        info.accounted=await book.finish(ticket,info).catch(()=>false)
+        info.accounted=await book.finish(ticket,info,binding).catch(()=>false)
         ticket=null
         signal.throwIfAborted()
       }

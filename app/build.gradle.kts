@@ -20,8 +20,8 @@ android {
         applicationId = "pl.accessos"
         minSdk = 28
         targetSdk = 36
-        versionCode = 22
-        versionName = "0.5.0"
+        versionCode = 23
+        versionName = "0.6.0"
         buildConfigField("String", "MILA_ORIGIN", "\"$origin\"")
         manifestPlaceholders["appLabel"] = "AccessOS"
         manifestPlaceholders["liveLabel"] = "Mila Live"
@@ -58,6 +58,7 @@ android {
             matchingFallbacks += "release"
         }
     }
+    sourceSets["pilot"].res.srcDir("src/release/res")
     sourceSets["pilot"].manifest.srcFile("src/release/AndroidManifest.xml")
     sourceSets["pilot"].kotlin.directories.add(file("src/release/java").path)
     sourceSets["mobileQa"].kotlin.directories.add(file("src/release/java").path)

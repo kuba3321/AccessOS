@@ -87,7 +87,7 @@ internal object IntegrationHub50 {
         c.getSharedPreferences(STORE, Context.MODE_PRIVATE).edit { putBoolean(CONTROL, enabled) }
     }
 
-    fun offered(c: Context): List<String> = status(c).offered
+    fun offered(c: Context): List<String> = status(c).offered + Apps60.grants(c)
 
     fun status(c: Context): IntegrationStatus50 {
         if (!available { c.dailyUnlocked() }) return IntegrationStatus50()

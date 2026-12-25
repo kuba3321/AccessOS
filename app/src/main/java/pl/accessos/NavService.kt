@@ -14,8 +14,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import java.lang.ref.WeakReference
 
-// Only the same-signed, read-only practice app. Never use global actions, gestures, coordinates,
-// accessibility event contents or screenshots. Node handles live for a single call.
+// NavSurface 0.5 remains fixture-only. A short-lived 0.6 grant has a separate surface.
 internal class NavService : AccessibilityService(), NavSurface {
     companion object {
         @Volatile private var connected = WeakReference<NavService>(null)
@@ -24,6 +23,16 @@ internal class NavService : AccessibilityService(), NavSurface {
     }
 
     private var revision = 0L
+    var revision60=0L
+        private set
+    var run60:Control60?=null
+    fun scope60(pkg:String?){
+        require(pkg==null || pkg in Apps60.packages.values)
+        val info=serviceInfo
+        info.packageNames=arrayOf(pkg?:NAV_PACKAGE)
+        serviceInfo=info
+        ++revision60
+    }
     var run50:Control50?=null
     private val lab get()=packageName==NAV_ASSISTANT && applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE!=0
     fun signed50()=runCatching {
@@ -48,10 +57,15 @@ internal class NavService : AccessibilityService(), NavSurface {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (run60!=null && event!=null && event.packageName?.toString() in Apps60.packages.values &&
+            Guard60.boundary(event.eventType,event.contentChangeTypes)) {
+            ++revision60
+            run60?.settling?.event(event.eventType,event.contentChangeTypes,android.os.SystemClock.elapsedRealtime())
+        }
         if ((lab || run50!=null) && event?.packageName?.toString() == NAV_PACKAGE) ++revision
     }
 
-    override fun onInterrupt() { ++revision; run50?.stop() }
+    override fun onInterrupt() { ++revision; run60?.stop(); run50?.stop() }
 
     override fun onUnbind(intent: Intent?): Boolean {
         disconnect()
@@ -64,6 +78,7 @@ internal class NavService : AccessibilityService(), NavSurface {
     }
 
     private fun disconnect() {
+        run60?.stop()
         run50?.stop()
         ++revision
         if (current === this) connected = WeakReference(null)

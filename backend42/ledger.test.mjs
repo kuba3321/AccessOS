@@ -119,3 +119,20 @@ test('voice ceiling combines speech and ASR regardless of the larger technical p
  assert.ok(await a.reserve('owner','speech',1))
  assert.equal(await a.reserveAudio('owner',1),false)
 })
+
+test('mobile binds the first grants, app, photo request and goal across calls',async()=>{
+ const store=memory(), a=ledger(store,{...caps,dayTurns:40,monthTurns:50,taskSteps:18},()=>now)
+ const probe=await a.exchange(await a.invite(true)),device=await a.authorize(probe)
+ const task={id:'a'.repeat(32),tools:['app_clock'],seq:0}
+ const request=(seq,app,image='',tools=task.tools,goal='one')=>a.reserve(device,'turn',1,{...task,seq,tools},10,app?{app,image}:undefined,goal)
+ const finish=(t,app,photo=false)=>a.finish(t,{usd:.0001,input:30,output:12,continueControl:true}, {app,photo})
+ const start=await request(0)
+ await finish(start,'clock')
+ assert.equal(await request(1,'clock','extra'),false)
+ assert.equal(await request(1,'clock','',['app_clock','app_music']),false)
+ assert.equal(await request(1,'music'),false)
+ assert.equal(await request(1,'clock','',task.tools,'two'),false)
+ await finish(await request(1,'clock'),'clock',true)
+ assert.equal(await request(2,'clock'),false)
+ assert.ok(await request(2,'clock','jpeg'))
+})
