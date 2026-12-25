@@ -7,7 +7,7 @@ import android.os.*
 import android.util.Log
 import kotlin.concurrent.thread
 
-private val logOps60=setOf("done","click","long","toggle","set_text","progress","up","down","left","right","back","home","wait","open","abort","tap","read_image","vision")
+private val logOps60=setOf("done","click","long","toggle","set_text","progress","up","down","left","right","back","home","wait","open","abort","tap","read_image","vision","defer")
 
 /** One user-initiated run. All decisions and service actions serialize on the main looper. */
 @TargetApi(34)
@@ -18,7 +18,8 @@ internal class Control60(
     private val main=Handler(Looper.getMainLooper())
     private val voice=(service.application as AccessApp).liveVoice
     private val panel=ControlPanel50(service,::stop)
-    private val driver=Hands60(service,{running&&!ending&&!frozen()}){service.revision60}
+    private var frameDeadline=Long.MAX_VALUE
+    private val driver=Hands60(service,{active()&&!ending&&!frozen()&&SystemClock.uptimeMillis()<=frameDeadline}){service.revision60}
     private val observer:Observation60=driver
     private val actuator:Actuator60=driver
     private val vision=Vision60(service)
@@ -49,12 +50,13 @@ internal class Control60(
     private val grant get()=scope.grants.getValue(app)
     private val planner get()=scope.planner
     private var paused=false
+    private var commandSpeaking=false
     private var generation=0
     private var nextNeedsPhoto=false
     private var priorTerminal=false
-    private fun pauseTask():Boolean{
+    private fun pauseTask(unissued:Boolean=false):Boolean{
         if(paused)return true
-        if(!runtime.pause(unissued=pending!=null)||planner?.pause()==false)return false
+        if(!runtime.pause(unissued=unissued||awaitingConsent)||planner?.pause()==false)return false
         ++generation
         paused=true
         deferred=null
@@ -80,10 +82,12 @@ internal class Control60(
         vision.capture(v,{generation==epoch&&exact(v)&&!frozen()}){pic->
             if(epoch!=generation||!active()||ending){pic?.jpeg?.fill(0);return@capture}
             if(pic==null)return@capture fail()
+            held=pic
             gate{decide(v,pic)}
         }
     }
     private var deferred:(()->Unit)?=null
+    private var awaitingConsent=false
     private var pending:String?=null
     private var accept:(()->Unit)?=null
     private var repeatQuestion:(()->Unit)?=null
@@ -97,7 +101,7 @@ internal class Control60(
         freeze={panel.confirmation(null);panel.stage("listen")},heard=::heard,stop=::stop,
         failure={msg->if(!ending)fail(msg)}
     ) else null
-    private fun frozen()=paused || commands?.blocked==true
+    private fun frozen()=paused || commandSpeaking || commands?.blocked==true
     // Exactly one continuation. No unverified execution while the user is speaking.
     private fun gate(action:()->Unit){
         if(!active()||ending)return
@@ -122,12 +126,14 @@ internal class Control60(
     }
     private fun invalidateQuestion(){
         panel.confirmation(null)
+        awaitingConsent=false
         pending=null
         accept=null
         repeatQuestion=null
     }
     private fun heard(turn:Voice61Turn){
         if(!active()||ending)return
+        if(Guard60.privateText(turn.text))return fail("Przerwałam działanie, żeby chronić dane logowania.")
         if(turn.text.isEmpty())return command(turn,"unclear")
         val client=MilaClient(profile)
         commandCall=client
@@ -159,7 +165,7 @@ internal class Control60(
                 "resume"->if(!resumeTask())return@resolve fail()
                 "correct"->{
                     // A correction never repeats an earlier gesture or authorizes a new app.
-                    if(planner!=null||issued||turn.text.length>135||!pauseTask())
+                    if(issued||!scope.correct(turn.text)||!pauseTask())
                         return@resolve fail("Zatrzymałam poprzedni plan. Podaj nowy cel po powrocie do Mili.")
                     correction=turn.text
                     if(!resumeTask())return@resolve fail()
@@ -174,13 +180,30 @@ internal class Control60(
                 else->"Nie zrozumiałam. Wstrzymuję działanie.".also{paused=true}
             }
             if(!commands.mute())return@resolve stop()
-            val oldPaused=paused
-            paused=true
-            voice.say(msg,1f,{}){ok->
+            commandSpeaking=true
+            announce(msg){ok->
+                commandSpeaking=false
                 if(!ok||!active()||ending)stop()
-                else {paused=oldPaused;resumeFlow()}
+                else resumeFlow()
             }
         }
+    }
+    // Only the local detector watches announcements. Overlapping speech can
+    // freeze the task or stop it, never answer a request for permission.
+    private fun announce(text:String,unissued:Boolean=false,done:(Boolean)->Unit){
+        val input=commands?:return voice.say(text,1f,{},done)
+        input.announce(voice,text,interrupted={
+            val waitingForQuestion=afterCue!=null && !ending
+            speaking=false
+            afterCue=null
+            commandSpeaking=false
+            if(!active() || ending)stop()
+            else if(!pauseTask(unissued || waitingForQuestion))fail("Nie mogę bezpiecznie wznowić tej czynności.")
+            else {
+                panel.stage("listen")
+                input.listen(paused=true)
+            }
+        },done=done)
     }
     private val receiver=object:BroadcastReceiver(){
         override fun onReceive(context:Context,intent:Intent){stop()}
@@ -188,7 +211,7 @@ internal class Control60(
     private val progress:ControlProgress50=ControlProgress50{msg->
         if(active() && !ending && !speaking && !frozen() && pending==null && commands?.mute()!=false){
             speaking=true
-            voice.say(msg,1f,{}){ok->
+            announce(msg){ok->
                 speaking=false
                 val pending=afterCue
                 afterCue=null
@@ -253,7 +276,7 @@ internal class Control60(
             service.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             app=alias
             settling.opened(SystemClock.elapsedRealtime())
-            awaitView(58,650)
+            awaitView(58,360)
             true
         }.getOrDefault(false)
     }
@@ -263,14 +286,18 @@ internal class Control60(
     }
 
     // Only re-read; never replay an operation if an acknowledgement is missing.
-    private fun awaitView(left:Int=48,delay:Long=310,last:View60?=null){
+    private fun awaitView(left:Int=48,delay:Long=185,last:View60?=null,stable:Int=0){
         val epoch=generation
         main.postDelayed({
             if(!active() || ending || epoch!=generation)return@postDelayed
             if(frozen()){gate{awaitView(left,100)};return@postDelayed}
             val v=if(settling.busy(SystemClock.elapsedRealtime()))null else read()
-            if(v!=null && v==last)decide(v,null)
-            else if(left>0)awaitView(left-1,145,v)
+            val matches=if(v!=null && v==last)stable+1 else 0
+            val settlingPane=v!=null && (v.dialog || v.items.none{it.text.isNotBlank() || it.ops.isNotEmpty()} ||
+                v.items.any{it.role=="ProgressBar" && it.slider==null})
+            if(driver.handoffRequired)return@postDelayed fail("Zatrzymałam się przed chronionym ekranem. Nie dyktuj haseł ani kodów.")
+            if(v!=null && matches >= (if(settlingPane) 6 else 1))decide(v,null)
+            else if(left>0)awaitView(left-1,145,v,matches)
             else fail("Nie widzę stabilnego, dozwolonego okna. Przerwałam działanie.")
         },delay)
     }
@@ -282,8 +309,10 @@ internal class Control60(
         }
         val prior=visualEffect
         if(prior!=null){
-            visualEffect=null
-            return vision.capture(v,{exact(v)&&!frozen()}){after->
+            val epoch=generation
+            return vision.capture(v,{epoch==generation && held===prior.first && exact(v) && !frozen()}){after->
+                if(epoch!=generation || !active() || ending){after?.jpeg?.fill(0);return@capture}
+                visualEffect=null
                 if(after==null)return@capture fail("Nie potwierdziłam obrazu po geście.")
                 val outcome=Visual61.effect(prior.first,after,prior.second)
                 after.jpeg.fill(0)
@@ -304,19 +333,15 @@ internal class Control60(
         val history=runtime.history()
         val offer=runtime.available(v)
         val epoch=generation
-        val phase=scope.phase(correction)
+        val phase=scope.phase(correction,runtime).also{if(!task.supportsDefer)it.remove("defer")}
+        val ops=runtime.availableOps(v,Wire60.operations(v,grant.mode,photo!=null).toSet())
         val snapshotGrant=grant
         call=client
         stage("search")
         thread(name="Mila-operator",isDaemon=true){
             val result=runCatching{
-                val body=Wire60.packet(task,seq,alias,v,history,photo,snapshotGrant,phase,offer)
-                val proposal=Wire60.parse(client.next60(body),v)
-                if(proposal.id.isNotEmpty()){
-                    val nodes=body.getJSONObject("screen").getJSONArray("nodes")
-                    require((0 until nodes.length()).any{nodes.getJSONObject(it).getString("id")==proposal.id})
-                }
-                proposal
+                val body=Wire60.packet(task,seq,alias,v,history,photo,snapshotGrant,phase,offer,ops)
+                Wire60.authorized(client.next60(body),v,body.getJSONObject("screen"))
             }
             main.post {
                 if(!active() || ending || call!==client)return@post
@@ -326,7 +351,7 @@ internal class Control60(
                 if(move==null)return@post fail((result.exceptionOrNull() as? MilaHttpFailure)?.hint
                     ?:"Nie otrzymałam bezpiecznej odpowiedzi. Spróbuj ponownie.")
                 nextNeedsPhoto=move.op=="vision"
-                priorTerminal=move.op in setOf("home","abort","done","read_image","open")
+                priorTerminal=move.op in setOf("home","abort","done","read_image","open","defer")
                 if(epoch!=generation){
                     if(!paused)gate(::freshDecision)
                 }else gate{handle(v,photo,move)}
@@ -335,7 +360,13 @@ internal class Control60(
     }
     private fun handle(v:View60,photo:Photo60?,m:Move60){
         if(!allowed(app))return stop()
-        if(!grant.mode.allows(m.op))return fail()
+        if(m.op=="defer"){
+            if(!task.supportsDefer || correction.isNotBlank() || m!=Move60("defer") ||
+                frozen() || !exact(v) || !scope.defer(app,v,runtime))return fail()
+            return nextMilestone(planner?.current?.app?:return fail())
+        }
+        if(!grant.allows(m.op))return fail()
+        if(m.box!=null && !Mask62.clear(v,m.box))return fail("Ten obszar może zawierać dane prywatne.")
         if(m.id.isEmpty()&&m.op !in setOf("abort","read_image")&&
             m.op !in Wire60.operations(v,grant.mode,photo!=null))return fail()
         if(m.op=="read_image" || m.op=="done" || m.op=="abort"){
@@ -372,14 +403,14 @@ internal class Control60(
             "wait"->{stage("wait");awaitView(delay=750)}
             "open"->if(!launch(m.value))fail()
             "vision"->{
-                if(v.dialog||photo!=null)return fail()
+                if(v.dialog||photo!=null||!Mask62.allowed(v))return fail()
                 stage("verify")
                 val epoch=generation
                 vision.capture(v,{epoch==generation&&exact(v)}){img->
                     if(epoch!=generation||!active()||ending){img?.jpeg?.fill(0);return@capture}
                     if(active()&&!ending){
                         if(img==null)fail("Nie mogę bezpiecznie pobrać obrazu tego okna.")
-                        else gate{decide(v,img)}
+                        else {held=img;gate{decide(v,img)}}
                     }
                 }
             }
@@ -393,8 +424,17 @@ internal class Control60(
                     return ask(v,m,prompt){visualGesture(v,img,m)}
                 }
                 if(m.op!="tap")return fail()
-                if(Guard60.classify(hit,"click")==Decision60.DENY)return fail()
-                val target=hit?.text?.takeIf{it.isNotBlank()} ?: return fail("Nie mogę potwierdzić znaczenia tego elementu.")
+                if(Guard60.classify(hit,"click",grant,v)==Decision60.DENY)return fail()
+                if(hit.text.isBlank()){
+                    val prompt=Visual61.iconQuestion(v,m)?:return fail("Nie mogę potwierdzić znaczenia tego elementu.")
+                    return ask(v,m,prompt){
+                        checkPixels(v,img,box,true,entireFrame=true){
+                            visualEffect=img to m
+                            execute(v,Move60("click",hit.id))
+                        }
+                    }
+                }
+                val target=hit.text
                 if(!Guard60.distinct(v,hit))return fail("Kilka elementów ma ten opis. Nie naciskam.")
                 ask(v,m,"Nacisnąć element $target?"){
                     checkPixels(v,img,box,true){execute(v,Move60("click",hit.id))}
@@ -405,7 +445,9 @@ internal class Control60(
             else->{
                 val item=v.items.singleOrNull{it.id==m.id}?:return fail()
                 if(m.op=="click"&&!Guard60.distinct(v,item))return fail("Nie mogę jednoznacznie wskazać przycisku.")
-                when(Guard60.classify(item,m.op)){
+                if(m.op=="progress" && !Slider62.permits(item,m.value))
+                    return fail("Nie potwierdziłam zakresu lub zmiany wartości suwaka.")
+                when(Guard60.classify(item,m.op,grant,v)){
                     Decision60.DENY->fail()
                     Decision60.AUTO->{
                         Log.i("MilaAndroid","automatic=${if(m.op=="click")"tab" else "scroll"}")
@@ -413,10 +455,10 @@ internal class Control60(
                     }
                     Decision60.ASK->{
                         val verb=when(m.op){
-                            "progress"->"Ustawić wartość ${m.value} na suwaku"
+                            "progress"->"Zmienić wartość z ${item.slider?.current} na ${m.value} na suwaku"
                             "toggle"->"Przełączyć"
                             "long"->"Przytrzymać"
-                            "set_text"->"Zastąpić treść tekstem ${m.value} w polu"
+                            "set_text"->"Wpisać tekst ${m.value} w pustym polu"
                             else->"Nacisnąć"
                         }
                         if(!Guard60.distinct(v,item))return fail("Nie mogę rozpoznać elementu.")
@@ -430,23 +472,32 @@ internal class Control60(
         if(!active()||ending||frozen()||!stillVisible(v,read()))return fail("Stan się zmienił. Nie potwierdzę wyniku.")
         val plan=planner?:return finish(text,fresh,verified)
         if(!plan.verify(app,v,fresh,m,m.op=="read_image" && verified))return fail("Nie potwierdziłam odczytu w tym kroku.")
-        scope.advance()
+        correction=""
         val target=plan.current
         Log.i("MilaAndroid","milestone=${scope.completed} complete=${target==null}")
         if(target==null)return finish(plan.report(),fresh)
         if(!runtime.advance(v,m))return fail()
+        nextMilestone(target.app)
+    }
+    private fun nextMilestone(target:String){
         readArea=null
+        priorTerminal=false
+        nextNeedsPhoto=false
+        correction=""
         held?.jpeg?.fill(0)
         held=null
-        if(target.app==app)awaitView(delay=120) else if(!launch(target.app))fail()
+        if(target==app)awaitView(delay=120) else if(!launch(target))fail()
     }
     private fun visualGesture(v:View60,img:Photo60,m:Move60){
         if(!active()||ending||frozen()||!exact(v)||held!==img)return fail()
-        vision.capture(v,{exact(v)&&!frozen()}){latest->
+        val epoch=generation
+        fun authorized()=epoch==generation && held===img && !frozen() && !ending && exact(v)
+        vision.capture(v,::authorized){latest->
+            if(epoch!=generation || held!==img || !active() || ending){latest?.jpeg?.fill(0);return@capture}
             if(latest==null)return@capture fail("Nie potwierdziłam aktualności obrazu.")
             val result=try {
                 actuator.performVisual(img,latest,m){
-                    active()&&!ending&&!frozen()&&grant.mode==Access61.VISUAL&&held===img&&exact(v)&&!frozen()
+                    authorized() && grant.allows(m.op) && !frozen()
                 }
             }finally{latest.jpeg.fill(0)}
             Log.i("MilaAndroid","gesture=$result")
@@ -454,7 +505,7 @@ internal class Control60(
             issued=true
             visualEffect=img to m
             settling.opened(SystemClock.elapsedRealtime())
-            awaitView(58,700)
+            awaitView(58,360)
         }
     }
     private fun changed(v:View60){
@@ -464,20 +515,29 @@ internal class Control60(
         runtime.sent(v,Move60("wait"))
         awaitView()
     }
-    private fun checkPixels(v:View60,img:Photo60,box:Box60,node:Boolean,perform:()->Unit){
+    private fun checkPixels(v:View60,img:Photo60,box:Box60,node:Boolean,entireFrame:Boolean=false,perform:()->Unit){
         stage("verify")
-        fun currentArea()=if(node)exact(v) else stillVisible(v,read())
+        val epoch=generation
+        fun authorized()=epoch==generation && held===img && active() && !ending
+        fun currentArea()=authorized() && (if(node)exact(v) else stillVisible(v,read()))
         vision.capture(v,{currentArea()}){latest->
-            if(!active()||ending){latest?.jpeg?.fill(0);return@capture}
+            if(!authorized()){latest?.jpeg?.fill(0);return@capture}
             if(latest==null)return@capture fail()
             thread(name="Mila-region",isDaemon=true){
-                val ok=runCatching{if(node)Ground60.sameTarget(img,latest,box) else Ground60.samePixels(img,latest,box)}.getOrDefault(false)
+                val until=runCatching{
+                    when{
+                        entireFrame -> Visual61.validThrough(img,latest)
+                        node -> if(Ground60.sameTarget(img,latest,box))Long.MAX_VALUE else null
+                        else -> if(Ground60.samePixels(img,latest,box))Long.MAX_VALUE else null
+                    }
+                }.getOrNull()
                 latest.jpeg.fill(0)
                 main.post{
-                    if(active()&&!ending){
-                        if(ok&&!frozen()&&currentArea()){
+                    if(authorized()){
+                        if(until!=null && !frozen() && currentArea() && SystemClock.uptimeMillis() in latest.capturedAt..until){
                             Log.i("MilaAndroid","pixels=stable")
-                            perform()
+                            frameDeadline=until
+                            try { perform() } finally { frameDeadline=Long.MAX_VALUE }
                         }else fail("Obraz się zmienił. Nie potwierdzę wyniku.")
                     }
                 }
@@ -487,14 +547,17 @@ internal class Control60(
     private fun execute(v:View60,m:Move60){
         if(!allowed(app))return stop()
         stage(if(m.op=="back")"back" else "verify")
-        if(frozen()||!grant.mode.allows(m.op)||!current(v,m)||frozen())return fail()
+        if(frozen()||!grant.allows(m.op)||!current(v,m)||frozen())return fail()
         when(actuator.perform(v,m)){
             Dispatch60.STALE->return fail("Widok się zmienił. Nie wykonałam gestu.")
             Dispatch60.UNSUPPORTED->return fail("Android nie udostępnia tej czynności.")
             Dispatch60.UNKNOWN->return fail("Nie potwierdziłam działania. Nie powtarzam go.")
             Dispatch60.ACCEPTED->Log.i("MilaAndroid","dispatch=accepted")
         }
-        if(m.op !in setOf("up","down","left","right","back"))issued=true
+        val automaticTab=m.op=="click" && v.items.singleOrNull{it.id==m.id}?.let{
+            Guard60.classify(it,"click",grant,v)==Decision60.AUTO
+        }==true
+        if(!automaticTab && m.op !in setOf("up","down","left","right","back"))issued=true
         if(m.op=="home"){
             main.postDelayed({
                 if(!active())return@postDelayed
@@ -516,6 +579,7 @@ internal class Control60(
     }
     private fun ask(v:View60,m:Move60,question:String,act:()->Unit){
         if(question.length>240)return fail()
+        awaitingConsent=true
         val epoch=generation
         afterSpeech {
             if(epoch!=generation)return@afterSpeech
@@ -523,8 +587,8 @@ internal class Control60(
             if(frozen()||commands?.mute()==false)return@afterSpeech gate{ask(v,m,question,act)}
             panel.stage("verify")
             val prompt=if(commands==null)"Potwierdź po lewej na dolnym pasku albo dotknij Stop."
-                else "Po podwójnej wibracji możesz odpowiedzieć lub dotknąć Stop."
-            voice.say("$question $prompt",1f,{}){ok->
+                else "Odpowiedz po dwóch wibracjach."
+            announce("$question $prompt",unissued=true){ok->
                 if(!ok||!active()||ending)stop()
                 else if(!current(v,m))fail("Okno zmieniło się przed zgodą.")
                 else {
@@ -553,6 +617,9 @@ internal class Control60(
     private fun finish(msg:String,v:View60?,confirmed:Boolean=v!=null){
         if(!active()||ending)return
         ending=true
+        held?.jpeg?.fill(0)
+        held=null
+        visualEffect=null
         commands?.close()
         invalidateQuestion()
         evidence=v

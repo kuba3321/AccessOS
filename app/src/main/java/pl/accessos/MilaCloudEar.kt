@@ -116,12 +116,19 @@ internal class MilaCloudEar(context: Context, private val profile: MilaProfile) 
         active = null
     }
 
+    // The local prompt monitor may take the microphone only after readMila has
+    // released the previous AudioRecord. Never wait for the worker on the UI.
+    fun afterNavigationMuted(action: () -> Unit) {
+        if (closed) return
+        worker.execute { ui.post { if (!closed && active == null) action() } }
+    }
+
     fun navigate(onReady: () -> Unit, claim: () -> Boolean,
-        onFinal: (String) -> Unit, onError: () -> Unit) =
-        listen(onReady, {}, {}, onFinal, onError, claim)
+        onFinal: (String) -> Unit, onError: () -> Unit, onStop: () -> Unit) =
+        listen(onReady, {}, {}, onFinal, onError, claim, onStop)
 
     private fun listen(onReady: () -> Unit, onPartial: (String) -> Unit, onSpeech: () -> Unit,
-        onFinal: (String) -> Unit, onError: () -> Unit, claim: (() -> Boolean)?) {
+        onFinal: (String) -> Unit, onError: () -> Unit, claim: (() -> Boolean)?, onStop: (() -> Unit)? = null) {
         if (closed) return
         active?.cancel()
         val capture = Capture(stopper)
@@ -159,7 +166,9 @@ internal class MilaCloudEar(context: Context, private val profile: MilaProfile) 
                     ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().put(samples)
                     val opening = !gate.sending && !shield && clip != null
                     val commit = gate.frame(rms,shield,bytes) {
-                        if (opening && control == null) control = Voice48Control(mic,capture)
+                        if (control == null && onStop != null)
+                            control = Voice48Control(mic,capture) { forward(onStop) }
+                        else if (opening && control == null) control = Voice48Control(mic,capture)
                         send(it)
                     }
                     if (shield && !commit && SystemClock.elapsedRealtime() >= privateUntil) {
@@ -178,11 +187,12 @@ internal class MilaCloudEar(context: Context, private val profile: MilaProfile) 
                         dialog.frame(rms,clip,input.isolated,partial,false,{ "" })
                         if (clip != null) control?.drain(dialog)
                     }
-                    if (commit || clip == null || shield || partial != null) {
+                    if (shield || onStop == null && (commit || clip == null || partial != null)) {
                         control?.close()
                         control = null
                     }
                     if (commit) {
+                        control?.completeNavigation()
                         check(!closed && socket.send("commit"))
                         val until=SystemClock.elapsedRealtime()+6000
                         var text: String

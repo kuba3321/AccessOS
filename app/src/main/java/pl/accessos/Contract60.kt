@@ -1,7 +1,8 @@
 package pl.accessos
 
 internal data class Box60(val left:Int,val top:Int,val right:Int,val bottom:Int)
-internal data class Item60(val id:String,val text:String,val role:String,val state:String,val box:Box60,val ops:List<String>,val verifiedTab:Boolean=false)
+internal data class Item60(val id:String,val text:String,val role:String,val state:String,val box:Box60,val ops:List<String>,val verifiedTab:Boolean=false,
+    val externalTab:Boolean=false,val slider:Slider62?=null,val editable:Boolean=false,val emptyEditor:Boolean=false)
 internal data class View60(val pkg:String,val window:Int,val revision:Long,val width:Int,val height:Int,val items:List<Item60>, val dialog:Boolean=false)
 internal data class Move60(val op:String,val id:String="",val value:String="",val box:Box60?=null)
 internal data class Photo60(val view:View60,val jpeg:ByteArray,val stamp:String,

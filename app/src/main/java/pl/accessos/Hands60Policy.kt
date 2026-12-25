@@ -41,7 +41,8 @@ internal object HandsPolicy60 {
     private val decimal = Regex("-?[0-9]{1,12}(?:[.][0-9]{1,9})?")
 
     fun progress(text: String, min: Float, max: Float, integer: Boolean): Boolean {
-        if (!decimal.matches(text) || !min.isFinite() || !max.isFinite()) return false
+        if (!decimal.matches(text) || !min.isFinite() || !max.isFinite() || min >= max ||
+            integer && (min % 1f != 0f || max % 1f != 0f)) return false
         val value = text.toBigDecimal()
         return value >= min.toBigDecimal() && value <= max.toBigDecimal() &&
             (!integer || value.stripTrailingZeros().scale() <= 0) &&

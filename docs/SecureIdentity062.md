@@ -1,0 +1,18 @@
+# AccessOS Secure Identity • granica w 0.6.2
+
+**Stan**. W tym wydaniu działa w kodzie lokalna odmowa. Nie ma jeszcze dostawcy logowania, magazynu kont ani wznawiania przez nową sesję. Nie wpisuj i nie dyktuj haseł, PIN-ów, tokenów ani kodów. Urządzenie pilota musi być odizolowane i bez kont.
+
+## Zachowanie w bieżącym wydaniu
+
+1. [Hands60](../app/src/main/java/pl/accessos/Hands60.kt) odrzuca m.in. pola haseł, wrażliwe oznaczenia Androida oraz rozpoznane sygnały logowania. Kontroler podczas oczekiwania na widok kończy próbę po wykryciu takiego ekranu. Nie podejmuje próby przejścia przez logowanie. W innych fazach może wystąpić ogólny komunikat o zmianie widoku lub zatrzymanie.
+2. [SecureIdentity62](../app/src/main/java/pl/accessos/SecureIdentity62.kt) klasyfikuje widok jako publiczny w zakresie pilota lub wymagający lokalnej obsługi. Druga możliwość zamyka drogę do modelu. Żaden wynik nie zawiera sekretu ani numeru konta. Identyfikator pakietu, jego wersja i podpis ograniczają dostęp do aplikacji. Nie potwierdzają tożsamości człowieka.
+3. [Disclosure62](../app/src/main/java/pl/accessos/SecureIdentity62.kt) ogranicza tekst i stan kontrolek. [Mask62](../app/src/main/java/pl/accessos/Mask62.kt) osłania oznaczone prostokąty oraz wykryte powtórzenia ich tekstu przed kodowaniem. Model nie otrzymuje zawartości rozpoznanego pola edycji. Dla jednego pustego pola w aplikacji poza nowym profilem sieciowym może dostać jedynie bezpieczną podpowiedź do wpisania tekstu. Zmiana wymaga zgody, kontroli pustego pola i odczytu po wykonaniu. Klawiatura i dialog systemowy nie stanowią powierzchni sterowania.
+4. Filtr wykrywa niektóre wrażliwe transkrypcje przed wysłaniem do Qwena. **Scribe może wcześniej otrzymać dźwięk** zgodnie ze zgodą na mikrofon. Filtr po transkrypcji nie chroni wypowiedzianego sekretu przed dostawcą STT. Tekst widoczny wyłącznie w grafice też może pozostać niewykryty. Nie jest to podstawa dopuszczenia prywatnych danych.
+
+## Kontrakt przyszłego etapu
+
+- Po wykryciu wymaganej autoryzacji kontroler musi unieważnić decyzje, bilety potwierdzeń, zawartość schowka obrazów i dotychczasowe dowody wymagające ponowienia. Zatrzymuje przesyłanie głosu i ekranu. Zachowuje lokalny STOP. Daje krótki komunikat i przekazuje sterowanie użytkownikowi oraz systemowej powierzchni uwierzytelnienia.
+- Osobny moduł urządzenia kojarzy konto z dostawcą, zweryfikowaną aplikacją, użytkownikiem Androida, celem i dozwolonym zakresem. Preferowane są oficjalne przepływy logowania i autoryzacji. Użytkownik może wybrać konto, sprawdzić zakres, wylogować się, unieważnić sesję lub usunąć powiązanie. Wymaga to dedykowanego odbioru dostępności.
+- Model nie dostaje danych logowania, plików cookie, tokenów, kodów, identyfikatorów kont ani obrazu chronionej powierzchni. Otrzymuje wyłącznie informację, że potrzebna jest obsługa przez użytkownika lub że można ponownie sprawdzić stan. Żadne narzędzie modelu nie oferuje wydawania ani rozszerzania uprawnień.
+- Lokalna zgoda sesyjna ma dotyczyć pojedynczego zadania, dozwolonej aplikacji i operacji, mieć krótki czas życia i być odwoływalna. Nie przenosi się na kolejne konto, instalację lub cel. Wznowienie wymaga powrotu użytkownika, ponownego sprawdzenia uprawnień, identyfikacji okna i świeżej obserwacji. Brak dowodu skutku po przerwaniu blokuje powtórzenie.
+- Do osobnego rozstrzygnięcia pozostają dostawcy, obsługa odświeżania sesji, ochrona lokalnych kluczy, cofanie dostępu offline, relacja do dotychczasowego parowania Mili oraz sposób bezpiecznego odzyskania konta bez wzroku. Wydanie nie dodaje takich uprawnień ani narzędzi.

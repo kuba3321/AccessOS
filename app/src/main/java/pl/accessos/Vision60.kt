@@ -47,9 +47,7 @@ internal class Vision60(private val service: AccessibilityService) {
     }
 
     private fun active(view: View60): Boolean {
-        if (view.window < 0 || view.pkg.isBlank() || view.dialog || !Guard60.safe(view) ||
-            view.width !in 1..16384 || view.height !in 1..16384 ||
-            view.width.toLong() * view.height > 8_000_000) return false
+        if (!Mask62.allowed(view)) return false
         val window = service.windows.singleOrNull { it.id == view.window } ?: return false
         if (!window.isActive || !window.isFocused || window.type != AccessibilityWindowInfo.TYPE_APPLICATION ||
             window.root?.packageName?.toString() != view.pkg) return false
@@ -88,7 +86,7 @@ internal class Vision60(private val service: AccessibilityService) {
                                 buffer.height != view.height) return@use null
                             val hardware = Bitmap.wrapHardwareBuffer(buffer, screenshot.colorSpace) ?: return@use null
                             try {
-                                val bitmap = hardware.copy(Bitmap.Config.ARGB_8888, false) ?: return@use null
+                                val bitmap = hardware.copy(Bitmap.Config.ARGB_8888, true) ?: return@use null
                                 try { encode(view, bitmap, screenshot.timestamp) } finally { bitmap.recycle() }
                             } finally { hardware.recycle() }
                         }
@@ -100,6 +98,14 @@ internal class Vision60(private val service: AccessibilityService) {
     }
 
     private fun encode(view: View60, bitmap: Bitmap, capturedAt: Long): Photo60? {
+        val mask = Mask62.plan(view) ?: return null
+        if (!bitmap.isMutable || bitmap.width != view.width || bitmap.height != view.height) return null
+        // Keep the original fingerprint local. Redact at source resolution before any filtering or JPEG.
+        val raw = Ground60.rawStamp(view.width, view.height, afterHash = { y, row ->
+            if (mask.redact(y, row)) bitmap.setPixels(row, 0, row.size, 0, y, row.size, 1)
+        }) { y, row ->
+            bitmap.getPixels(row, 0, row.size, 0, y, row.size, 1)
+        }
         for (limit in intArrayOf(1536, 1024, 768)) {
             val scale = minOf(1.0, limit.toDouble() / maxOf(bitmap.width, bitmap.height))
             val scaled = Bitmap.createScaledBitmap(bitmap, (bitmap.width * scale).roundToInt(),
@@ -108,9 +114,6 @@ internal class Vision60(private val service: AccessibilityService) {
                 val out = ByteArrayOutputStream()
                 if (!scaled.compress(Bitmap.CompressFormat.JPEG, if (limit == 1536) 85 else 68, out)) return null
                 if (out.size() in 1..240_000) {
-                    val raw = Ground60.rawStamp(view.width, view.height) { y, row ->
-                        bitmap.getPixels(row, 0, row.size, 0, y, row.size, 1)
-                    }
                     val jpeg = out.toByteArray()
                     return Photo60(view, jpeg, Ground60.stamp(jpeg), capturedAt, raw)
                 }

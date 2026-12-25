@@ -53,6 +53,9 @@ class PolishMic(private val context: Context) : Microphone {
     // Load only the offline decoder. No AudioRecord or listening permission needed.
     internal fun prepareModel() { worker.execute { runCatching { model } } }
 
+    // A barrier on the decoder queue ensures the local AudioRecord has been released.
+    internal fun afterDecoder(consumer: Handler, action: () -> Unit) { worker.execute { consumer.post(action) } }
+
     override fun cancel() = calls.cancel()
 
     override fun listen(ready: () -> Unit, result: (Heard) -> Unit) = listenInput(null, ready, result)

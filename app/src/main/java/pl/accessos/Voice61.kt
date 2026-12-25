@@ -25,7 +25,9 @@ internal class Voice61(
     private val main = Handler(Looper.getMainLooper())
     private val limits = Voice61Limits(SystemClock::elapsedRealtime)
     private val gate = Voice61Gate()
-    val blocked get() = gate.blocked
+    private val tail = Voice62Tail(SystemClock::elapsedRealtime)
+    private var cue: Barge62? = null
+    val blocked get() = gate.blocked || cue?.checking == true
     private var host: MilaFrontActivity? = null
     private var service: Mic61Service? = null
     private var ear: MilaCloudEar? = null
@@ -59,6 +61,7 @@ internal class Voice61(
         ready = onReady
         limits.begin()
         if (!canPromote()) return unavailable()
+        (host.application as AccessApp).liveMic.prepareModel()
         main.postDelayed(::halt, 150_000L)
         deadline(4_000)
         try {
@@ -91,44 +94,83 @@ internal class Voice61(
 
     /** Invalidate the old input before playing speech or replacing an announced action. */
     fun mute(): Boolean {
-        if (!gate.mute()) return false
+        if (cue != null || !gate.mute()) return false
         current = null
         ear?.muteNavigation()
         deadline(25_000)
         return true
     }
 
+    /** After mute(), only a fresh local recorder may hear this prompt. */
+    fun announce(voice: PolishVoice, text: String, interrupted: () -> Unit, done: (Boolean) -> Unit) {
+        if (!active()) return
+        if (current != null || cue != null || gate.blocked) return halt()
+        val mic = ear ?: return unavailable()
+        val owner = service ?: return unavailable()
+        lateinit var prompt: Barge62
+        prompt = Barge62(MilaListen(owner), cut = {
+            voice.interruptClip()
+            tail.played()
+            freeze()
+            // Bound local recognition even if noise prevents a Vosk endpoint.
+            main.postDelayed({ prompt.timeout() }, 1_600L)
+        }, interrupted = { stop ->
+            cue = null
+            if (stop) halt() else if (active()) {
+                tail.played()
+                interrupted()
+            }
+        }, done = { ok ->
+            cue = null
+            tail.played()
+            done(ok)
+        })
+        cue = prompt
+        mic.afterNavigationMuted {
+            if (cue === prompt && active()) prompt.watch(text)
+        }
+        voice.say(text, 1f, {}, prompt::finish)
+    }
+
     /** A non-null pending ID belongs only to a prompt that finished playing successfully. */
     fun listen(pending: String? = null, paused: Boolean = false) {
         if (!active()) return
+        if (cue != null) return halt()
         val input = gate.arm(pending, paused) ?: return
         current = input
         val mic = ear ?: return unavailable()
         mic.muteNavigation()
         deadline(12_000)
         // Do not process the speaker tail or samples queued in a previous recorder.
-        val delay = if (ready != null) 0L else 600L
-        main.postDelayed({
-            if (current !== input || !active()) return@postDelayed
-            try {
-                mic.navigate(
-                    onReady = { recording(input) },
-                    claim = {
-                        if (!gate.detect(input)) false
-                        else main.post {
-                            if (current === input && active()) {
-                                deadline(24_000)
-                                freeze()
+        val owner = service ?: return unavailable()
+        fun startCapture() {
+            if (current !== input || !active()) return
+            main.postDelayed({
+                if (current !== input || !active()) return@postDelayed
+                try {
+                    mic.navigate(
+                        onReady = { recording(input) },
+                        claim = {
+                            if (!gate.detect(input)) false
+                            else main.post {
+                                if (current === input && active()) {
+                                    deadline(24_000)
+                                    freeze()
+                                }
                             }
-                        }
-                    },
-                    onFinal = { text -> transcript(input, text) },
-                    onError = { if (current === input) unavailable() }
-                )
-            } catch (_: RuntimeException) {
-                unavailable()
-            }
-        }, delay)
+                        },
+                        onFinal = { text -> transcript(input, text) },
+                        onError = { if (current === input) unavailable() },
+                        onStop = { if (current === input && gate.blocked && active()) halt() }
+                    )
+                } catch (_: RuntimeException) {
+                    unavailable()
+                }
+            }, tail.remaining())
+        }
+        // Initial cloud capture must not wait for the local decoder to preload.
+        if (host != null) startCapture()
+        else (owner.application as AccessApp).liveMic.afterDecoder(main, ::startCapture)
     }
 
     private fun recording(input: Voice61Gate.Input) {
@@ -188,6 +230,8 @@ internal class Voice61(
         if (closed) return
         closed = true
         gate.close()
+        cue?.close()
+        cue = null
         current = null
         ready = null
         host = null

@@ -1,0 +1,23 @@
+# Ikony, suwaki i ochrona obrazu w AccessOS 0.6.2
+
+Osoba niewidoma może poprosić Milę po polsku o użycie opisanego przycisku lub zmianę wartości suwaka. Przy zmianie suwaka użytkownik potwierdza nazwę i wartość. Potem Mila musi sprawdzić nowy odczyt. Brak dowodu oznacza przerwanie bez ponawiania ruchu. Można poprosić o ponowny odczyt. Lokalny STOP blokuje kolejne operacje, lecz nie cofa ruchu już przyjętego przez Androida.
+
+## Co potwierdza Android
+
+- [Perception62](../app/src/main/java/pl/accessos/Perception62.kt) zachowuje opis kontrolki. Przy jego braku ikona lub suwak może użyć podpowiedzi Androida. Pusty przycisk może otrzymać etykietę z jednej biernej ikony w jego granicach. Identyfikator zasobu może sugerować typ elementu. Nie trafia do opisu ani nie daje uprawnienia do działania. W porównaniu z [indeksem ARTEMIS](https://github.com/google/artemis/blob/351ca8422f7b5b54e80a9c1ce03a222e02415b6b/artemis/agents/explorer/screen_index.py#L109-L119) zachowujemy wyłącznie lokalny numer węzła i ograniczony zbiór ról.
+- [Hands60](../app/src/main/java/pl/accessos/Hands60.kt) oznacza zewnętrzne zakładki oddzielnie. Wymaga rozpoznanej klasy paska, pełnej jednowymiarowej kolekcji, osobnych pól i nazw, jednej aktywnej karty i braku innych kontrolek w grupie. Oznaczenie samo nie daje zgody na kliknięcie.
+- [Slider62](../app/src/main/java/pl/accessos/Slider62.kt) korzysta z [RangeInfo](https://developer.android.com/reference/kotlin/android/view/accessibility/AccessibilityNodeInfo.RangeInfo). SDK 36 udostępnia typ, minimum, maksimum i wartość. Dla liczb całkowitych rozdzielczość wynosi 1. Faktyczny krok aplikacji może być większy. Dla wartości ułamkowych i procentowych krok pozostaje nieznany. Nie zaokrąglamy żądania ani nie wyliczamy położenia palca. Wymagana jest akcja Androida ustawiająca wartość. Przewijanie suwaka nie jest oferowane jako nawigacja. Sprawdzenie skutku porównuje również tożsamość węzła, jego zakres i dokładną nową wartość. Zmiana podpisu może uniemożliwić potwierdzenie.
+
+Ikona bez nazwy nie dostaje bezpośredniej komendy kliknięcia. Przy zgodzie na obraz telefon może dopasować obszar do pojedynczego przycisku bez opisu. Użytkownik słyszy ostrzeżenie o niepewności i potwierdza jedną operację. Telefon porównuje całe klatki z lokalnym skrótem oryginalnych pikseli i zakodowanym obrazem. Wymaga poprzedniej klatki nie starszej niż 60 sekund i nowej nie starszej niż 2,5 sekundy. Naciska natywny element, sprawdza zmianę obrazu, potem ponownie odczytuje ekran. Sama zmiana pikseli nie rozstrzyga, czy osiągnięto cel.
+
+## Kiedy obraz jest niedostępny
+
+[Mask62](../app/src/main/java/pl/accessos/Mask62.kt) odrzuca m.in. rozpoznane oznaczenia logowania, biometrii i haseł. Flagi hasła i danych wrażliwych w drzewie zatrzymują obserwację. Pole edycji, także wyłączone, oraz wykryte obszary ryzyka dostają czarną maskę z marginesem. Brak prawidłowych granic uniemożliwia ochronę i blokuje zdjęcie.
+
+[Vision60](../app/src/main/java/pl/accessos/Vision60.kt) oblicza lokalny skrót oryginalnego wiersza pikseli i zastępuje chronione piksele przez [Bitmap.setPixels](https://developer.android.com/reference/kotlin/android/graphics/Bitmap) przed skalowaniem i JPEG. [Ground60](../app/src/main/java/pl/accessos/Vision60Ground.kt) i [Visual61](../app/src/main/java/pl/accessos/Visual61.kt) odrzucają obszar odczytu lub gestu przecinający maskę. Pozostają [ograniczenia gestów z 0.6.1](Vision061.md), w tym cztery kierunki, potwierdzenie, porównanie dwóch zdjęć oraz kontrola nakładki STOP i całej trasy.
+
+**Ograniczenie prywatności.** Maska zależy od metadanych Androida. Treść narysowana wyłącznie w pikselach lub zmieniona między obserwacjami może pozostać niewykryta. Przy pustym drzewie bez sygnałów ryzyka pozostaje możliwość odczytu w osobno dopuszczonym oknie testowym. Kontroler odmawia zdjęć w nowym profilu sieciowym. [Wspólny filtr](../app/src/main/java/pl/accessos/SecureIdentity62.kt) wycina także z drzewa wykryte kopie tekstu pól i opisy zachodzące na chroniony obszar. Ochrona obrazu nie zastępuje tych decyzji.
+
+## Zakres sprawdzenia
+
+[Siedem testów JVM](../app/src/test/java/pl/accessos/Perception62Test.kt) używa fikcyjnych danych i wiersza pikseli. Obejmują m.in. maskę wyłączonego pola, jego krawędź, błędne granice, sygnały logowania, geometrię celu, etykiety, zakładki i efekt suwaka. Sygnatury sprawdzono w lokalnym SDK 36. Publiczna dokumentacja z Context7 nie gwarantowała zgodności z tą wersją. Nie przeprowadzono próby na urządzeniu, pomiaru czasu, rzeczywistej kompresji JPEG, odsłuchu ani testu z TalkBackiem.

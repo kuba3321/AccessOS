@@ -3,14 +3,14 @@ package pl.accessos
 /** Legacy system tab strips sometimes expose only a horizontal collection of
  * labelled layouts. A resource name or a model's description alone never authorizes a tap. */
 internal object Navigation61 {
-    fun selected(view:View60)=view.items.singleOrNull { it.verifiedTab && it.role=="Tab" && it.ops.isEmpty() &&
+    fun selected(view:View60)=Disclosure62.exposed(view).singleOrNull { (it.verifiedTab || it.externalTab) && it.role=="Tab" && it.ops.isEmpty() &&
         "selected" in it.state.split(' ') && it.text.isNotBlank() }
     // Read the active page only. Bound the titles and remove captions of sibling tabs.
     fun describe(view:View60):String{
         val selected=selected(view)?:return ""
         val tabs=view.items.filter{it.role=="Tab"}
         val labels=tabs.map{it.text.lowercase()}.toSet()
-        val visible=view.items.filter { item ->
+        val visible=Disclosure62.exposed(view).filter { item ->
             item.role!="Tab" && item.text.isNotBlank() && item.text.lowercase() !in labels &&
                 tabs.none{item.state.startsWith("parent="+it.id+" " )||item.state=="parent="+it.id} &&
                 !Guard60.privateText(item.text)&&!Guard60.blockedLabel(item.text)

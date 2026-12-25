@@ -68,6 +68,7 @@ test('v2 validates context, shares the v1 budget, keeps its own samples and neve
   assert.equal((await post(turn)).status, 200)
   const result = await post(request(marker), '/v2/turn')
   assert.equal(result.status, 200)
+  assert.equal(result.headers.get('x-mila-control'),'62')
   assert.deepEqual(await frames(result), [{ type: 'plan', steps: 'first.battery,now.battery' }, { type: 'done' }])
   assert.deepEqual(received, [{ ...request(marker), voices: ['local', 'ola'] }])
   assert.equal((await post(turn)).status, 429)

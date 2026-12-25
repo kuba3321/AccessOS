@@ -261,7 +261,7 @@ class DailyActivity : Activity() {
                 if(voiceOn){Registry61.voice(this,false);visionSettings()}
                 else {
                     page("Głos podczas sterowania")
-                    val notice="Podczas rozpoczętego zadania mikrofon pozostanie aktywny w innych aplikacjach. Głos otrzyma ElevenLabs Scribe przez serwer w Warszawie. Polecenia odczyta Qwen w Singapurze. Po zakończeniu zadania lub STOP mikrofon się wyłączy. Używaj tylko mowy testowej."
+                    val notice="Podczas rozpoczętego zadania mikrofon pozostanie aktywny w innych aplikacjach. Głos otrzyma ElevenLabs Scribe przez serwer w Warszawie. Polecenia odczyta Qwen w Singapurze. Po zakończeniu zadania lub STOP mikrofon się wyłączy. Podczas zapowiedzi możesz przerwać głosem. Po dwóch wibracjach podaj dyspozycję ponownie. Używaj tylko mowy testowej."
                     label(notice)
                     val agree=button("Zgadzam się na mikrofon w zadaniu",true){Registry61.voice(this,true);visionSettings()}
                     agree.isEnabled=false
@@ -273,14 +273,15 @@ class DailyActivity : Activity() {
             val grants=Registry61.grants(this)
             val choices=Registry61.candidates(this)
             choices.forEach { entry ->
-                val current=grants[entry.alias]?.mode
-                val mode=when(current){
+                val current=grants[entry.alias]
+                val mode=when(current?.mode){
                     Access61.READ->"odczyt"
                     Access61.NAV->"nawigacja"
                     Access61.VISUAL->"nawigacja i obraz"
                     null->"bez dostępu"
                 }
-                option(entry.label+" · "+mode){grantPage(entry,current)}
+                val tabs=if(current?.autoTabs==true)" · automatyczne karty" else ""
+                option(entry.label+" · "+mode+tabs){grantPage(entry,current)}
             }
             if(choices.isEmpty())label("Brak zgodnych aplikacji testowych.")
         }
@@ -289,21 +290,37 @@ class DailyActivity : Activity() {
         readInfo(if(enabled)"Wybierz aplikację lub mikrofon podczas zadania. Możesz wycofać wszystkie zgody." else info){btn.isEnabled=true}
     }
 
-    private fun grantPage(entry:Grant61,current:Access61?){
+    private fun grantPage(entry:Grant61,current:Grant61?){
         page(entry.label)
-        val info="Tylko fikcyjne dane. Odczyt pozwala otworzyć aplikację i przekazać etykiety do Qwena. Nawigacja pozwala też przewijać i naciskać. Obraz pozwala przesłać zdjęcie okna do Qwena i po potwierdzeniu dotknąć wskazanego miejsca."
+        val external=entry.pkg !in Apps60.packages.values
+        val info="Tylko fikcyjne dane, bez logowania. Qwen otrzyma nazwę aplikacji i teksty z jej okna. " +
+            "Nawigacja pozwala przewijać i naciskać, a za potwierdzeniem zmieniać suwak. " +
+            (if(entry.network)"Aplikacja może łączyć się z internetem. Mila nie prześle obrazu ani nie wpisze tekstu. "
+                else "Dostęp do obrazu pozwala przesłać zdjęcie okna do Qwena. Maskowanie nie rozpozna każdej poufnej treści. ") +
+            (if(external)"Automatyczne karty pozwalają zmieniać rozpoznane zakładki bez pytania. Włączaj je tylko w zaufanej aplikacji." else "")
         label(info)
         label(entry.pkg)
-        fun select(mode:Access61?){
-            if(Registry61.change(this,entry,mode))visionSettings()
+        fun select(mode:Access61?,autoTabs:Boolean=false){
+            if(Registry61.change(this,entry,mode,autoTabs))visionSettings()
             else integrations("Nie włączyłam dostępu. Sprawdź aplikację i limit ośmiu zgód.")
         }
         if(current!=null)option("Cofnij dostęp",true){select(null)}
-        option("Tylko odczyt"){select(Access61.READ)}
-        option("Odczyt i nawigacja"){select(Access61.NAV)}
-        option("Nawigacja i obraz okna"){select(Access61.VISUAL)}
+        val choices=mutableListOf<Button>()
+        fun access(name:String,mode:Access61,automatic:Boolean=false){
+            val choice=button(name){select(mode,automatic)}
+            choice.isEnabled=false
+            choices.add(choice)
+            row(choice)
+        }
+        access("Tylko odczyt",Access61.READ)
+        access("Odczyt i nawigacja",Access61.NAV)
+        if(external)access("Nawigacja z automatyczną zmianą kart",Access61.NAV,true)
+        if(!entry.network){
+            access("Nawigacja i obraz okna",Access61.VISUAL)
+            if(external)access("Nawigacja, automatyczne karty i obraz",Access61.VISUAL,true)
+        }
         option("Wróć bez zmiany"){visionSettings()}
-        readInfo(entry.label+". "+info)
+        readInfo(entry.label+". Identyfikator "+entry.pkg+". "+info){ choices.forEach{it.isEnabled=true} }
     }
 
     private fun controlSettings() {

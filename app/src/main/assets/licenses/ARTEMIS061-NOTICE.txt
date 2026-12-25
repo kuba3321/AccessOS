@@ -14,3 +14,13 @@ local synchronous release only upon positive evidence, transient summaries
 of direct prerequisites and a bounded alternative-step policy across pauses.
 AccessOS does not store plan files, invoke host tools or run a Python agent.
 Prior adaptations remain described in ARTEMIS060-NOTICE.txt.
+
+AccessOS 0.6.2 modifications at the same upstream revision
+Planner61, Scope61 and Runtime60 retain a protected graph and distinguish
+postponed goals from evidence. The Kotlin scheduler adds one bounded ready
+alternative, per-task retry checks, and pruned observations. Runtime60 adapts
+recent-state hints from agents/operator/prompts.py and bounded history from
+agents/flash/context_compressor.py. Perception62 and Hands60 use a local,
+per-observation index with reduced roles in the spirit of
+agents/explorer/screen_index.py. No upstream executable, ADB transport
+or cloud credentials are included.

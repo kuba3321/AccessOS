@@ -36,14 +36,22 @@ internal object Guard60 {
     private fun canonical(s:String)=java.text.Normalizer.normalize(s,java.text.Normalizer.Form.NFKC)
         .lowercase(java.util.Locale.ROOT).replace(Regex("""\p{Cf}"""),"")
     fun blockedLabel(s:String)=blocked.containsMatchIn(canonical(s))
-    fun privateText(s:String)=secret.containsMatchIn(canonical(s))
-    fun classify(i:Item60,op:String):Decision60 {
-        if(op !in i.ops || privateText(i.text) || blockedLabel(i.text+" "+i.state))return Decision60.DENY
+    fun privateText(s:String)=secret.containsMatchIn(canonical(s)) || SecureIdentity62.protected(s)
+    fun classify(i:Item60,op:String,g:Grant61?=null,view:View60?=null):Decision60 {
+        if(g?.allows(op)==false || "masked" in i.state.split(' '))return Decision60.DENY
+        if(g?.network==true && view?.dialog==true && op !in listOf("up","down","left","right"))return Decision60.DENY
+        if(op !in i.ops || privateText(i.text+" "+i.state) || Visual61.risky(i.text+" "+i.state))return Decision60.DENY
+        if(i.editable || op=="set_text"){
+            return if(op=="set_text" && i.editable && i.emptyEditor && g!=null && !g.network && view!=null &&
+                g.pkg==view.pkg && !view.dialog && i.text.length in 1..64 && !Mask62.risk(i.text+" "+i.state) &&
+                view.items.singleOrNull{it.editable}==i && distinct(view,i)) Decision60.ASK else Decision60.DENY
+        }
         if(op in listOf("up","down","left","right"))return Decision60.AUTO
-        if(op=="click"&&i.verifiedTab&&i.role=="Tab"&&i.text.isNotBlank())return Decision60.AUTO
+        if(op=="click" && view!=null && g!=null && PublicAccess62.canSwitch(view,i,g))return Decision60.AUTO
+        if(op=="click"&&i.verifiedTab&&view?.dialog!=true&&i.role=="Tab"&&i.text.isNotBlank())return Decision60.AUTO
         return Decision60.ASK
     }
-    fun safe(view:View60)=view.items.none{privateText(it.text+" "+it.state)} && view.width>0 && view.height>0
+    fun safe(view:View60)=SecureIdentity62.inspect(view)==IdentityDisposition62.PUBLIC && view.width>0 && view.height>0
     fun boundary(event:Int,change:Int)=event!=AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED ||
         change!=AccessibilityEvent.CONTENT_CHANGE_TYPE_TEXT
     fun sameRead(previous:View60,fresh:View60?)=fresh==previous
@@ -52,10 +60,8 @@ internal object Guard60 {
     }==1
     fun visualText(v:View60,text:String,box:Box60):Pair<String,Boolean>{
         require(text.isNotBlank() && !privateText(text))
-        // Explorer drops a duplicate only if the Android label overlaps this region.
-        val merged=Ground60.ocr(v,listOf(Item60("",text,"ocr","",box, emptyList())))
-        val match=merged.size==v.items.size && v.items.any{it.text.trim().equals(text.trim(),true)}
-        return if(match)Pair(text,true)
+        val matched=Ground60.reading(v,text,box)
+        return if(matched!=null && matched.role!="ocr")Pair(text,true)
             else Pair("To interpretacja obrazu. Mogę się mylić. "+text,false)
     }
     fun applied(before:View60,after:View60,m:Move60):Boolean {
@@ -63,13 +69,11 @@ internal object Guard60 {
         val old=before.items.singleOrNull{it.id==m.id}?:return false
         val item=after.items.singleOrNull{it.id==m.id}?:return false
         if(old.box!=item.box||old.role!=item.role||m.op !in old.ops)return false
-        if(m.op=="set_text")return item.text.substringBefore(" · ")==m.value && item.text!=old.text
+        if(m.op=="set_text")return old.emptyEditor && !item.emptyEditor && item.editable && item.text.substringBefore(" · ")==m.value && item.text!=old.text
+        if(m.op=="progress")return Slider62.applied(old,item,m.value)
         if(old.text!=item.text || old.state==item.state)return false
         fun flag(i:Item60)=i.state.split(' ').firstOrNull{it.startsWith("checked=")}
         return when(m.op){
-            "progress"-> item.state.substringAfter("current=","").substringBefore(' ').toFloatOrNull()?.let{
-                it.isFinite()&&it==m.value.toFloatOrNull()
-            }==true
             "toggle"->setOf(flag(item),flag(old))==setOf("checked=true","checked=false")
             else->false
         }
@@ -125,30 +129,72 @@ internal object Wire60 {
             }
         }
     }
-    fun packet(task:Task50,seq:Int,app:String,view:View60,history:List<String>,photo:Photo60?, grant:Grant61?=null, phase:JSONObject?=null, offer:View60=view):JSONObject{
+    fun packet(task:Task50,seq:Int,app:String,view:View60,history:List<String>,photo:Photo60?, grant:Grant61?=null, phase:JSONObject?=null, offer:View60=view, available:Set<String>?=null):JSONObject{
         require(Guard60.safe(view)&&view.pkg==(grant?.takeIf{it.alias==app}?.pkg?:Apps60.packages[app])&&seq in 1..24)
         val mode=grant?.mode?:Access61.VISUAL
-        require(photo==null||mode==Access61.VISUAL)
+        require(grant==null || grant.alias==app && PublicAccess62.validMode(mode,grant.network,grant.autoTabs))
+        require(photo==null || mode==Access61.VISUAL && grant?.network!=true && Mask62.allowed(view))
+        val exposed=Disclosure62.exposed(view).associateBy{it.id}
         val nodes=JSONArray()
         var budget=23000
         val selected=Navigation61.selected(view)
         // Put the current page (with its actual content) ahead of destinations.
         for(item in offer.items.sortedByDescending{it.id==selected?.id}){
+            val original=view.items.singleOrNull{it.id==item.id}?:continue
+            require(item.copy(ops=original.ops)==original && original.ops.containsAll(item.ops))
+            val onlyWrite=item.id !in exposed
+            if(onlyWrite && (!item.emptyEditor || "set_text" !in item.ops ||
+                    Guard60.classify(original,"set_text",grant,view)!=Decision60.ASK))continue
+            val offeredOps=if(onlyWrite) listOf("set_text") else item.ops.filter{
+                mode.allows(it) && Guard60.classify(original,it,grant,view)!=Decision60.DENY &&
+                    (it !in listOf("click","toggle","progress","long") || Guard60.distinct(view,original))
+            }
+            val state=when{
+                onlyWrite->"write_only"
+                item.id==selected?.id->item.state+" · "+Navigation61.describe(view)
+                else->item.state
+            }
             val obj=JSONObject().put("id",item.id).put("role",clean(item.role,60))
-                .put("text",clean(item.text,300)).put("state",clean(
-                    if(item.id==selected?.id)item.state+" · "+Navigation61.describe(view) else item.state,120))
-                .put("box",box(view,item.box)).put("ops",JSONArray(item.ops.filter{ mode.allows(it)&&Guard60.classify(item,it)!=Decision60.DENY }))
+                .put("text",clean(item.text,300)).put("state",clean(state,120))
+                .put("box",box(view,item.box)).put("ops",JSONArray(offeredOps))
             budget-=obj.toString().length+1
             if(budget<0)break
             nodes.put(obj)
         }
-        val ops=operations(view,mode,photo!=null).filter{grant!=null||!it.startsWith("swipe_")}
+        val ops=operations(view,mode,photo!=null).filter{
+            (available==null || it in available) && (grant?.allows(it)?:!it.startsWith("swipe_")) &&
+                (it!="vision" || Mask62.allowed(view))
+        }
         val screen=JSONObject().put("phase",phase).put("app",app).put("dialog",view.dialog).put("nodes",nodes)
             .put("ops",JSONArray(ops)).put("trail",JSONArray(history.map{clean(it,160)}))
             .put("image",photo?.let{require(it.view==view);Base64.encodeToString(it.jpeg,Base64.NO_WRAP)}?:"")
         return JSONObject().put("text",task.goal).put("history",JSONArray()).put("voices",JSONArray(listOf("local")))
             .put("task",JSONObject().put("id",task.id).put("seq",seq).put("tools",JSONArray(task.offered.filter{it.startsWith("app_")})))
             .put("screen",screen)
+    }
+    /** A reply cannot add a command, address a withheld node or choose the
+     * next app. Check against this exact offer, not just Android capabilities. */
+    fun authorized(body:String,view:View60,screen:JSONObject):Move60 {
+        val proposal=parse(body,view)
+        val reply=JSONObject(body)
+        val phase=screen.getJSONObject("phase")
+        val expected=when(proposal.op){
+            "defer"->phase.getString("defer").also{require(it.isNotBlank() && reply.length()==2)}
+            "done","read_image"->phase.getString("next")
+            else->""
+        }
+        require(if(expected.isEmpty()) !reply.has("advance") else reply.getString("advance")==expected)
+        fun offered(options:JSONArray)=(0 until options.length()).any{options.getString(it)==proposal.op}
+        if(proposal.id.isNotEmpty()){
+            val nodes=screen.getJSONArray("nodes")
+            val node=(0 until nodes.length()).map{nodes.getJSONObject(it)}.single{it.getString("id")==proposal.id}
+            require(if(proposal.op=="done")node.getString("state")!="write_only" else offered(node.getJSONArray("ops")))
+        }else when(proposal.op){
+            "defer","abort"->require(proposal==Move60(proposal.op))
+            "read_image"->require(screen.getString("image").isNotEmpty())
+            else->require(offered(screen.getJSONArray("ops")))
+        }
+        return proposal
     }
     fun parse(body:String,view:View60):Move60 {
         val json=JSONObject(body)
@@ -168,11 +214,11 @@ internal object Wire60 {
 // Delay observation, never replay a pending action. A permanent pane is observed as-is.
 internal class Settling60 {
     private var until=0L
-    fun opened(now:Long){until=now+1650}
+    fun opened(now:Long){until=now+360}
     fun event(type:Int,change:Int,now:Long){
         if(type!=AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED)return
-        if(change and AccessibilityEvent.CONTENT_CHANGE_TYPE_PANE_APPEARED!=0)until=now+6500
-        if(change and AccessibilityEvent.CONTENT_CHANGE_TYPE_PANE_DISAPPEARED!=0)until=now+320
+        if(change and AccessibilityEvent.CONTENT_CHANGE_TYPE_PANE_APPEARED!=0)until=now+650
+        if(change and AccessibilityEvent.CONTENT_CHANGE_TYPE_PANE_DISAPPEARED!=0)until=now+180
     }
     fun busy(now:Long)=now<until
 }

@@ -19,6 +19,37 @@ import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction as A
 import android.view.accessibility.AccessibilityWindowInfo as Window
 
 internal class TabBar61 private constructor(private val rows: Int, private val columns: Int) {
+    private val cells = mutableMapOf<Int, Item60>()
+    private var selectedCount = 0
+    private var invalid = false
+    fun addExternal(row: Int, column: Int, item: Item60, selected: Boolean) {
+        val flags = item.state.split(' ').filter { it.isNotBlank() && !it.startsWith("parent=") }
+        if (selected) selectedCount++
+        if (!tab(row, column, 1, 1, item.ops, selected) || item.editable || item.slider != null ||
+            flags != (if (selected) listOf("selected") else emptyList()) ||
+            item.text.length !in 1..48 || !Ground60.safeLabel(item.text) || Mask62.risk(item.text) ||
+            cells.put(row * columns + column, item) != null) invalid = true
+    }
+
+    fun externalIds(group: List<Item60>): Set<String> {
+        if (invalid || cells.size != rows * columns || selectedCount != 1 ||
+            cells.values.distinctBy { it.text.trim().lowercase() }.size != cells.size) return emptySet()
+        val boxes = mutableListOf<Box60>()
+        for (item in cells.values) {
+            if (group.singleOrNull { it.id == item.id } != item ||
+                !HandsPolicy60.clear(item.box, item.box, boxes)) return emptySet()
+            boxes += item.box
+        }
+        for (caption in group) {
+            if (caption in cells.values) continue
+            val owner = cells.values.singleOrNull { caption.state == "parent=" + it.id } ?: return emptySet()
+            if (caption.ops.isNotEmpty() || caption.editable || caption.slider != null ||
+                caption.role !in listOf("TextView", "ImageView") || caption.text != owner.text ||
+                !HandsPolicy60.clear(caption.box, owner.box, emptyList())) return emptySet()
+        }
+        return cells.values.mapTo(mutableSetOf()) { it.id }
+    }
+
     fun tab(row: Int, column: Int, height: Int, width: Int, actions: List<String>, selected: Boolean = false) =
         row in 0 until rows && column in 0 until columns && width == 1 && height == 1 &&
             (actions == listOf("click") || (selected && actions.isEmpty()))
@@ -37,6 +68,12 @@ internal class TabBar61 private constructor(private val rows: Int, private val c
 
 /** Called by the authorised coordinator. Android handles never live beyond a single call. */
 internal class Hands60(private val service: AccessibilityService, private val permitted: () -> Boolean = {true}, private val revision: () -> Long) : Observation60, Actuator60 {
+    var handoffRequired = false
+        private set
+    private fun protectedWindow(): Boolean {
+        handoffRequired = true
+        return false
+    }
     override val capabilities = setOf("home","back","click","long","toggle","set_text","progress","up","down","left","right")
     override fun observe(pkg: String): View60? = try {
         if (Build.VERSION.SDK_INT < 34) null else inspect(pkg, null)?.view
@@ -45,6 +82,10 @@ internal class Hands60(private val service: AccessibilityService, private val pe
     override fun dispatch(before: View60, move: Move60): Dispatch60 {
         if (Build.VERSION.SDK_INT < 34 || move.op !in capabilities) return Dispatch60.UNSUPPORTED
         val fresh = inspect(before.pkg, move.id) ?: return Dispatch60.STALE
+        if (move.op == "set_text" && fresh.view.items.singleOrNull { it.id == move.id }?.emptyEditor != true)
+            return Dispatch60.STALE
+        if (move.op == "progress" && fresh.view.items.singleOrNull { it.id == move.id }
+                ?.let { Slider62.permits(it, move.value) } != true) return Dispatch60.STALE
         if (!HandsPolicy60.permits(before, fresh.view, move) || revision() != before.revision || !permitted()) return Dispatch60.STALE
         val accepted = when (move.op) {
             "home" -> service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
@@ -98,6 +139,7 @@ internal class Hands60(private val service: AccessibilityService, private val pe
             if (node.windowId != window.id) return null
             val owner = node.packageName?.toString() ?: return null
             if (owner != (if (overlay) service.packageName else pkg)) return null
+            if (!overlay && Mask62.forbidden(window.title?.toString().orEmpty())) return null
             if (window.isActive) root = node
             layers += Layer60(window.id, owner, rect.box(), window.isActive, window.isFocused, overlay, window.parent?.id)
         }
@@ -113,18 +155,27 @@ internal class Hands60(private val service: AccessibilityService, private val pe
 
     @TargetApi(34)
     private fun inspect(pkg: String, requested: String?): Capture? {
+        handoffRequired = false
         val rev = revision()
         val (surface, root) = foreground(pkg) ?: return null
         val window = surface.target.id
         val items = mutableListOf<Item60>()
+        val system = pkg in Apps60.packages.values
         var selected: Node? = null
         var visited = 0
 
         fun visit(node: Node, depth: Int, parent: String, tabs: TabBar61? = null): Boolean {
-            if (++visited > 512 || depth > 32 || node.windowId != window || node.packageName?.toString() != pkg ||
-                !HandsPolicy60.safeInput(node.inputType, node.isPassword, node.isAccessibilityDataSensitive)) return false
+            if (++visited > 512 || depth > 32 || node.windowId != window || node.packageName?.toString() != pkg) return false
+            if (!HandsPolicy60.safeInput(node.inputType, node.isPassword, node.isAccessibilityDataSensitive))
+                return protectedWindow()
             var context = parent
             val name = node.className?.toString() ?: "View"
+            val resource = node.viewIdResourceName
+            val editable = node.isEditable || node.inputType != 0 || name.endsWith("EditText") ||
+                node.actionList.any { it.id == Action.ACTION_SET_TEXT.id }
+            val metadata = listOfNotNull(name.substringAfterLast('.'), resource?.substringAfterLast('/'),
+                node.paneTitle, node.containerTitle, node.tooltipText, node.error).joinToString(" ")
+            if (Mask62.forbidden(metadata)) return protectedWindow()
             val cell = node.collectionItemInfo
             // Transparent wrappers may separate a tab from its bar. A nested collection
             // or another actionable item ends that relationship.
@@ -132,40 +183,66 @@ internal class Hands60(private val service: AccessibilityService, private val pe
             val childTabs = when {
                 !node.isEnabled || !node.isVisibleToUser -> null
                 collection != null -> TabBar61.from(name, collection.rowCount, collection.columnCount)
-                cell != null || node.isClickable || node.isLongClickable || node.isEditable || node.isScrollable -> null
+                cell != null || node.isClickable || node.isLongClickable || editable || node.isScrollable -> null
                 else -> tabs
             }
             if (node.isVisibleToUser) {
+                val role = Perception62.role(name, pkg, resource)
+                val slider = node.slider62()
+                val text = listOfNotNull(node.text, node.contentDescription, node.hintText)
+                    .map { it.toString().trim() }.filter { it.isNotEmpty() }.distinct().joinToString(" · ")
+                    .ifBlank {
+                        if (role == "ImageView" || role == "ImageButton" || slider != null)
+                            node.tooltipText?.toString()?.trim().orEmpty() else ""
+                    }
+                val masked = Mask62.risk(metadata)
+                val actions = if (masked) emptyList() else node.actions60().keys.toList()
+                val state = node.state60(actions.isEmpty(), editable, slider, masked)
+                if (Mask62.forbidden("$text $state")) return protectedWindow()
                 val rect = Rect().apply { node.getBoundsInScreen(this) }
                 val area = surface.target.box
                 if (rect.intersect(area.left, area.top, area.right, area.bottom) &&
                     rect.intersect(0, 0, surface.display.right, surface.display.bottom) && !rect.isEmpty) {
-                    val text = listOfNotNull(node.text, node.contentDescription, node.hintText)
-                        .map { it.toString().trim() }.filter { it.isNotEmpty() }.distinct().joinToString(" · ")
-                    val actions = node.actions60().keys.toList()
-                    val state = node.state60(actions.isEmpty())
                     if (text.isNotEmpty() || actions.isNotEmpty() || state.isNotEmpty()) {
                         if (items.size >= 160 || text.length > 512) return false
                         val id = "n" + (items.size + 1).toString().padStart(2, '0')
-                        val inferredTab = pkg in Apps60.packages.values && !surface.dialog && tabs != null && cell != null && collection == null &&
-                            !node.isEditable && !node.isCheckable && !node.isLongClickable && !node.isScrollable &&
+                        val candidate = !surface.dialog && tabs != null && cell != null && collection == null &&
+                            !editable && !node.isCheckable && !node.isLongClickable && !node.isScrollable &&
                             node.rangeInfo == null && text.isNotBlank() &&
                             tabs.tab(cell.rowIndex, cell.columnIndex, cell.rowSpan, cell.columnSpan, actions, node.isSelected)
-                        val role = if (inferredTab) "Tab" else name.substringAfterLast('.')
+                        val inferredTab = system && candidate
                         val tags = if (parent.isEmpty()) state else "parent=$parent $state".trim()
                         if (tags.length > 160 || role.length > 64) return false
                         val offeredActions = if (inferredTab && node.isSelected) emptyList() else actions
-                        items += Item60(id, text, role, tags, rect.box(), offeredActions, verifiedTab = inferredTab)
+                        val item = Item60(id, text, if (inferredTab) "Tab" else role, tags, rect.box(), offeredActions,
+                            verifiedTab = inferredTab, slider = slider, editable = editable,
+                            emptyEditor = editable && node.isEditable && node.isEnabled &&
+                                (node.text.isNullOrEmpty() || node.isShowingHintText) &&
+                                text == node.hintText?.toString()?.trim() && text.isNotBlank())
+                        items += item
+                        if (!system && candidate && node.isEnabled)
+                            tabs.addExternal(cell.rowIndex, cell.columnIndex, item, node.isSelected)
                         if (id == requested) selected = node
                         context = id
                     }
-                }
+                } else if (editable || "masked" in state || Mask62.risk("$text $state")) return false
             }
             val descendants=items.size
             val count = node.childCount
             if (count !in 0..256) return false
             for (index in 0 until count) {
                 if (!visit(node.getChild(index, 0) ?: return false, depth + 1, context, childTabs)) return false
+            }
+            val group = items.subList(descendants, items.size)
+            if (context != parent && group.size == 1)
+                items[descendants - 1] = Perception62.caption(items[descendants - 1], group)
+            if (!system && collection != null && childTabs != null) {
+                val external = childTabs.externalIds(group)
+                for (j in descendants until items.size) if (items[j].id in external) {
+                    val item = items[j]
+                    val selectedTab = "selected" in item.state.split(' ')
+                    items[j] = item.copy(role = "Tab", externalTab = true, ops = if (selectedTab) emptyList() else item.ops)
+                }
             }
             if(name=="android.widget.HorizontalScrollView"&&node.isEnabled&&node.isVisibleToUser&&
                 node.viewIdResourceName?.startsWith("$pkg:id/")==true && !surface.dialog){
@@ -184,17 +261,20 @@ internal class Hands60(private val service: AccessibilityService, private val pe
 
     @TargetApi(34)
     @Suppress("DEPRECATION")
-    private fun Node.state60(noAction: Boolean) = buildList {
+    private fun Node.state60(noAction: Boolean, editable: Boolean, slider: Slider62?, mask: Boolean) = buildList {
+        if (mask) add("masked")
         if (!isEnabled) add("disabled")
         if (noAction && (isClickable || isLongClickable || isScrollable)) add("interactive")
         if (isCheckable) add("checked=$isChecked")
         if (isSelected) add("selected")
-        if (isEditable) add("editable")
+        if (editable) add("editable")
         if (isFocused) add("focused")
         if (isHeading) add("heading")
-        rangeInfo?.let { add("range=${it.min}..${it.max} current=${it.current}") }
+        if (slider != null) add(if (slider.valid) slider.description() else "range=unknown")
         stateDescription?.let { add(it.toString()) }
     }.joinToString(" ")
+
+    private fun Node.slider62() = rangeInfo?.let { Slider62(it.min, it.max, it.current, it.type) }
 
     private fun Node.actions60(): Map<String, Int> {
         if (!isEnabled) return emptyMap()
@@ -202,6 +282,11 @@ internal class Hands60(private val service: AccessibilityService, private val pe
         val ops = linkedMapOf<String, Int>()
         fun offer(op: String, action: Action) {
             if (action.id in supported) ops[op] = action.id
+        }
+        // A scroll on a slider is a mutation. Never expose it as automatic navigation.
+        if (rangeInfo != null || Action.ACTION_SET_PROGRESS.id in supported) {
+            if (!isEditable && slider62()?.valid == true) offer("progress", Action.ACTION_SET_PROGRESS)
+            return ops
         }
         offer(if (isCheckable) "toggle" else "click", Action.ACTION_CLICK)
         offer("long", Action.ACTION_LONG_CLICK)
@@ -218,7 +303,6 @@ internal class Hands60(private val service: AccessibilityService, private val pe
             offer(prev, Action.ACTION_SCROLL_BACKWARD)
         }
         if (isEditable) offer("set_text", Action.ACTION_SET_TEXT)
-        if (rangeInfo != null) offer("progress", Action.ACTION_SET_PROGRESS)
         return ops
     }
 
@@ -230,9 +314,7 @@ internal class Hands60(private val service: AccessibilityService, private val pe
                 Bundle().apply { putCharSequence(Node.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, move.value) }
             }
             "progress" -> {
-                val info = node.rangeInfo ?: return false
-                if (!HandsPolicy60.progress(move.value, info.min, info.max,
-                    info.type == Node.RangeInfo.RANGE_TYPE_INT)) return false
+                if (node.slider62()?.accepts(move.value) != true) return false
                 Bundle().apply { putFloat(Node.ACTION_ARGUMENT_PROGRESS_VALUE, move.value.toFloat()) }
             }
             else -> null
@@ -255,7 +337,7 @@ internal class Hands60(private val service: AccessibilityService, private val pe
             }
             val gesture = GestureDescription.Builder().setDisplayId(Display.DEFAULT_DISPLAY)
                 .addStroke(GestureDescription.StrokeDescription(path, 0, if (swipe) 320L else 60L)).build()
-            if (foreground(before.view.pkg)?.first != surface || revision() != fresh.view.revision ||
+            if (!authorized() || foreground(before.view.pkg)?.first != surface || revision() != fresh.view.revision ||
                 SystemClock.uptimeMillis() - latest.capturedAt !in 0L..2500L || !permitted()) return Dispatch60.STALE
             if (service.dispatchGesture(gesture, null, null)) Dispatch60.ACCEPTED else Dispatch60.UNKNOWN
         } catch (_: RuntimeException) { Dispatch60.UNKNOWN }

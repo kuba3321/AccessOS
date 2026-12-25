@@ -11,7 +11,8 @@ import kotlin.math.abs
 // Keep separate Android nodes and never give OCR text an action.
 internal object Ground60 {
     // Hash original ARGB on the encoder thread. Never keep a second copy of the full bitmap.
-    fun rawStamp(width: Int, height: Int, read: (Int, IntArray) -> Unit): String {
+    fun rawStamp(width: Int, height: Int, afterHash: (Int, IntArray) -> Unit = { _, _ -> },
+        read: (Int, IntArray) -> Unit): String {
         require(width in 1..16384 && height in 1..16384 && width.toLong() * height <= 8_000_000)
         val digest = MessageDigest.getInstance("SHA-256")
         val row = IntArray(width)
@@ -27,6 +28,7 @@ internal object Ground60 {
                     bytes[i * 4 + 3] = pixel.toByte()
                 }
                 digest.update(bytes)
+                afterHash(y, row)
             }
             return Base64.getEncoder().encodeToString(digest.digest())
         } finally {
@@ -56,7 +58,7 @@ internal object Ground60 {
     }
     private val scrollOps = setOf("up", "down", "left", "right")
 
-    fun unmapped(view: View60, box: Box60) = box.inside(view) &&
+    fun unmapped(view: View60, box: Box60) = Mask62.clear(view, box) &&
         view.items.none { it.control() && it.box.intersection(box) > 0 }
 
     fun equalRows(region: Box60, read: (Int, IntArray, IntArray) -> Unit): Boolean {
@@ -76,9 +78,10 @@ internal object Ground60 {
     }
 
     fun match(view: View60, box: Box60): Item60? {
-        if (!box.inside(view)) return null
+        val mask = Mask62.plan(view) ?: return null
+        if (!mask.clear(box)) return null
         val node = view.items.singleOrNull { it.control() && it.box.intersection(box) > 0 } ?: return null
-        if ("click" !in node.ops || !node.box.inside(view) || node.role == "ocr" || node.id.isBlank() ||
+        if ("click" !in node.ops || !mask.clear(node.box) || node.role == "ocr" || node.id.isBlank() ||
             view.items.count { it.id == node.id } != 1) return null
         // A small caption can name a large control. Its centre and most of
         // the caption must be inside that one control, not just touch it.
@@ -97,25 +100,27 @@ internal object Ground60 {
         if (text.isBlank() || text.length > 256 || unsafe.containsMatchIn(text)) return false
         val normalized = Normalizer.normalize(text, Normalizer.Form.NFKC)
         return normalized.length <= 256 && !unsafe.containsMatchIn(normalized) &&
-            !Guard60.privateText(normalized.lowercase()) && !grouped.containsMatchIn(normalized)
+            !Mask62.forbidden(normalized) && !grouped.containsMatchIn(normalized)
     }
 
     fun reading(view: View60, text: String, box: Box60): Item60? {
-        if (!box.inside(view) || !safeLabel(text)) return null
+        val mask = Mask62.plan(view) ?: return null
+        if (!mask.clear(box) || !safeLabel(text)) return null
         val label = clean(text)
         // A whole-screen OCR box that happens to contain one matching caption is
         // insufficient evidence. Require most of this line in one matching node.
         return view.items.singleOrNull { item ->
-            item.role != "ocr" && item.box.inside(view) && clean(item.text).equals(label, ignoreCase = true) &&
+            item.role != "ocr" && mask.clear(item.box) && clean(item.text).equals(label, ignoreCase = true) &&
                 item.box.intersection(box) >= box.area * 0.75
         } ?: Item60("", label, "ocr", "", box, emptyList())
     }
 
     fun ocr(view: View60, lines: List<Item60>): List<Item60> {
+        val mask = Mask62.plan(view) ?: return view.items
         val merged = view.items.toMutableList()
         var next = 1
         for (line in lines.take(40)) {
-            if (!line.box.inside(view) || !safeLabel(line.text)) continue
+            if (!mask.clear(line.box) || !safeLabel(line.text)) continue
             val label = clean(line.text)
             if (merged.any { item ->
                     item.box.inside(view) && clean(item.text).equals(label, ignoreCase = true) &&
@@ -130,7 +135,7 @@ internal object Ground60 {
     // A read can survive layout outside its region. It still needs a second capture
     // and exact pixel comparison. This exemption never authorises gestures.
     fun sameRegion(before: View60, after: View60, box: Box60): Boolean {
-        if (!box.inside(before) || before.copy(items=after.items) != after ||
+        if (!Mask62.clear(before, box) || !Mask62.sameZones(before, after) || before.copy(items=after.items) != after ||
             before.items.size != after.items.size) return false
         return before.items.indices.all { i ->
             val old = before.items[i]
@@ -162,7 +167,8 @@ internal object Ground60 {
     fun sameCrop(before: Photo60, after: Photo60, box: Box60): Boolean? {
         val view = before.view
         if (view.copy(items = after.view.items, revision = after.view.revision) != after.view ||
-            !box.inside(view) || before.jpeg.size !in 1..240_000 || after.jpeg.size !in 1..240_000 ||
+            !Mask62.clear(view, box) || !Mask62.sameZones(view, after.view) ||
+            before.jpeg.size !in 1..240_000 || after.jpeg.size !in 1..240_000 ||
             before.stamp != stamp(before.jpeg) || after.stamp != stamp(after.jpeg)) return null
         if (before.stamp == after.stamp) return before.jpeg.contentEquals(after.jpeg)
         return try {

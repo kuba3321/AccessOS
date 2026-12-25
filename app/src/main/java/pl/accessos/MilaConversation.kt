@@ -207,6 +207,8 @@ internal class MilaConversation(
         // It must never enter provider history or trigger another answer.
         if (control == MilaInterruption.PAUSE) { state("Wstrzymano"); return listen() }
         android.util.Log.i("MilaTiming", "final")
+        if (profile != null && Guard60.privateText(text))
+            return fail("Dane logowania i kody zostaw w telefonie. Podaj cel bez danych poufnych.")
         val id = session.begin(text)
         announced=false
         work = id

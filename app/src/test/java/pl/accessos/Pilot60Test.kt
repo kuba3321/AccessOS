@@ -19,9 +19,9 @@ class Pilot60Test {
     @Test fun temporaryPaneBlocksOnlyBoundedObservation(){
         val settle=Settling60()
         settle.opened(10)
-        assertTrue(settle.busy(750))
+        assertTrue(settle.busy(250))
         settle.event(TYPE_WINDOW_STATE_CHANGED,CONTENT_CHANGE_TYPE_PANE_APPEARED,1100)
-        assertTrue(settle.busy(5520))
+        assertTrue(settle.busy(1450))
         settle.event(TYPE_WINDOW_STATE_CHANGED,CONTENT_CHANGE_TYPE_PANE_DISAPPEARED,6010)
         assertTrue(settle.busy(6040))
         assertFalse(settle.busy(6600))

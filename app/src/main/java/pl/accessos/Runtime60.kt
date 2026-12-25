@@ -2,6 +2,7 @@
 // AccessOS changes: Kotlin, one action per snapshot, transient structural history,
 // positive evidence only, no generic tool execution. See assets/licenses/ARTEMIS060-NOTICE.txt.
 // AccessOS 0.6.1 adds checkpoints, pause and alternate attempts. See ARTEMIS061-NOTICE.txt.
+// AccessOS 0.6.2 keeps retry protection across branches and limits context to the live goal.
 package pl.accessos
 
 /** One bounded task on the control looper. The caller verifies consent and re-reads
@@ -13,7 +14,9 @@ internal class Runtime60(
 ) {
     // Fingerprints can veto a retry but can never establish freshness or prove success.
     private data class Page(val pkg: String, val dialog: Boolean, val width: Int, val height: Int, val nodes: List<Int>)
-    private data class Edge(val op: String, val target: String = "", val box: Box60? = null)
+    private data class Anchor(val role: String, val label: Int, val box: Box60)
+    private data class Edge(val op: String, val target: String = "", val box: Box60? = null,
+                            val anchor: Anchor? = null)
     private data class Step(val page: Page, val edge: Edge, val action: String)
 
     private val start = now()
@@ -23,6 +26,8 @@ internal class Runtime60(
     private val attempts = mutableListOf<Step>()
     private val trail = ArrayDeque<String>()
     private var offered: View60? = null
+    private var offeredAlternative: String? = null
+    private var independent = false
     private var requested: View60? = null
     private var visual = false
     private var liveTab:String?=null
@@ -48,7 +53,7 @@ internal class Runtime60(
         // One observation before immediately undoing a verified tab change.
         // Match names, not recycled Android indices. A deliberate wait releases the edge.
         reverseId=transition?.let { (from,to) ->
-            if(selected?.text==to) view.items.singleOrNull { it.verifiedTab && it.text==from }?.id else null
+            if(selected?.text==to) view.items.singleOrNull { (it.verifiedTab || it.externalTab) && it.text==from }?.id else null
         }
         transition=null
         // ARTEMIS Operator's recent match and historical-state hint. Compare trees,
@@ -66,11 +71,16 @@ internal class Runtime60(
         val operation = when (prior.edge.op) {
             "replan" -> "odrzucono powtórkę ${prior.action}, wybierz inny krok"
             "pause" -> "pauza, odczytaj ponownie"
+            "defer" -> "odłożono podcel, teraz niezależny odczyt"
             "done", "read_image" -> "odczyt ${prior.action}"
             else -> "próba ${prior.action}"
         }
+        val alternate = when (prior.edge.op) {
+            "pause", "done", "read_image", "replan", "vision", "defer" -> ""
+            else -> if (match >= 0) ". Sprawdź odczyt lub wybierz inną drogę." else ""
+        }
         if (trail.size == 8) trail.removeFirst()
-        trail.addLast("${attempts.size}. $source, $operation — $effect".take(160))
+        trail.addLast("${attempts.size}. $source, $operation — $effect$alternate".take(160))
         return true
     }
 
@@ -83,9 +93,22 @@ internal class Runtime60(
         if (attempts.size + 1 >= maxSteps) return false
         if (edge.op == "vision") return !visual && attempts.lastOrNull()?.edge?.op != "vision"
         val page = view.page()
-        val count = attempts.count { it.page == page && it.edge.repeats(edge) }
+        val count = attempts.count { it.matches(page, edge) }
         return count < if (edge.op == "wait") 2 else 1
     }
+
+    // A changed focus or an extra label may renumber a control. Its local signature
+    // can block a second dispatch, never authorize one or count as evidence.
+    private fun Item60.edge(op: String): Edge {
+        val action = if (op == "toggle") "click" else op
+        val anchor = if (!verifiedTab && !externalTab && (action == "click" || action == "long"))
+            Anchor(role, text.hashCode(), box) else null
+        return Edge(action, id, anchor = anchor)
+    }
+
+    private fun Step.matches(here: Page, next: Edge): Boolean =
+        page == here && edge.repeats(next) ||
+            page.pkg == here.pkg && edge.op == next.op && next.anchor != null && edge.anchor == next.anchor
 
     private fun Edge.repeats(other: Edge): Boolean {
         if (box == null || other.box == null) return this == other
@@ -107,12 +130,14 @@ internal class Runtime60(
     private fun consume(view: View60, edge: Edge, action: String) {
         if (edge.op=="click") {
             val from=Navigation61.selected(view)
-            val to=view.items.singleOrNull { it.verifiedTab && it.id==edge.target }
+            val to=view.items.singleOrNull { (it.verifiedTab || it.externalTab) && it.id==edge.target }
             if(from!=null && to!=null && from.text!=to.text)transition=from.text to to.text
         }
         attempts.add(Step(view.page(), edge, action))
         requested = if (edge.op == "vision") view.tree() else null
         offered = null
+        offeredAlternative = null
+        liveTab = null
         visual = false
     }
 
@@ -127,7 +152,7 @@ internal class Runtime60(
             if (value.length > 180 || value.any { it.isISOControl() } || Guard60.privateText(value)) return null
             if (op != "tap") return if (value.isBlank()) null else Edge(op, box = box)
             val hit = view.hit(box) ?: return Edge("tap", box = box)
-            return Edge("click", hit.id)
+            return hit.edge("click")
         }
         if (box != null) return null
         if (op == "open") return if (id.isEmpty() && value.isNotBlank()) Edge(op, value) else null
@@ -143,8 +168,7 @@ internal class Runtime60(
         if (op == "done") return if (item.text.isNotBlank() || item.state.isNotBlank()) Edge(op, id) else null
         if (op !in item.ops) return null
         return when (op) {
-            "toggle", "click" -> Edge("click", id)
-            "long", "up", "down", "left", "right", "set_text", "progress" -> Edge(op, id)
+            "toggle", "click", "long", "up", "down", "left", "right", "set_text", "progress" -> item.edge(op)
             else -> null
         }
     }
@@ -164,20 +188,58 @@ internal class Runtime60(
         val tab=liveTab?:return trail.toList()
         return trail.toList().takeLast(7)+"Otwarta zakładka $tab. done z tym id czyta zawartość strony. Jeśli konieczny powrót do poprzedniej zakładki, najpierw wait."
     }
-    fun available(view:View60):View60{
-        require(view==offered)
-        val page=view.page()
-        val used=attempts.filter{it.page==page}.map{it.edge}.toSet()
-        return view.copy(items=view.items.map{i->
-            i.copy(ops=i.ops.filter{op->!(op=="click" && i.id==reverseId) && Edge(if(op=="toggle")"click" else op,i.id) !in used})
+    // Narrow the controller's offer only. A visual target is checked again once known.
+    fun availableOps(view: View60, ops: Set<String>): Set<String> {
+        if (!active() || offered != view) return emptySet()
+        return ops.filterTo(linkedSetOf()) { op ->
+            when (op) {
+                "wait", "back", "home", "vision" -> allows(view, Move60(op))
+                "tap", "swipe_up", "swipe_down", "swipe_left", "swipe_right" ->
+                    visual && !view.dialog && attempts.size + 1 < maxSteps
+                else -> true
+            }
+        }
+    }
+
+    fun available(view: View60): View60 {
+        require(view == offered)
+        val page = view.page()
+        val canAct = active() && attempts.size + 1 < maxSteps
+        return view.copy(items = view.items.map { item ->
+            item.copy(ops = item.ops.filter { op ->
+                val edge = item.edge(op)
+                canAct && !(edge.op == "click" && item.id == reverseId) && attempts.none { it.matches(page, edge) }
+            })
         })
+    }
+
+    // The operator may yield to exactly one alternative offered on this observation.
+    // Share the replan budget and reserve at least one read for every open milestone.
+    private fun canDefer(remaining: Int) = active() && offered?.dialog == false &&
+        replans < 2 && remaining >= 2 && attempts.size + 1 + remaining <= maxSteps
+
+    fun offerDefer(alias: String?, remaining: Int): String? {
+        offeredAlternative = alias?.takeIf { canDefer(remaining) }
+        return offeredAlternative
+    }
+
+    fun defer(view: View60, alias: String, remaining: Int): Boolean {
+        if (offered != view || offeredAlternative != alias || !canDefer(remaining)) return false
+        replans++
+        consume(view, Edge("defer"), "defer")
+        independent = true
+        trail.clear()
+        return true
     }
 
     /** After a checked intermediate read, reserve at least one decision for the next goal. */
     fun advance(view: View60, move: Move60): Boolean {
         if (move.op != "done" && move.op != "read_image") return false
         if (attempts.size + 1 >= maxSteps || !allows(view, move)) return false
-        consume(view, Edge(move.op), move.op)
+        val action = if (independent) "${move.op}, wróć do odłożonego celu inną drogą" else move.op
+        consume(view, Edge(move.op), action)
+        independent = false
+        trail.clear()
         return true
     }
 
@@ -185,7 +247,8 @@ internal class Runtime60(
     fun replan(view: View60, move: Move60): Boolean {
         if (!active() || view != offered || replans >= 2 || attempts.size + 1 >= maxSteps) return false
         val edge = resolve(view, move) ?: return false
-        if (allows(view, move) || attempts.none { it.page == view.page() && it.edge.repeats(edge) }) return false
+        val page = view.page()
+        if (allows(view, move) || attempts.none { it.matches(page, edge) }) return false
         replans++
         consume(view, Edge("replan"), move.op)
         return true
@@ -219,6 +282,8 @@ internal class Runtime60(
     fun stop() {
         stopped = true
         offered = null
+        offeredAlternative = null
+        independent = false
         requested = null
         visual = false
         attempts.clear()

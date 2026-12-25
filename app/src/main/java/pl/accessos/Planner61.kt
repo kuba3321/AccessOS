@@ -1,5 +1,6 @@
 // Copyright 2026 Google LLC (original ARTEMIS algorithms), Apache-2.0.
 // AccessOS changes: bounded Kotlin graph, local checks and transient result ledger.
+// 0.6.2: bounded reordering of ready goals without editing the graph or its proofs.
 // See assets/licenses/ARTEMIS061-NOTICE.txt.
 package pl.accessos
 
@@ -43,10 +44,16 @@ internal class Planner61 private constructor(
 
     // Pro checkpoint ledger. Only Android observations can populate it. A model
     // cannot update a past entry or mark a dependent milestone as verified.
+    private val originalOrder = pending.map { it.id }
+    private var reordered = false
     private val evidence = linkedMapOf<String, String>()
     private var paused = false
     private var stopped = false
     private var uncertainImage = false
+    private var postponed: String? = null
+    val completed get() = evidence.size
+    val remaining get() = pending.size
+    val nextApp get() = if (paused) null else pending.getOrNull(1)?.app
     val current get() = pending.firstOrNull()?.let { it.copy(dependsOn = it.dependsOn.toList()) }
     val outcome: Outcome61 get() = when {
         stopped -> Outcome61.STOPPED
@@ -64,6 +71,26 @@ internal class Planner61 private constructor(
         if (paused) return emptyList()
         val goal = current ?: return emptyList()
         return listOf(goal.objective) + goal.dependsOn.map { id -> "$id — ${evidence.getValue(id)}".bounded() }
+    }
+
+    // Pro's protected plan: promote only a ready milestone. Its prerequisites are
+    // already proved, so moving it earlier preserves the entire topological order.
+    // No nested deferral or bouncing between two blocked goals.
+    private fun alternative(): Subgoal61? {
+        if (paused || postponed != null) return null
+        return pending.drop(1).firstOrNull { evidence.keys.containsAll(it.dependsOn) }
+    }
+
+    val alternativeApp get() = alternative()?.app
+
+    fun defer(consume: (String) -> Boolean): Boolean {
+        val ready = alternative() ?: return false
+        if (!consume(ready.app)) return false
+        reordered = true
+        postponed = pending.first().id
+        pending.remove(ready)
+        pending.add(0, ready)
+        return true
     }
 
     // Checker checkpoint. Inconclusive evidence never releases a dependency.
@@ -95,6 +122,7 @@ internal class Planner61 private constructor(
         if (!safe(result)) return false
         evidence[goal.id] = result.bounded()
         pending.removeAt(0)
+        if (postponed == goal.id) postponed = null
         uncertainImage = false
         return true
     }
@@ -114,19 +142,23 @@ internal class Planner61 private constructor(
     /** Historical observations only. Do not infer completion of a mutation. */
     fun report(): String {
         val summary = when (outcome) {
-            Outcome61.COMPLETED -> "Odczytałam kolejno."
+            Outcome61.COMPLETED -> if(reordered)"Wyniki w kolejności planu." else "Odczytałam kolejno."
             Outcome61.PARTIAL -> "Wynik częściowy. Liczba odczytów ${evidence.size} z ${pending.size + evidence.size}."
             Outcome61.BLOCKED -> "Nie potwierdziłam żadnego odczytu."
             Outcome61.STOPPED -> return ""
         }
         val uncertainty = if (uncertainImage) " Odczyt z obrazu jest niepewny." else ""
-        return (summary + uncertainty + " " + evidence.values.joinToString(". ")).trim()
+        val readings = if (!reordered) evidence.values else originalOrder.mapIndexedNotNull { index,id ->
+            evidence[id]?.let { "Punkt ${index+1}. $it" }
+        }
+        return (summary + uncertainty + " " + readings.joinToString(". ")).trim()
     }
 
     fun stop() {
         stopped = true
         pending.clear()
         evidence.clear()
+        postponed = null
         uncertainImage = false
     }
 }

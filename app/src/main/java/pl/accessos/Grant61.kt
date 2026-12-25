@@ -17,11 +17,14 @@ internal enum class Access61 {
     }
 }
 
-internal data class Grant61(val pkg:String,val signer:String,val version:Long,val label:String,val mode:Access61){
+internal data class Grant61(val pkg:String,val signer:String,val version:Long,val label:String,val mode:Access61,
+    val network:Boolean=false,val autoTabs:Boolean=false){
     private val identity get()="$pkg/$signer/$version"
     val alias get()=Apps60.packages.entries.singleOrNull{it.value==pkg}?.key ?:
         ("x"+hash(identity.toByteArray()).take(8)+"_"+label.replace(Regex("""[^\p{L}\p{N}]+"""),"_").take(36))
-    val pin get()="$identity/$label"
+    val pin get()=(if(network)"public/" else "")+(if(autoTabs)"tabs/" else "")+"$identity/$label"
+    fun allows(op:String)=PublicAccess62.validMode(mode,network,autoTabs) && mode.allows(op) &&
+        (!network || PublicAccess62.safeOperation(op))
     fun permits(now:Grant61)=this==now
     companion object {
         private fun hash(bytes:ByteArray)=MessageDigest.getInstance("SHA-256").digest(bytes).joinToString(""){"%02x".format(it)}
@@ -33,20 +36,26 @@ internal data class Grant61(val pkg:String,val signer:String,val version:Long,va
                 "READ_PHONE_STATE","ACCESS_FINE_LOCATION","ACCESS_COARSE_LOCATION","RECORD_AUDIO","CAMERA","READ_CALENDAR","READ_EXTERNAL_STORAGE",
                 "MANAGE_EXTERNAL_STORAGE","READ_MEDIA_AUDIO","READ_MEDIA_IMAGES","READ_MEDIA_VIDEO","SYSTEM_ALERT_WINDOW","REQUEST_INSTALL_PACKAGES")}
         @Suppress("DEPRECATION")
-        fun inspect(c:Context,pkg:String,mode:Access61):Grant61? = runCatching {
+        fun inspect(c:Context,pkg:String,mode:Access61,autoTabs:Boolean=false):Grant61? = runCatching {
             if(Build.VERSION.SDK_INT<34 || pkg==c.packageName)return null
             val pm=c.packageManager
-            val data=pm.getPackageInfo(pkg,PackageManager.GET_SIGNING_CERTIFICATES or PackageManager.GET_PERMISSIONS)
+            val data=pm.getPackageInfo(pkg,PackageManager.GET_SIGNING_CERTIFICATES or PackageManager.GET_PERMISSIONS or PackageManager.GET_SERVICES)
             val info=data.applicationInfo?:return null
             val pinned=pkg in Apps60.packages.values
             val label=pm.getApplicationLabel(info).toString().trim()
+            val permissions=data.requestedPermissions.orEmpty().toSet()
+            val network=!pinned && PublicAccess62.INTERNET in permissions
             if(!info.enabled || (pinned && info.flags and ApplicationInfo.FLAG_SYSTEM==0) ||
-                (!pinned && !eligible(pkg,label,data.requestedPermissions.orEmpty().toSet())))return null
+                !PublicAccess62.validMode(mode,network,autoTabs) || (pinned && autoTabs))return null
+            if(network){
+                val servicePermissions=data.services.orEmpty().mapNotNull{it.permission}
+                if(!PublicAccess62.admit(pkg,label,permissions+servicePermissions))return null
+            }else if(!pinned && !eligible(pkg,label,permissions))return null
             val target=Apps60.launch(pm,pkg)?.component?:return null
             val activity=pm.getActivityInfo(target,0)
             if(!activity.enabled||!activity.exported||activity.packageName!=pkg)return null
             val signer=data.signingInfo?.apkContentsSigners?.singleOrNull()?:return null
-            Grant61(pkg,hash(signer.toByteArray()),data.longVersionCode,label,mode)
+            Grant61(pkg,hash(signer.toByteArray()),data.longVersionCode,label,mode,network,autoTabs)
         }.getOrNull()
     }
 }
@@ -70,23 +79,27 @@ internal object Registry61 {
         val visible=c.packageManager.queryIntentActivities(launch,0).map{it.activityInfo.packageName}
         return (visible+Apps60.packages.values).distinct().mapNotNull{Grant61.inspect(c,it,Access61.READ)}.sortedBy{it.label}
     }
-    fun change(c:Context,entry:Grant61,choice:Access61?):Boolean{
+    fun change(c:Context,entry:Grant61,choice:Access61?,autoTabs:Boolean=false):Boolean{
         NavService.current?.run60?.stop()
         val p=prefs(c)
         val key="pkg:"+entry.pkg
         if(choice==null){p.edit().remove(key).apply();return true}
         if(!enabled(c)||(!p.contains(key)&&grants(c).size>=8)||Grant61.inspect(c,entry.pkg,entry.mode)!=entry)return false
-        p.edit().putString(key,choice.name+"|"+entry.pin).apply()
+        val updated=Grant61.inspect(c,entry.pkg,choice,autoTabs)?:return false
+        if(updated!=entry.copy(mode=choice,autoTabs=autoTabs))return false
+        p.edit().putString(key,choice.name+"|"+updated.pin).apply()
         return true
     }
     fun current(c:Context,g:Grant61):Boolean=enabled(c)&&prefs(c).getString("pkg:"+g.pkg,null)==g.mode.name+"|"+g.pin &&
-        Grant61.inspect(c,g.pkg,g.mode)==g
+        Grant61.inspect(c,g.pkg,g.mode,g.autoTabs)==g
     fun grants(c:Context):Map<String,Grant61>{
         if(!enabled(c))return emptyMap()
         val list=prefs(c).all.mapNotNull{(key,value)->
             if(!key.startsWith("pkg:")||value !is String)return@mapNotNull null
             val mode=Access61.entries.find{it.name==value.substringBefore('|')}?:return@mapNotNull null
-            Grant61.inspect(c,key.removePrefix("pkg:"),mode)?.takeIf{it.pin==value.substringAfter('|')}
+            val saved=value.substringAfter('|')
+            val tabs=saved.removePrefix("public/").startsWith("tabs/")
+            Grant61.inspect(c,key.removePrefix("pkg:"),mode,tabs)?.takeIf{it.pin==saved}
         }
         if(list.size>8 || list.map{it.alias}.distinct().size!=list.size)return emptyMap()
         return list.associateBy{it.alias}

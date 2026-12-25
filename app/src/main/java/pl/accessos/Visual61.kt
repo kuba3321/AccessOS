@@ -15,8 +15,8 @@ internal object Visual61 {
         """autoryz|haslo|zalog|wylog|akceptuj|zgadzam|zatwierdz|potwierdz|confirm|accept|agree|subscribe|""" +
         """checkout|transfer|permission|sign out|log out|zamow|download|pobierz|odblokuj|unlock""")
     private val marks = Regex("""\p{M}+""")
-    private fun risky(text: String): Boolean {
-        val normalized = Normalizer.normalize(text, Normalizer.Form.NFKC)
+    fun risky(text: String): Boolean {
+        val normalized = Normalizer.normalize(text, Normalizer.Form.NFKC).replace(Regex("""\p{Cf}"""), "")
         val folded = Normalizer.normalize(normalized.lowercase().replace('ł', 'l'), Normalizer.Form.NFD)
             .replace(marks, "")
         return Guard60.blockedLabel(normalized) || highRisk.containsMatchIn(folded)
@@ -27,7 +27,7 @@ internal object Visual61 {
         return !view.dialog && view.pkg.isNotBlank() && view.window >= 0 &&
             view.width in 1..16384 && view.height in 1..16384 && view.width.toLong() * view.height <= 8_000_000 &&
             Guard60.safe(view) && move.id.isEmpty() && Ground60.safeLabel(move.value) &&
-            HandsPolicy60.clear(box, Box60(0, 0, view.width, view.height), emptyList())
+            Mask62.clear(view, box)
     }
 
     fun read(view: View60, move: Move60): Pair<String, Boolean>? {
@@ -36,6 +36,24 @@ internal object Visual61 {
         val item = Ground60.reading(view, move.value, box) ?: return null
         if (item.role != "ocr") return move.value to true
         return ("Odczytuję z obrazu. Mogę się mylić. " + item.text) to false
+    }
+
+    // A native unlabelled button gets a local one-shot confirmation. Its
+    // visual description never substitutes for the node in performAction.
+    fun iconQuestion(view: View60, move: Move60): String? {
+        if (move.op != "tap" || !valid(view, move) || move.value.length !in 1..72 ||
+            risky(move.value) || Mask62.risk(move.value)) return null
+        val b = move.box ?: return null
+        val hit = Ground60.match(view, b) ?: return null
+        if (hit.role !in setOf("ImageButton","ImageView","Button","View") || hit.text.isNotBlank() ||
+            hit.ops != listOf("click") || hit.slider != null || hit.editable || hit.verifiedTab || hit.externalTab ||
+            hit.state.split(' ').any{it.isNotBlank() && !it.startsWith("parent=")} ||
+            !HandsPolicy60.clear(b, hit.box, emptyList())) return null
+        fun area(x: Box60) = (x.right - x.left).toLong() * (x.bottom - x.top)
+        if (area(hit.box) * 6 > view.width.toLong() * view.height || area(b) * 8 < area(hit.box)) return null
+        if (view.items.any { it != hit && it.text.isNotBlank() &&
+                !HandsPolicy60.clear(hit.box, Box60(0,0,view.width,view.height), listOf(it.box)) }) return null
+        return "Przycisk nie ma podpisu. Na obrazie rozpoznaję „" + move.value + "”. Mogę się mylić. Nacisnąć?"
     }
 
     fun question(view: View60, move: Move60): String? {
@@ -75,13 +93,20 @@ internal object Visual61 {
     private fun Photo60.intact() = capturedAt > 0 && rawStamp.length == 44 &&
         jpeg.size in 1..240_000 && stamp == Ground60.stamp(jpeg)
 
+    // A description inferred only from pixels needs the entire context, including
+    // regions removed from the JPEG. Only the local process sees rawStamp.
+    fun validThrough(before: Photo60, latest: Photo60): Long? {
+        if (before.view != latest.view || !before.intact() || !latest.intact() ||
+            latest.capturedAt - before.capturedAt !in 1L..60_000L ||
+            before.rawStamp != latest.rawStamp || !before.jpeg.contentEquals(latest.jpeg)) return null
+        return minOf(before.capturedAt + 60_000L, latest.capturedAt + 2_500L)
+    }
+
     // Strict check immediately before a gesture. A moving clock can veto a gesture.
     fun plan(before: Photo60, latest: Photo60, fresh: View60, m: Move60,
         area: Box60, blocked: List<Box60>, inner: Box60, now: Long, granted: Boolean): Stroke61? {
         if (!granted || fresh != latest.view || fresh != before.view || question(fresh, m) == null ||
-            !before.intact() || !latest.intact() || latest.capturedAt <= before.capturedAt ||
-            now - latest.capturedAt !in 0L..2500L || now - before.capturedAt !in 1L..60_000L ||
-            before.rawStamp != latest.rawStamp || !before.jpeg.contentEquals(latest.jpeg)) return null
+            now !in latest.capturedAt..(validThrough(before, latest) ?: return null)) return null
         val b = m.box ?: return null
         if (!HandsPolicy60.clear(b, area, blocked, inner)) return null
         val x = (b.left + b.right) / 2
@@ -101,7 +126,7 @@ internal object Visual61 {
     // Only the planner can check the next observation against the original goal.
     fun effect(before: Photo60, after: Photo60, m: Move60): VisualEffect61 {
         val b = m.box ?: return VisualEffect61.INVALID
-        if (question(before.view, m) == null || !Guard60.safe(after.view) ||
+        if ((question(before.view, m) == null && iconQuestion(before.view, m) == null) || !Guard60.safe(after.view) ||
             !before.intact() || !after.intact() || after.capturedAt <= before.capturedAt) return VisualEffect61.INVALID
         return when (Ground60.sameCrop(before, after, b)) {
             null -> VisualEffect61.INVALID
