@@ -23,7 +23,7 @@ internal class VoiceShelf(samples: List<String>) {
 }
 
 internal enum class MilaStage(val audio: Boolean = false) {
-    READY, LISTEN(true), THINK, TASK, SPEAK(true), PAUSED, ERROR
+    READY, LISTEN(true), THINK, TASK, SPEAK(true), PRIVATE_READ, PAUSED, ERROR
 }
 
 // Local UI captions only. No user text or audio is classified here.
@@ -31,6 +31,7 @@ internal fun milaStage(caption: String) = when {
     caption.startsWith("Słucham") -> MilaStage.LISTEN
     caption.startsWith("Analizuję") -> MilaStage.THINK
     caption.startsWith("Sprawdzam") || caption.startsWith("Wykonuję") -> MilaStage.TASK
+    caption.startsWith("Odczytuję lokalnie") -> MilaStage.PRIVATE_READ
     caption.startsWith("Odpowiadam") || caption.startsWith("Odczytuję") -> MilaStage.SPEAK
     caption.startsWith("Wstrzym") || caption.startsWith("Przerwano") -> MilaStage.PAUSED
     caption == "Rozmowa przerwana" || caption.startsWith("Nie udało się") -> MilaStage.ERROR

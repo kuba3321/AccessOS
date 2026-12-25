@@ -41,7 +41,12 @@ internal class CloudGate {
             send(pcm)
             if (high) { voiced++; quiet=0 } else quiet++
         }
-        return quiet >= if (voiced >= 32) 19 else 14
+        // 40 ms frames. Keep room for a correction after a longer question.
+        return quiet >= when {
+            voiced >= 24 -> 21
+            voiced >= 16 -> 14
+            else -> 10
+        }
     }
 }
 
@@ -59,6 +64,7 @@ internal class MilaCloudEar(context: Context, private val profile: MilaProfile) 
     @Volatile private var failed = false
     @Volatile private var closed = false
     private var connected = false
+    private var warming = false
     private val socket = http.newWebSocket(Request.Builder()
         .url(profile.origin + "/v3/listen")
         .header("Authorization","Bearer " + profile.bearer).build(), object: WebSocketListener() {
@@ -100,6 +106,7 @@ internal class MilaCloudEar(context: Context, private val profile: MilaProfile) 
             ui.post { if (!closed && active === capture && !capture.cancelled) action() }
         }
         worker.execute {
+            var control: Voice48Control? = null
             try {
                 check(!failed && !closed)
                 if (!connected) {
@@ -109,29 +116,48 @@ internal class MilaCloudEar(context: Context, private val profile: MilaProfile) 
                 var answer: String? = null
                 val input = DuplexRecorder()
                 var gate = CloudGate()
-                fun newDialog() = MilaDialog({ post { onPartial(it) } }, { post(onSpeech) }).apply { cloudMode=true }
+                val epoch = privateEpoch
+                fun forward(action: () -> Unit) = post { if (epoch == privateEpoch) action() }
+                fun newDialog() = MilaDialog({ forward { onPartial(it) } }, { forward(onSpeech) }).apply { cloudMode=true }
                 var dialog = newDialog()
                 fun send(bytes: ByteArray) {
                     check(!closed && !failed && !capture.cancelled && socket.queueSize()<64000 && socket.send(bytes.toByteString()))
+                    control?.offer(bytes)
                 }
                 readMila(capture,input,{ post(onReady) }) { samples ->
                     check(!failed && !closed)
                     val rms = milaRms(samples)
                     val clip = output
-                    if (clip == null) mic.onLevel?.let { cb -> post { cb((rms / 4800).coerceAtMost(1.0).toFloat()) } }
+                    val shield = SystemClock.elapsedRealtime() < privateUntil || epoch != privateEpoch
+                    if (clip == null && !shield) mic.onLevel?.let { cb -> post { cb((rms / 4800).coerceAtMost(1.0).toFloat()) } }
                     val bytes = ByteArray(samples.size * 2)
                     ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().put(samples)
-                    val shield = SystemClock.elapsedRealtime() < privateUntil
-                    val commit = gate.frame(rms,shield,bytes,::send)
+                    val opening = !gate.sending && !shield && clip != null
+                    val commit = gate.frame(rms,shield,bytes) {
+                        if (opening && control == null) control = Voice48Control(mic,capture)
+                        send(it)
+                    }
+                    if (shield && !commit && SystemClock.elapsedRealtime() >= privateUntil) {
+                        // Never resume the same recorder after a private clip.
+                        // A stalled worker can still have old PCM in the driver.
+                        post { start(onReady,onPartial,onSpeech,onFinal,onError) }
+                        return@readMila true
+                    }
                     var partial: String? = null
                     while (true) {
                         val msg = JSONObject(events.poll() ?: break)
                         check(msg.getString("type") == "partial")
                         partial = msg.getString("text")
                     }
-                    if (!shield) dialog.frame(rms,clip,input.isolated,partial,false,{ "" })
+                    if (!shield) {
+                        dialog.frame(rms,clip,input.isolated,partial,false,{ "" })
+                        if (clip != null) control?.drain(dialog)
+                    }
+                    if (commit || clip == null || shield || partial != null) {
+                        control?.close()
+                        control = null
+                    }
                     if (commit) {
-                        val before = privateEpoch
                         check(!closed && socket.send("commit"))
                         val until=SystemClock.elapsedRealtime()+6000
                         var text: String
@@ -142,7 +168,7 @@ internal class MilaCloudEar(context: Context, private val profile: MilaProfile) 
                             if (type=="final") { text=msg.getString("text").trim(); break }
                             check(type=="partial" && !closed && SystemClock.elapsedRealtime()<until)
                         }
-                        if (shield || before != privateEpoch || SystemClock.elapsedRealtime() < privateUntil) {
+                        if (shield || epoch != privateEpoch || SystemClock.elapsedRealtime() < privateUntil) {
                             // Drop queued AudioRecord buffers that could include a protected system reading.
                             post { start(onReady,onPartial,onSpeech,onFinal,onError) }
                             return@readMila true
@@ -155,8 +181,18 @@ internal class MilaCloudEar(context: Context, private val profile: MilaProfile) 
                     }
                     answer != null
                 }
-                answer?.let { text -> post { onFinal(text) } }
+                answer?.let { text ->
+                    post {
+                        if (epoch == privateEpoch) onFinal(text)
+                        else start(onReady,onPartial,onSpeech,onFinal,onError)
+                    }
+                    if (!warming && !closed && !milaStop(text)) {
+                        warming = true
+                        mic.prepareModel()
+                    }
+                }
             } catch (_: Exception) { post(onError) }
+            finally { control?.close() }
         }
     }
 

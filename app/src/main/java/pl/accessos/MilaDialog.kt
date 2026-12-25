@@ -48,6 +48,8 @@ internal class MilaDialog(
     private var numeric = false
     private var canInterrupt = true
     private var independentFrames = 0
+    private var cloudHypothesis = false
+    private var localPending = ""
 
     // Null means keep listening, "" means audible but unclear. A provisional
     // hypothesis may cancel playback but can never become the user's request.
@@ -71,6 +73,10 @@ internal class MilaDialog(
 
         val loud = rms > maxOf(150.0, noise * 2.8)
         if (loud) {
+            if (cloudMode && quiet > 0) {
+                pending = ""
+                localPending = ""
+            }
             if (voiced < 3 && quiet >= 3) voiced = 0
             voiced++
             if (cloudMode) independentFrames = if (lastClip == null) independentFrames + 1 else 0
@@ -95,6 +101,7 @@ internal class MilaDialog(
         }
 
         if (voiced >= 3 && words != null) {
+            if (cloudMode) cloudHypothesis = true
             val text = join(words)
             if (endpoint) {
                 committed = text
@@ -120,7 +127,13 @@ internal class MilaDialog(
                 if (endpoint && !interrupted && references.isNotEmpty() && echoSegment(text)) discard()
             }
         }
-        if (cloudMode) return null
+        if (cloudMode) {
+            // Scribe may send a whole control only once. Silence after that
+            // hypothesis can cut playback, never authorize a command.
+            if (!interrupted && playing != null && quiet >= 4 &&
+                milaInterruption(pending) != null && allowed(pending)) notifySpeech(pending)
+            return null
+        }
         // A Vosk segment can end before a short hesitation or a correction.
         // Retain its exact text until a full pause. Never concatenate partials.
         // After roughly a second of speech allow a longer hesitation (1.04 s).
@@ -140,6 +153,17 @@ internal class MilaDialog(
         }
         if (result == null) discard()
         return result
+    }
+
+    // Independent Vosk hypotheses may only silence the active reply.
+    // Never expose local text to the consumer or promote it to a final.
+    fun localHint(words: String) {
+        if (!cloudMode || interrupted || cloudHypothesis || voiced < 3 || references.isEmpty()) return
+        if (words == localPending && milaInterruption(words) != null && allowed(words)) {
+            interrupted = true
+            onSpeech()
+        }
+        localPending = words
     }
 
     private fun discard() {

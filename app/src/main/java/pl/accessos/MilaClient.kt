@@ -87,6 +87,7 @@ internal object MilaWire {
             "say" -> "text"
             "read" -> "field"
             "plan" -> "steps"
+            "daily" -> "task"
             "voice" -> "id"
             "resume","done","end","refuse" -> null
             else -> throw IllegalArgumentException()
@@ -226,13 +227,14 @@ internal class MilaClient(private var profile: MilaProfile?,
     fun turn(text:String, history:List<MilaExchange>, voices:List<String>, emit:(MilaFrame)->Unit) =
         sendTurn("/v1/turn",text,history,voices,emit)
 
-    fun plan(text:String, history:List<MilaExchange>, voices:List<String>, canResume:Boolean=false, emit:(MilaFrame)->Unit) =
-        sendTurn("/v2/turn",text,history,voices,emit,canResume)
+    fun plan(text:String, history:List<MilaExchange>, voices:List<String>, canResume:Boolean=false, daily:Boolean=false, emit:(MilaFrame)->Unit) =
+        sendTurn("/v2/turn",text,history,voices,emit,canResume,daily)
 
-    private fun sendTurn(path:String, text:String, history:List<MilaExchange>, voices:List<String>, emit:(MilaFrame)->Unit, canResume:Boolean=false) {
+    private fun sendTurn(path:String, text:String, history:List<MilaExchange>, voices:List<String>, emit:(MilaFrame)->Unit, canResume:Boolean=false, daily:Boolean=false) {
         val pairs=JSONArray()
         history.forEach { pairs.put(JSONObject().put("user",it.user).put("answer",it.answer)) }
         val json=JSONObject().put("text",text).put("history",pairs).put("voices",JSONArray(voices))
+        if (daily) json.put("daily",true)
         if (canResume) json.put("canResume",true)
         request(path,json,"application/x-ndjson") { input ->
             val pending = ArrayList<MilaFrame>()
@@ -241,6 +243,7 @@ internal class MilaClient(private var profile: MilaProfile?,
                 if (path == "/v1/turn") emit(it) else {
                     // A broken stream must not start a voice, even for an apparently valid sentence.
                     require(pending.size < 5)
+                    require(it.type != "daily" || daily)
                     require(it.type != "resume" || canResume)
                     pending += it
                 }

@@ -11,6 +11,18 @@ internal class MilaFrontFace(
     stop: VoiceAction,
     private val talk: VoiceAction
 ) : LinearLayout(owner) {
+    var onPrivatePause: (() -> Unit)? = null
+    private val pause = android.widget.Button(owner).apply {
+        text="Wstrzymaj odczyt"
+        isAllCaps=false
+        textSize=17f
+        setTextColor(Ice.white)
+        background=owner.touch()
+        minimumHeight=owner.ice(54)
+        visibility=GONE
+        filterTouchesWhenObscured=true
+        setOnClickListener { onPrivatePause?.invoke() }
+    }
     private val config = resources.configuration
     private val short = config.screenHeightDp < 560
     private val compact = short || config.screenWidthDp < 355 || config.fontScale > 1.3f
@@ -51,6 +63,7 @@ internal class MilaFrontFace(
             setMargins(owner.ice(20), owner.ice(12), owner.ice(20), 0)
         })
         gap(1.65f)
+        addView(pause,LayoutParams(-1,-2).apply{setMargins(owner.ice(24),0,owner.ice(24),owner.ice(10))})
         addView(talk, LayoutParams(-2, -2).apply { bottomMargin = owner.ice(12) })
         stop.apply {
             text = "Zakończ rozmowę"
@@ -79,6 +92,10 @@ internal class MilaFrontFace(
         val stage = milaStage(status.text.toString())
         status.setTextColor(if (stage == MilaStage.ERROR) Ice.warm else Ice.white)
         art.stage(status.text.toString())
+        val protectedRead = stage == MilaStage.PRIVATE_READ
+        pause.visibility=if(protectedRead) VISIBLE else GONE
+        val stopHint = "Dotknij Wstrzymaj odczyt, by zadać pytanie."
+        status.contentDescription = if (protectedRead && short) "${status.text}. $stopHint" else null
         talk.visibility = if (waiting) VISIBLE else GONE
         detail.visibility = if (short) GONE else VISIBLE
         detail.text = when {
@@ -88,6 +105,7 @@ internal class MilaFrontFace(
             stage == MilaStage.LISTEN -> "Możesz mówić"
             stage == MilaStage.THINK -> "Już sprawdzam"
             stage == MilaStage.TASK -> "Sprawdzam szczegóły"
+            protectedRead -> stopHint
             stage == MilaStage.SPEAK -> "Możesz mi przerwać"
             else -> context.getString(R.string.mila_close)
         }

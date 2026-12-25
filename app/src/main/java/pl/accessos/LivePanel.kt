@@ -214,6 +214,8 @@ internal class LivePanel(
         toggle.contentDescription = null
     }
 
+    fun privatePause(action:()->Unit){ face?.onPrivatePause=action }
+
     fun discloseMic(scribe: Boolean) { face?.cloudMic = scribe }
 
     fun confirmStart(action: () -> Unit) {

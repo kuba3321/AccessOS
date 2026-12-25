@@ -50,6 +50,7 @@ internal class ObsidianMotion {
                     h = 14f + middle * 6f + level * (12f + middle * 22f) * variation
                 }
                 MilaStage.ERROR -> h = 10f
+                MilaStage.PRIVATE_READ -> h = if (point) 36f else 16f
                 MilaStage.PAUSED -> {
                     h = 32f
                     alpha = if (abs(index) == 1) 1f else 0f

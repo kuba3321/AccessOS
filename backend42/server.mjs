@@ -52,7 +52,8 @@ function valid(input, route, available) {
     input.voice !== 'local' && available.includes(input.voice)
   const validEntry = route === 'plan' ? safePlanHistory : safeHistory
   const resume = route === 'plan' && input?.canResume === true
-  return shape(input, resume ? ['text','history','voices','canResume'] : ['text','history','voices']) && allowed(input.text,500) &&
+  const daily = route === 'plan' && input?.daily === true
+  return shape(input, ['text','history','voices',...(resume?['canResume']:[]),...(daily?['daily']:[])]) && allowed(input.text,500) &&
     Array.isArray(input.history) && input.history.length <= 6 &&
     input.history.every(h => shape(h, ['user','answer']) && allowed(h.user,500) && allowed(h.answer,900) && validEntry(h)) &&
     Array.isArray(input.voices) && input.voices.length <= ids.length &&

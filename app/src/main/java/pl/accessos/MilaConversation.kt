@@ -224,8 +224,11 @@ internal class MilaConversation(
             accept(id,MilaFrame("done"))
             return
         }
-        val history = session.takeContext()
-        val canResume = bookmark.available
+        val dailyAllowed = context is MilaFrontActivity && DailyAccess.allowsVoice(context) && context.dailyUnlocked()
+        val previous = session.takeContext()
+        val history = if (mailContext && dailyAllowed) previous.takeLast(5) +
+            MilaExchange("Poczta Gmail.", "Bieżąca wiadomość jest wybierana na telefonie.") else previous
+        val canResume = bookmark.available || pausedPrivate.isNotEmpty()
         val options = voices
         val call = client(profile)
         request = call
@@ -236,7 +239,7 @@ internal class MilaConversation(
         }, 2_650)
         thread(name = "Mila-turn", isDaemon = true) {
             try {
-                call.plan(text, history, options, canResume) { frame -> handler.post { accept(id,frame) } }
+                call.plan(text, history, options, canResume, dailyAllowed) { frame -> handler.post { accept(id,frame) } }
             } catch (problem: Exception) {
                 handler.post {
                     if (!session.current(id)) return@post
@@ -261,11 +264,20 @@ internal class MilaConversation(
                         pendingVoice = command.value
                         queue.addLast("Teraz mówi " + MilaVoices.name(command.value) + ".")
                     }
+                    "daily" -> return daily(id,command.value)
                     "plan" -> return execute(id, command.value)
                     "read" -> return execute(id, "now." + command.value)
                     "resume" -> {
-                        check(bookmark.available)
-                        queue.addAll(bookmark.take())
+                        if(pausedPrivate.isNotEmpty()){
+                            require(context.dailyUnlocked() && DailyAccess.allowsVoice(context))
+                            if(waiting)stopSound()
+                            protectPrivate()
+                            queue.addAll(pausedPrivate)
+                            pausedPrivate=emptyList()
+                        } else {
+                            check(bookmark.available)
+                            queue.addAll(bookmark.take())
+                        }
                     }
                     "end" -> return dismiss()
                     "refuse" -> queue.addLast(session.clarification(id) ?: if (profile == null)
@@ -315,8 +327,84 @@ internal class MilaConversation(
         }
     }
 
+    // Private sources never pass through the remote voice, bookmark or provider history.
+    private var readingDaily=false
+    private var currentPrivate=""
+    private var pausedPrivate=emptyList<String>()
+    private var mailInFlight=false
+    private var localMuted=false
+    private var mailContext=false
+
+    private fun protectPrivate() {
+        readingDaily=true
+        localResult=true
+        if(microphone is MilaListen) {
+            ++captureId
+            microphone.stop()
+            captureReady=false
+            localMuted=true
+        }
+    }
+
+    private fun finishPrivate() {
+        readingDaily=false
+        currentPrivate=""
+        if(localMuted && !closed && !ending){
+            localMuted=false
+            val capture=captureId
+            handler.postDelayed({if(!closed && !ending && captureId==capture) listen()},600)
+        }
+    }
+
+    fun pauseDaily() {
+        if(!readingDaily || !started || !session.current(work))return
+        pausedPrivate=listOf(currentPrivate)+queue.toList()
+        interrupt()
+        finishPrivate()
+        state("Wstrzymano")
+        ready()
+    }
+
+    private fun daily(id:Long, raw:String) {
+        require(context is MilaFrontActivity && context.dailyUnlocked() && DailyAccess.allowsVoice(context))
+        val task=DailyTask.parse(raw)
+        if(task.proposal){
+            ending=true
+            teardown()
+            context.startActivity(android.content.Intent(context,DailyActivity::class.java).putExtra("proposal",raw))
+            dismiss()
+            return
+        }
+        complete=false
+        state("Wykonuję")
+        val pending=AtomicBoolean(true)
+        lookup=pending
+        val mail=if(task.kind=="mail")DailyAccess.mailbox() else null
+        mailInFlight=mail!=null
+        fun finish(result:String, expired:Boolean=false) {
+            if(!pending.getAndSet(false) || !session.current(id))return
+            lookup=null
+            if(expired && mailInFlight)DailyAccess.clearReader()
+            mailInFlight=false
+            if(!context.dailyUnlocked() || !DailyAccess.allowsVoice(context))return dismiss()
+            mailContext=task.kind=="mail" && mail!=null && !expired
+            if(waiting)stopSound()
+            protectPrivate()
+            if(task.kind=="mail" && task.mode in setOf("search","read"))pausedPrivate=emptyList()
+            queue.addAll(privateChunks(result))
+            complete=true
+            drain(id)
+        }
+        handler.postDelayed({finish("Odczyt trwał za długo. Spróbuj ponownie.",true)},15_000)
+        thread(name="Mila-private",isDaemon=true) {
+            val result=runCatching {readDaily(context,task,mail)}.getOrDefault("Nie udało mi się odczytać danych.")
+            handler.post{finish(result)}
+        }
+    }
+
     private fun drain(id: Long) {
         if (!session.current(id) || playing) return
+        if(readingDaily && !context.dailyUnlocked())return dismiss()
         if (queue.isNotEmpty()) return speak(id,queue.removeFirst())
         if (!complete) return
         val selected = pendingVoice
@@ -327,6 +415,7 @@ internal class MilaConversation(
         check(session.played(id, remember = !localResult || completed?.remember == true))
         if (completed != null) memory.commit(completed)
         candidate = null
+        if(readingDaily)finishPrivate()
         metrics.completed++
         complete = false
         ready()
@@ -348,7 +437,8 @@ internal class MilaConversation(
                 android.util.Log.i("MilaTiming","decision_ms=" + metrics.lastDecisionMs +
                     " playback_ms=" + metrics.lastStartMs)
             }
-            state(if (cue == null) "Odpowiadam" else "Sprawdzam")
+            if(readingDaily)currentPrivate=text
+            state(if (readingDaily) "Odczytuję lokalnie" else if (cue == null) "Odpowiadam" else "Sprawdzam")
         }
         fun done(ok: Boolean) {
             if (!active()) return
@@ -405,6 +495,8 @@ internal class MilaConversation(
     private fun interrupt() {
         session.interrupt()
         bookmark.completed()
+        if(mailInFlight)DailyAccess.clearReader()
+        mailInFlight=false
         lookup?.set(false)
         lookup = null
         candidate = null
@@ -448,6 +540,9 @@ internal class MilaConversation(
         session.close()
         memory.clear()
         bookmark.clear()
+        pausedPrivate=emptyList()
+        currentPrivate=""
+        DailyAccess.clearReader()
         ++captureId
         microphone.stop()
         interrupt()

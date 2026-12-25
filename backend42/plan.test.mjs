@@ -650,3 +650,33 @@ test('only an advertised in-session bookmark permits resume through HTTP', async
   assert.deepEqual(await frames(await post({...input,canResume:true})),[{type:'resume'},{type:'done'}])
   assert.equal((await post({...input,canResume:'yes'})).status,400)
 })
+
+test('daily actions are opt-in, local and never mixed with speech', async t=>{
+  const {post,calls}=await local(t,tool('notifications','{"mode":"all"}')+finish)
+  assert.equal((await post()).status,502)
+  const out=await post({...input,daily:true,text:'Co mnie ominęło?'})
+  assert.deepEqual(await frames(out),[{type:'daily',task:'notice|all'},{type:'done'}])
+  assert.ok(JSON.parse(calls[1].opts.body).tools.some(t=>t.function.name==='gmail_read'))
+  assert.equal((await post({...input,daily:'yes'})).status,400)
+})
+test('new actions have bounded arguments and reject unknown, duplicate or unsafe parameters',async t=>{
+  const cases=[
+    ['gmail_read','{"action":"read","index":2,"query":""}','mail|read|2|'],
+    ['gmail_read','{"action":"find","index":0,"query":"adres"}','mail|find|0|adres'],
+    ['gmail_read','{"action":"send","index":1,"query":"tekst"}'],
+    ['gmail_read','{"action":"search","index":0,"index":1,"query":"kot"}'],
+    ['gmail_read','{"action":"draft","index":0,"query":"kot|inne"}'],
+    ['agenda','{"day":"tomorrow"}','agenda|tomorrow'],
+    ['agenda','{"day":"2027-02-29"}'],
+    ['proposal','{"kind":"reminder","when":"in:15","title":"Podlej kwiaty"}','reminder|in:15|Podlej kwiaty'],
+    ['proposal','{"kind":"event","when":"tomorrowT10:15","title":"Wizyta"}','event|tomorrowT10:15|Wizyta'],
+    ['proposal','{"kind":"event","when":"todayT25:30","title":"Test"}'],
+    ['notifications','{"mode":"all","user":"anything"}']
+  ]
+  const {post,calls}=await local(t,()=>{const [n,a]=cases[calls.length-1];return tool(n,a)+finish},{maxTurns:cases.length})
+  for (const [,,task] of cases){
+    const res=await post({...input,daily:true})
+    if(task)assert.deepEqual(await frames(res),[{type:'daily',task},{type:'done'}])
+    else assert.equal(res.status,502)
+  }
+})

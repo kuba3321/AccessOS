@@ -26,4 +26,5 @@
     <string name="mila_example_label">Spróbuj powiedzieć</string>
     <string name="mila_check_unchanged">Połączenie sprawdzone. Serwer jest w trybie kontroli. Zachowano poprzednie połączenie.</string>
     <string name="mila_check_empty">Połączenie sprawdzone. Serwer jest w trybie kontroli. Nie zapisano kodu.</string>
+    <string name="day48">Moje sprawy</string>
 </resources>

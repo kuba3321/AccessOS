@@ -226,6 +226,9 @@ class HomeView @JvmOverloads constructor(
                     }
                     shortcuts.addView(button, layout())
                 }
+                rowAction(shortcut(), R.string.day48, Glyph.MARK) {
+                    context.startActivity(Intent(context, DailyActivity::class.java))
+                }
                 rowAction(shortcut(), R.string.mila_voices, Glyph.VOICE) {
                     context.startActivity(Intent(context, MilaVoiceActivity::class.java))
                 }

@@ -1,5 +1,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.READ_CALENDAR" />
+    <uses-permission android:name="android.permission.WRITE_CALENDAR" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
@@ -8,6 +11,13 @@
     <uses-feature android:name="android.hardware.wifi" android:required="false" />
     <uses-feature android:name="android.hardware.bluetooth" android:required="false" />
     <queries>
+        <package android:name="pl.accessos.fixture"/>
+        <package android:name="com.android.calendar"/>
+        <package android:name="com.google.android.calendar"/>
+        <package android:name="com.google.android.apps.messaging"/>
+        <package android:name="com.google.android.dialer"/>
+        <package android:name="com.samsung.android.dialer"/>
+        <package android:name="com.samsung.android.calendar"/>
         <package android:name="com.google.android.gm" />
         <package android:name="com.google.android.apps.maps" />
         <package android:name="com.android.chrome" />
@@ -40,6 +50,12 @@
         <activity android:name=".PracticeActivity" android:exported="false"/>
         <activity android:name=".MilaFrontActivity" android:exported="false" android:excludeFromRecents="true"/>
         <activity android:name=".MilaSetupActivity" android:exported="false"/>
+        <activity android:name=".DailyActivity" android:exported="false" android:excludeFromRecents="true"/>
+        <receiver android:name=".Day48Reminder" android:exported="false"/>
+        <service android:name=".Day48Listener" android:label="Mila • powiadomienia" android:exported="false"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter><action android:name="android.service.notification.NotificationListenerService"/></intent-filter>
+        </service>
         <activity android:name=".MilaVoiceActivity" android:exported="false"/>
     </application>
 </manifest>
