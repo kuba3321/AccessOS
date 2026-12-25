@@ -1,5 +1,7 @@
 # AccessOS
 
+[Roadmapa i status wydania](ROADMAP.md) · Wersja 0.7.0 jest lokalnym pilotem. Zakres 0.7.1 czeka na decyzję.
+
 **0.7.0 · Intelligence & Architecture** · [Wynik i ograniczenia](dowody/0.7.0/README.md) · [Plan](docs/superpowers/plans/2026-12-25-intelligence-070.md) · [ADR 0024](docs/adr/0024-intelligence-070.md) · [Adaptery](docs/Provider070.md) · [Kontekst](docs/Context070.md) · [Narzędzia](docs/Tools070.md) · [Zgodność i wycofanie](docs/Uruchomienie070.md). Podpisany pilot i serwer lokalnie, bez wdrożenia. Odbiór użytkowy 0.6.x i 0.7.0 pozostaje otwarty.
 
 Mila może zaplanować kilka lokalnych odczytów w jednej odpowiedzi. System wybiera kontekst aktywnej rozmowy, filtruje narzędzia według uprawnień i umożliwia dodatkową ocenę trudnej decyzji w granicach budżetu. Advanced pozostaje wyłączony. Użycie nowego protokołu wymaga zgodnego serwera.
