@@ -1,0 +1,144 @@
+package pl.accessos
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class ControlProgress50Test {
+    private class Alarm(val at: Long, val ring: () -> Unit) {
+        var cancelled = false
+    }
+
+    private var now = 0L
+    private val alarms = mutableListOf<Alarm>()
+    private val heard = mutableListOf<String>()
+    private val progress = ControlProgress50(::schedule) { heard += it }
+
+    private fun schedule(delay: Long, action: () -> Unit): () -> Unit {
+        val alarm = Alarm(now + delay, action)
+        alarms += alarm
+        return { alarm.cancelled = true }
+    }
+
+    private fun advance(to: Long) {
+        while (true) {
+            val next = alarms.filter { it.at <= to }.minByOrNull { it.at } ?: break
+            alarms.remove(next)
+            now = next.at
+            if (!next.cancelled) next.ring()
+        }
+        now = to
+    }
+
+    @Test fun conversationCueFinishesBeforeOpeningAndCannotResurrectStoppedWork() {
+        val handoff = ControlHandoff50()
+        handoff.offer(true) { heard += "cancelled" }
+        assertTrue(heard.isEmpty())
+        handoff.cancel()
+        assertFalse(handoff.completed())
+        handoff.offer(true) { heard += "open" }
+        assertTrue(heard.isEmpty())
+        assertTrue(handoff.completed())
+        assertFalse(handoff.completed())
+        assertEquals(listOf("open"),heard)
+        handoff.offer(false) { heard += "immediate" }
+        assertEquals(listOf("open","immediate"),heard)
+    }
+
+    @Test fun noSecondCueTwoSecondsAfterTheConversationJustAnnouncedTheTask() {
+        progress.start(alreadySpoke = true)
+        progress.stage("search")
+        advance(4999)
+        assertTrue(heard.isEmpty())
+        progress.close()
+        advance(5100)
+        assertTrue(heard.isEmpty())
+    }
+
+    @Test fun beginsQuietlyAndUsesLatestStageWithoutPostponingFirstCue() {
+        progress.start()
+        progress.stage("open")
+        advance(1999)
+        progress.start()
+        progress.stage("search")
+        assertTrue(heard.isEmpty())
+        advance(2000)
+        assertEquals(listOf("Szukam."), heard)
+    }
+
+    @Test fun fastAnswerInvalidatesEvenAnAlreadyDequeuedCue() {
+        progress.start()
+        val alarm = alarms.single()
+        advance(1999)
+        progress.close()
+        progress.close()
+        progress.start()
+        progress.stage("error")
+        alarm.ring()
+        advance(20000)
+        assertTrue(alarm.cancelled)
+        assertTrue(heard.isEmpty())
+    }
+
+    @Test fun repeatsNeitherStaleNorUnchangedStagesAndResumesAfterQuietPeriod() {
+        progress.start()
+        progress.stage("check")
+        val stale = alarms.single()
+        advance(2000)
+        progress.stage("back")
+        progress.stage("verify")
+        stale.ring()
+        advance(6999)
+        assertEquals(listOf("Sprawdzam."), heard)
+        advance(7000)
+        assertEquals(listOf("Sprawdzam.", "Sprawdzam wynik."), heard)
+        progress.stage("verify")
+        advance(20000)
+        progress.stage("scroll")
+        advance(20001)
+        assertEquals(listOf("Sprawdzam.", "Sprawdzam wynik.", "Przewijam."), heard)
+    }
+
+    @Test fun stopDuringCooldownInvalidatesPendingChange() {
+        progress.start()
+        progress.stage("wait")
+        advance(2000)
+        progress.stage("open")
+        val late = alarms.single()
+        progress.close()
+        late.ring()
+        advance(10000)
+        assertEquals(listOf("Czekam na odpowiedź."), heard)
+    }
+
+    @Test fun arbitraryInputCannotBecomeSpeech() {
+        progress.start()
+        progress.stage("open\nFikcyjny tekst z ekranu")
+        advance(2000)
+        assertEquals(listOf("Sprawdzam."), heard)
+    }
+
+    @Test fun failureOfVoiceOrTimerDoesNotTakeDownSession() {
+        val unavailable = ControlProgress50(::schedule) { throw IllegalStateException() }
+        unavailable.start()
+        advance(2000)
+        unavailable.close()
+        val noClock = ControlProgress50({ _, _ -> throw IllegalStateException() }) { heard += it }
+        noClock.start()
+        noClock.stage("error")
+        noClock.close()
+        assertTrue(heard.isEmpty())
+    }
+
+    @Test fun callbackMayStopItsOwnSession() {
+        lateinit var task: ControlProgress50
+        task = ControlProgress50(::schedule) {
+            heard += it
+            task.close()
+        }
+        task.start()
+        advance(2000)
+        task.stage("search")
+        advance(9000)
+        assertEquals(listOf("Zaczynam."), heard)
+    }
+}

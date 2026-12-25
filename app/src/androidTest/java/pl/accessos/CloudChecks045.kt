@@ -53,7 +53,7 @@ internal object CloudChecks045 {
             test.runOnMainSync {
                 LiveSetup.interruptHome?.invoke()
                 val stop = VoiceAction(host,true)
-                val screen = MilaFrontFace(host,true,stop,VoiceAction(host,false),android.view.View(host))
+                val screen = MilaFrontFace(host,true,stop,VoiceAction(host,false))
                 question = host.type("",18,Ice.frost,true).apply {
                     setPadding(host.ice(20),host.ice(8),host.ice(20),host.ice(36))
                 }
@@ -66,12 +66,12 @@ internal object CloudChecks045 {
                 host.setContentView(layout)
                 fun close() { chat.close(); states.add("closed") }
                 stop.setOnClickListener { close() }
-                chat = MilaConversation(host,profile,{ screen.update(it,false); states.add(it) },::close,ear) {
+                chat = MilaConversation(host,profile,{ screen.update(it,false); states.add(it) },::close,ear,client = {
                     MilaClient(it) { path ->
                         check(path=="/v2/turn")
                         URL("http://127.0.0.1:18795$path").openConnection() as HttpURLConnection
                     }
-                }
+                })
                 chat.start()
             }
             ready()

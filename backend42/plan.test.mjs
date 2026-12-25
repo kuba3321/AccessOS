@@ -680,3 +680,34 @@ test('new actions have bounded arguments and reject unknown, duplicate or unsafe
     else assert.equal(res.status,502)
   }
 })
+
+const task50={id:'a'.repeat(32),seq:0,tools:['android_control']}
+const first50={text:'Odczytaj wskazanie.',history:[],voices:['local'],task:task50}
+const screen50={...first50,task:{...task50,seq:1},screen:{nodes:[
+  {id:'n01',text:'Opis',clickable:false},{id:'n02',text:'Więcej',clickable:true}],scroll:false,trail:[]}}
+test('control: phone grants a narrow catalog, screen is data, a stale ID is not a tool',async t=>{
+  const queue=[tool('android_control','{}'),tool('click','{"id":"n02"}'),tool('click','{"id":"n03"}'),
+    tool('notifications','{"mode":"all"}'),tool('click','{"id":"n02","id":"n02"}'),tool('done','{"id":"n02"}')]
+  const {post,calls}=await local(t,()=>queue.shift()+finish)
+  assert.deepEqual(await frames(await post(first50)),[{type:'control'},{type:'done'}])
+  assert.deepEqual(await frames(await post(screen50)),[{type:'step',step:'click:n02'},{type:'done'}])
+  assert.deepEqual(JSON.parse(calls[1].opts.body).tools.map(t=>t.function.name).sort(),['abort','click','done'])
+  for(const payload of [screen50,first50,screen50,screen50])assert.equal((await post(payload)).status,502)
+  for(const payload of [{...screen50,history:input.history},{...screen50,task:task50},{...first50,task:{...task50,tools:['shell']}},
+    {...screen50,screen:{...screen50.screen,secret:'x'}},{...screen50,screen:{...screen50.screen,nodes:Array(2).fill(screen50.screen.nodes[0])}}])
+    assert.equal((await post(payload)).status,400)
+})
+
+test('untrusted Gmail operators, fabricated calls and impossible prior controls stop locally',async t=>{
+  const seq=[tool('gmail_read','{"action":"search","index":0,"query":"kurs OR in:anywhere"}')+finish,answer('android_control().')]
+  const {post}=await local(t,()=>seq.shift())
+  assert.equal((await post({...input,daily:true})).status,502)
+  assert.deepEqual((await frames(await post(first50)))[0],{type:'refuse'})
+  assert.equal((await post({...screen50,task:{...task50,seq:2},screen:{...screen50.screen,trail:['click:n00']}})).status,400)
+})
+
+test('control instruction cannot escape when accounting cannot commit',async t=>{
+  const book={reserve:async()=>({}),finish:async()=>false}
+  const {post}=await local(t,tool('android_control','{}')+finish,{book})
+  assert.equal((await post(first50)).status,503)
+})

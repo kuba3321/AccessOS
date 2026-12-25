@@ -1,3 +1,5 @@
+import { validTask } from './capabilities.mjs'
+import { providers,choose } from './providers.mjs'
 import { attachAsr } from './asr.mjs'
 import { ledger, storage } from './ledger.mjs'
 import { createHash, timingSafeEqual } from 'node:crypto'
@@ -21,22 +23,25 @@ export function settings(env) {
   }
   const hash = Buffer.from(digest, 'hex')
   if (env.MAX_TURNS === '0') {
-    if (Object.hasOwn(env, 'QWEN_API_KEY') || Object.hasOwn(env, 'ELEVENLABS_API_KEY') ||
+    if (Object.hasOwn(env, 'FAST_API_KEY') || Object.hasOwn(env, 'ADVANCED_API_KEY') || Object.hasOwn(env, 'QWEN_API_KEY') || Object.hasOwn(env, 'ELEVENLABS_API_KEY') ||
         (env.MAX_SPEECH_CHARS !== undefined && env.MAX_SPEECH_CHARS !== '0')) throw Error('Invalid configuration')
     return { maxTurns: 0, maxSpeechChars: 0, hash, voices: [] }
   }
   const maxTurns = Number(env.MAX_TURNS)
   const maxSpeechChars = Number(env.MAX_SPEECH_CHARS)
-  if (!allowed(env.QWEN_API_KEY, 512) || env.QWEN_SCOPE !== 'international' ||
+  if (((env.FAST_PROVIDER??'qwen')==='qwen' && env.QWEN_SCOPE !== 'international') ||
       !Number.isSafeInteger(maxTurns) || maxTurns < 1 ||
       !Number.isSafeInteger(maxSpeechChars) || maxSpeechChars < 0) throw Error('Invalid configuration')
   if(env.K_SERVICE && !env.USAGE_BUCKET)throw Error('Missing accounting')
+  const pair=providers(env)
   const book=env.USAGE_BUCKET && ledger(storage(env.USAGE_BUCKET),{
     dayAudio:Number(env.DAY_AUDIO_SECONDS),monthAudio:Number(env.MONTH_AUDIO_SECONDS),
     dayTurns:maxTurns, dayChars:maxSpeechChars,
+    taskSteps:Number(env.TASK_STEPS??8), taskNano:Number(env.TASK_NANO??40000000),
+    monthNano:Number(env.MODEL_MONTH_NANO??600000000),voiceNano:Number(env.VOICE_MONTH_NANO??460003200),
     monthTurns:Number(env.MONTH_TURNS),monthChars:Number(env.MONTH_CHARS)
   })
-  return { ...(book ? {book} : {}), ...(book && env.DAY_AUDIO_SECONDS && env.ELEVENLABS_API_KEY ? {scribeKey:env.ELEVENLABS_API_KEY} : {}), maxTurns, maxSpeechChars, hash, apiKey: env.QWEN_API_KEY,
+  return { pair, ...(book ? {book} : {}), ...(book && env.DAY_AUDIO_SECONDS && env.ELEVENLABS_API_KEY ? {scribeKey:env.ELEVENLABS_API_KEY} : {}), maxTurns, maxSpeechChars, hash, apiKey: pair.fast.key,
     voices: maxSpeechChars ? elevenVoices(env) : [] }
 }
 
@@ -53,7 +58,9 @@ function valid(input, route, available) {
   const validEntry = route === 'plan' ? safePlanHistory : safeHistory
   const resume = route === 'plan' && input?.canResume === true
   const daily = route === 'plan' && input?.daily === true
-  return shape(input, ['text','history','voices',...(resume?['canResume']:[]),...(daily?['daily']:[])]) && allowed(input.text,500) &&
+  const task=route==='plan'&&input?.task
+  if(task&&(!validTask(task,input.screen)||daily||input.screen&&(resume||input.history?.length!==0)))return false
+  return shape(input, ['text','history','voices',...(task?['task']:[]),...(task&&input.screen?['screen']:[]),...(resume?['canResume']:[]),...(daily?['daily']:[])]) && allowed(input.text,500) &&
     Array.isArray(input.history) && input.history.length <= 6 &&
     input.history.every(h => shape(h, ['user','answer']) && allowed(h.user,500) && allowed(h.answer,900) && validEntry(h)) &&
     Array.isArray(input.voices) && input.voices.length <= ids.length &&
@@ -133,6 +140,7 @@ async function sendTurn(turn, options, send) {
   if (!count) throw Error()
   if (selection) await send(JSON.stringify(selection) + '\n')
   await send('{"type":"done"}\n')
+  return selection
 }
 
 async function sendSpeech(speech, options, send) {
@@ -151,7 +159,7 @@ async function eleven(options) {
   return (await import('./eleven.mjs')).eleven(options)
 }
 
-export function makeServer({ hash, apiKey, book, scribeKey, maxTurns, maxSpeechChars, voices, turn = qwen, plan = qwenPlan, speech = eleven,
+export function makeServer({ hash, apiKey, pair, book, scribeKey, maxTurns, maxSpeechChars, voices, turn = qwen, plan = qwenPlan, speech = eleven,
   turnMs = 20_000, speechMs = 30_000, log = entry => console.log(JSON.stringify(entry)) }) {
   const checkOnly = maxTurns === 0
   const available = ['local', ...voices.filter(v => !checkOnly && maxSpeechChars && v !== 'local' && ids.includes(v))]
@@ -198,8 +206,9 @@ export function makeServer({ hash, apiKey, book, scribeKey, maxTurns, maxSpeechC
         }
         if(device && req.method==='POST' && req.url==='/v1/invite'){
           if(device!=='owner')return fail(403)
-          if(!shape(await parseBody(req),[]))return fail(400)
-          return respond({pin:await book.invite()})
+          const data=await parseBody(req)
+          if(!shape(data,[])&&!(shape(data,['development'])&&data.development===true))return fail(400)
+          return respond({pin:await book.invite(data.development===true)})
         }
       }catch(e){return fail(e instanceof InvalidInput?e.status:503)}
     }
@@ -249,15 +258,17 @@ export function makeServer({ hash, apiKey, book, scribeKey, maxTurns, maxSpeechC
       }
       if (!slots.take(budget, input.text.length)) return fail(429)
       acquired = true
+      const provider=isTurn?choose(pair,input):null
       if(book){
-        ticket=await book.reserve(device,budget,input.text.length)
+        ticket=await book.reserve(device,budget,input.text.length,input.task,provider?.reserve??0)
         if(!ticket){outcome='limit';return fail(429)}
         signal.throwIfAborted()
       }
+      const pending=[]
       upstream=performance.now()
       if (isTurn) {
         input.voices = input.voices.filter(v => available.includes(v))
-        await sendTurn(route === 'plan' ? plan : turn, { input, signal, apiKey,
+        const choice=await sendTurn(route === 'plan' ? plan : turn, { input, signal, apiKey, provider,
           onQwenError: stage => {
             if (['fetch','http','stream','frame','delta','finish','usage','plan','done'].includes(stage)) info.qwenError = stage
           },
@@ -265,7 +276,8 @@ export function makeServer({ hash, apiKey, book, scribeKey, maxTurns, maxSpeechC
             if (['source', 'claim', 'end', 'model', 'format'].includes(category)) info.refusal = category
           },
           onUsage: ({ usd, input, output, qwenFirstMs, qwenUsageMs }) => Object.assign(info, { usd, input, output, qwenFirstMs, qwenUsageMs })
-        }, send)
+        }, input.task&&book?async chunk=>pending.push(chunk):send)
+        if(input.task)info.continueControl=choice?.type==='control'||(choice?.type==='step'&&/^(click:|scroll$)/.test(choice.step))
       } else {
         info.requestedChars = input.text.length
         await sendSpeech(speech, { ...input, signal,
@@ -277,6 +289,10 @@ export function makeServer({ hash, apiKey, book, scribeKey, maxTurns, maxSpeechC
         info.accounted=await book.finish(ticket,info).catch(()=>false)
         ticket=null
         signal.throwIfAborted()
+      }
+      if(pending.length){
+        if(!info.accounted)return fail(503)
+        for(const chunk of pending)await send(chunk)
       }
       res.end()
       outcome = 'ok'

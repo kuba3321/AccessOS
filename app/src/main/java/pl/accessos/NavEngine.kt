@@ -93,11 +93,11 @@ internal class NavEngine(
         status(when (step.op) {
             "launch" -> "Otwieram aplikację"
             "scroll" -> "Przewijam"
-            "click" -> NavPolicy.clickCaption(frame, step)
+            "click" -> "Otwieram szczegóły"
             else -> "Sprawdzam odpowiedź"
         })
         if (!active) return
-        if (surface.snapshot() != view) return changed()
+        if (!surface.recheck(view)) return changed()
         if (!active) return
         if (step.op == "done") {
             // The answer is a fresh, visible source label, never arbitrary planner prose.
@@ -115,12 +115,21 @@ internal class NavEngine(
         val ticket = ++generation
         // Android 16 can expose two identical scaled trees mid-launch. Skip the first
         // transition frames, then still require matching window, geometry and revision.
-        later(if (!before.frame.opened && remaining == 46) 600L else 120L) {
+        val delay = when {
+            before.frame.opened -> 120L
+            remaining == 46 -> 600L
+            candidate != null && remaining >= 42 -> 420L
+            else -> 120L
+        }
+        later(delay) {
             if (active && generation == ticket) guarded {
                 if (remaining == (if (before.frame.opened) 15 else 46)) status("Sprawdzam wynik")
                 if (!active) return@guarded
                 val after = surface.snapshot()
                 if (!active) return@guarded
+                if (!before.frame.opened && after != null && !after.frame.opened && after.window != before.window) {
+                    return@guarded changed()
+                }
                 val expectedWindow = if (before.frame.opened) before.window else candidate?.window
                 if (expectedWindow != null && (after?.window != expectedWindow || !after.frame.opened)) {
                     return@guarded changed()

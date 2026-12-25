@@ -55,6 +55,10 @@ const calendar = new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Warsaw',dateS
 export function ledger(store, caps, clock=Date.now) {
   for (const key of ['dayTurns','monthTurns','dayChars','monthChars'])
     if(!Number.isSafeInteger(caps[key])||caps[key]<=0) throw Error('invalid cap')
+  for(const key of ['taskSteps','taskNano','monthNano','voiceNano','charNano','secondNano']){
+    if(caps[key]!=null&&(!Number.isSafeInteger(caps[key])||caps[key]<=0))throw Error('invalid budget')
+  }
+  const voiceCost=(r,chars,sec)=>((r.chars??0)+chars)*(caps.charNano??40000)+((r.audioSeconds??0)+sec)*(caps.secondNano??61112)
   async function update(change){
     for(let i=0;i<6;i++) {
       const {value,generation}=await store.read()
@@ -64,34 +68,41 @@ export function ledger(store, caps, clock=Date.now) {
     }
     throw Error('contention')
   }
+  const identity=(s,device,now)=>device==='owner'?'owner':s.phone&&device===s.phone?'paired':
+    s.probe?.expires>now&&device===s.probe.key?'development':null
   return {
-    invite:()=>update((s,now)=>{
+    invite:(development=false)=>update((s,now)=>{
       const pin=String(randomInt(100000000)).padStart(8,'0')
-      s.invite={digest:digest(pin),expires:now+300000,attempts:5}
+      s.invite={digest:digest(pin),expires:now+300000,attempts:5,development}
       return pin
     }),
     exchange:pin=>update((s,now)=>{
       if(!s.invite||s.invite.expires<=now||!s.invite.attempts)return
       --s.invite.attempts
       if(!matches(s.invite.digest,pin))return false
+      const development=s.invite.development
       delete s.invite
       const token=randomBytes(32).toString('base64url')
-      s.phone=digest(token)
+      if(development)s.probe={key:digest(token),expires:now+3600000}
+      else s.phone=digest(token)
       return token
     }),
     async authorize(key) {
       const {value}=await store.read()
-      return matches(value.phone,key) ? value.phone : false
+      if(matches(value.phone,key))return value.phone
+      return value.probe?.expires>clock()&&matches(value.probe.key,key)?value.probe.key:false
     },
     reserveAudio:(device,seconds)=>update((s,now)=>{
-      if(device!=='owner'&&(!s.phone||s.phone!==device))return
+      const who=identity(s,device,now)
+      if(!who)return
       if(!Number.isSafeInteger(seconds)||seconds<=0||seconds>10)return
       const day=calendar.format(now)
       for(const [k,period] of [['day',day],['month',day.slice(0,7)]]){
         if(s[k]?.period>period)return
         if(s[k]?.period!==period)s[k]=counter(period)
+        if(k==='month'&&voiceCost(s[k],0,seconds)>caps.voiceNano)return
         const limit=caps[k+'Audio']
-        const totals=s[k], user=totals[device==='owner'?'owner':'paired']??=counter(period)
+        const totals=s[k], user=totals[who]??=counter(period)
         for(const row of [totals,user]){
           const next=(row.audioSeconds??0)+seconds
           if(!Number.isSafeInteger(limit)||!Number.isSafeInteger(next)||next>limit)return
@@ -100,24 +111,53 @@ export function ledger(store, caps, clock=Date.now) {
       }
       return true
     }),
-    reserve:(device,route,chars)=>update((s,now)=>{
-      if(device!=='owner'&&(!s.phone||s.phone!==device))return
+    reserve:(device,route,chars,task=null,hold=0)=>update((s,now)=>{
+      const who=identity(s,device,now)
+      if(!who)return
       const day=calendar.format(now), month=day.slice(0,7)
-      const who=device==='owner'?'owner':'paired'
       const bucket=route==='turn'?'turns':'chars'
       const cost=route==='turn'?1:chars
+      if(!Number.isSafeInteger(hold)||hold<0||route==='turn'&&caps.monthNano&&!hold)return
+      let taskKey
+      if(task){
+        if(route!=='turn'||!/^[a-f0-9]{32}$/.test(task.id)||!Number.isInteger(task.seq)||task.seq<0||
+          task.seq>(caps.taskSteps??8))return
+        const work=s.work??={}
+        for(const [key,item] of Object.entries(work))if(item.until<=now)delete work[key]
+        taskKey=digest(device+':'+task.id)
+        let item=work[taskKey]
+        if(!task.seq){
+          if(item||Object.keys(work).length>=50)return
+          item=work[taskKey]={seq:0,until:now+150000,nano:0}
+        }else if(!item||!item.ready||task.seq!==item.seq+1)return
+        if(item.nano+hold>(caps.taskNano??40000000))return
+        item.nano+=hold
+        item.seq=task.seq
+        item.ready=false
+      }
       for(const [k,period] of [['day',day],['month',month]]) {
         if(s[k]?.period>period)return
         if(s[k]?.period!==period)s[k]=counter(period)
         const limit=caps[k+(route==='turn'?'Turns':'Chars')]
         const totals=s[k], user=totals[who]??=counter(period)
+        if(k==='month'){
+          if(route==='speech'&&voiceCost(totals,chars,0)>caps.voiceNano)return
+          if(route==='turn'&&totals.nanoUsd+(totals.heldNano??0)+hold>caps.monthNano)return
+        }
         if(totals[bucket]+cost>limit||user[bucket]+cost>limit)return
-        for(const row of [totals,user]) {row[bucket]+=cost;row.missing++}
+        for(const row of [totals,user]) {
+          row[bucket]+=cost;row.missing++
+          if(route==='turn'){
+            const field=task?.seq?'screenCalls':'tasks'
+            row[field]=(row[field]??0)+1
+            row.heldNano=(row.heldNano??0)+hold
+          }
+        }
       }
       const recent=(s[route]??[]).filter(ts=>ts>now-60000)
       if(recent.length>=(route==='turn'?12:48))return
       s[route]=[...recent,now]
-      return {day,month,who,route}
+      return {day,month,who,route,hold,taskKey,seq:task?.seq}
     }),
     // Reservations are never refunded on timeout or restart. Accounting failure leaves "missing" visible.
     finish:(ticket,info)=>{
@@ -126,13 +166,18 @@ export function ledger(store, caps, clock=Date.now) {
       return update(s=>{
       const speech=ticket.route==='speech'
       if(speech?!Number.isFinite(info.reportedChars):!Number.isFinite(info.usd))return
+      const task=s.work?.[ticket.taskKey]
+      if(task && task.seq===ticket.seq){
+        task.nano=task.nano-ticket.hold+Math.round(info.usd*1e9)
+        task.ready=info.continueControl===true
+      }
       for(const k of ['day','month']) {
         const totals=s[k]
         if(totals?.period!==ticket[k])continue
         for(const row of [totals,totals[ticket.who]]) {
           row.missing--
           if(speech)row.credits+=info.reportedChars
-          else {row.input+=info.input;row.output+=info.output;row.nanoUsd+=Math.round(info.usd*1e9)}
+          else {row.heldNano=(row.heldNano??0)-ticket.hold;row.input+=info.input;row.output+=info.output;row.nanoUsd+=Math.round(info.usd*1e9)}
         }
       }
       return true

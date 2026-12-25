@@ -25,7 +25,7 @@ try {
         & keytool.exe -genkeypair -storetype PKCS12 -keystore $store -alias pilot -storepass:env MILA_SIGN_PASSWORD -keyalg RSA -keysize 3072 -dname "CN=AccessOS Private Pilot" -validity 10000
         if ($LASTEXITCODE) { throw 'Signing setup failed' }
     }
-    & .\gradlew.bat --offline --no-daemon --no-configuration-cache --max-workers=3 "-PmilaOrigin=$MilaOrigin" "-PvoicePreviews=$($VoicePreviews.IsPresent.ToString().ToLowerInvariant())" :app:assemblePilot
+    & .\gradlew.bat --offline --no-daemon --no-configuration-cache --max-workers=3 "-PmilaOrigin=$MilaOrigin" "-PvoicePreviews=$($VoicePreviews.IsPresent.ToString().ToLowerInvariant())" :app:assemblePilot :fixture:assemblePilot
     if ($LASTEXITCODE) { throw 'Build failed' }
 } finally {
     Remove-Item Env:MILA_SIGN_PASSWORD -ErrorAction SilentlyContinue

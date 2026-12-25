@@ -5,16 +5,22 @@ import okhttp3.Call
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import org.json.JSONException
 import org.json.JSONObject
+import java.io.IOException
 import java.util.Base64
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 
-internal class Mail48Http(token: String) : Mail48Source {
+internal class Mail48Http(
+    token: String,
+    private val client: Call.Factory = OkHttpClient.Builder()
+        .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false)
+        .callTimeout(6, TimeUnit.SECONDS).build()
+) : Mail48Source {
     private val bearer = AtomicReference<String?>(token)
     private val active = AtomicReference<Call?>()
-    private val client = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
-        .retryOnConnectionFailure(false).callTimeout(6, TimeUnit.SECONDS).build()
+    private val base = "https://gmail.googleapis.com/gmail/v1/users/me".toHttpUrl()
 
     override fun cancel() {
         bearer.set(null)
@@ -22,19 +28,32 @@ internal class Mail48Http(token: String) : Mail48Source {
     }
 
     internal fun request(id: String? = null, full: Boolean = false, query: String = ""): Request {
-        val url = "https://gmail.googleapis.com/gmail/v1/users/me/messages".toHttpUrl().newBuilder()
+        val url = base.newBuilder().addPathSegment("messages")
         if (id == null) {
-            url.addQueryParameter("maxResults","5").addQueryParameter("q","subject:AccessOS " + query)
-                .addQueryParameter("fields","messages(id)")
+            url.addQueryParameter("maxResults","5").addQueryParameter("q",requireNotNull(mail48Query(query)))
+                .addQueryParameter("fields","messages(id),resultSizeEstimate")
         } else {
-            require(id.matches(Regex("[a-zA-Z0-9_-]{1,128}")))
+            require(mail48Id.matches(id))
             url.addPathSegment(id).addQueryParameter("format", if (full) "full" else "metadata")
             if (!full) url.addQueryParameter("metadataHeaders","From").addQueryParameter("metadataHeaders","Subject")
-            url.addQueryParameter("fields", if (full) "id,payload" else "id,payload(headers)")
+            url.addQueryParameter("fields", if (full) "id,threadId,labelIds,payload" else "id,threadId,labelIds,payload(headers)")
         }
+        return authorized(url.build())
+    }
+
+    internal fun threadRequest(threadId: String): Request {
+        require(mail48Id.matches(threadId))
+        val url = base.newBuilder().addPathSegment("threads").addPathSegment(threadId)
+            .addQueryParameter("format", "metadata")
+            .addQueryParameter("metadataHeaders", "Subject")
+            .addQueryParameter("fields", "id,messages(id,threadId,labelIds,payload(headers))")
+        return authorized(url.build())
+    }
+
+    private fun authorized(url: okhttp3.HttpUrl): Request {
         val value = checkNotNull(bearer.get())
         require(value.isNotBlank())
-        return Request.Builder().url(url.build()).header("Authorization","Bearer $value")
+        return Request.Builder().url(url).header("Authorization","Bearer $value")
             .header("Cache-Control","no-store").build()
     }
 
@@ -45,43 +64,104 @@ internal class Mail48Http(token: String) : Mail48Source {
             check(bearer.get() != null)
             return call.execute().use { response ->
                 when (response.code) {
+                    200 -> Unit
+                    400 -> throw Mail48Failure("Gmail odrzucił parametry zapytania. Spróbuj wyszukać bez frazy.")
                     401,403 -> throw Mail48Failure("Gmail odmówił dostępu. Sprawdź połączenie konta w ustawieniach.")
+                    404 -> throw Mail48Failure("Wiadomość lub wątek jest niedostępny. Wyszukaj ponownie.")
                     429 -> throw Mail48Failure("Osiągnięto limit Gmaila. Spróbuj później.")
-                    else -> check(response.code == 200)
+                    in 500..599 -> throw Mail48Failure("Błąd serwera Gmaila. Spróbuj później.")
+                    else -> throw Mail48Failure.invalidResponse()
                 }
-                val data = checkNotNull(response.body).source()
-                if (data.request(limit + 1)) throw Mail48Failure("Wiadomość jest za duża. Otwórz ją w Gmailu.")
-                JSONObject(data.readUtf8())
+                val data = response.body?.source() ?: throw Mail48Failure.invalidResponse()
+                if (data.request(limit + 1)) throw Mail48Failure("Odpowiedź jest za duża. Otwórz wiadomość w Gmailu.")
+                val raw = data.readUtf8()
+                if (raw.isBlank()) throw Mail48Failure("Gmail zwrócił pustą odpowiedź. Spróbuj ponownie.")
+                JSONObject(raw)
             }
         } finally {
             active.compareAndSet(call,null)
         }
     }
 
-    override fun list(query: String): List<String> {
-        val results = fetch(request(query=query), 8192).optJSONArray("messages") ?: return emptyList()
-        return List(minOf(5,results.length())) { results.getJSONObject(it).getString("id") }.distinct()
+    override fun list(query: String): List<String> = readPhase("Lista wiadomości") {
+        val response = fetch(request(query=query), 8192)
+        if (response.has("error")) throw Mail48Failure.invalidResponse()
+        val estimate = when (val value = response.opt("resultSizeEstimate")) {
+            null -> null
+            is Int, is Long -> (value as Number).toLong().takeIf { it in 0..4294967295L }
+                ?: throw Mail48Failure.invalidResponse()
+            else -> throw Mail48Failure.invalidResponse()
+        }
+        // Gmail can omit the repeated field on an empty page. Never infer zero from missing data.
+        if (!response.has("messages")) {
+            if (estimate == 0L) return@readPhase emptyList()
+            throw Mail48Failure.invalidResponse()
+        }
+        val results = response.getJSONArray("messages")
+        if (results.length() == 0 && (estimate ?: 0) > 0) throw Mail48Failure.invalidResponse()
+        List(minOf(5, results.length())) { results.getJSONObject(it).mailId("id") }.distinct()
     }
 
-    override fun get(id: String, full: Boolean): Mail48Message {
-        val response = fetch(request(id,full), if (full) 768 * 1024L else 32768L)
-        check(response.getString("id") == id)
-        val part = response.getJSONObject("payload")
-        require(part.header("Subject").contains("AccessOS",ignoreCase=true))
-        val body = if (full) part.findText("text/plain") ?: part.findText("text/html") else null
-        return Mail48Message(id, part.header("From").clean(), part.header("Subject").clean(), body.orEmpty().clean())
+    override fun get(id: String, full: Boolean): Mail48Message =
+        readPhase(if (full) "Treść wiadomości" else "Nagłówek wiadomości") {
+            val response = fetch(request(id,full), if (full) 768 * 1024L else 32768L)
+            if (response.mailId("id") != id) throw Mail48Failure.invalidResponse()
+            response.message(full)
+        }
+
+    override fun thread(threadId: String): List<Mail48Message> = readPhase("Nagłówki wątku") {
+        val response = fetch(threadRequest(threadId), 32768L)
+        if (response.mailId("id") != threadId) throw Mail48Failure.invalidResponse()
+        val messages = response.getJSONArray("messages")
+        List(messages.length()) { messages.getJSONObject(it).message(false) }
     }
+}
+
+private inline fun <T> readPhase(phase: String, read: () -> T): T = try {
+    read()
+} catch (e: Mail48Failure) {
+    throw Mail48Failure("$phase. ${e.hint}")
+} catch (_: JSONException) {
+    throw Mail48Failure("$phase. ${Mail48Failure.invalidResponse().hint}")
+} catch (_: IOException) {
+    throw Mail48Failure("$phase. Nie udało się dokończyć połączenia z Gmailem. Sprawdź sieć i wyszukaj ponownie.")
+}
+
+private fun JSONObject.mailId(key: String) = (opt(key) as? String)?.takeIf(mail48Id::matches)
+    ?: throw Mail48Failure.invalidResponse()
+
+private fun JSONObject.message(full: Boolean): Mail48Message {
+    val part = getJSONObject("payload")
+    val subject = part.header("Subject")
+    if (subject.isBlank()) throw Mail48Failure.invalidResponse()
+    val labels = if (!has("labelIds")) emptySet() else {
+        val array = getJSONArray("labelIds")
+        List(array.length()) { array.getString(it) }.toSet()
+    }
+    val message = Mail48Message(mailId("id"), mail50Header(part.header("From")), mail50Header(subject),
+        "", mailId("threadId"), labels)
+    message.checkScope()
+    if (!full) return message
+    val body = try {
+        part.findText("text/plain") ?: part.findText("text/html")
+    } catch (_: IllegalArgumentException) {
+        throw Mail48Failure("Nie udało się odczytać kodowania treści. Otwórz wiadomość w Gmailu.")
+    }
+    return Mail48Message(message.id, message.from, message.subject, body.orEmpty().clean(), message.threadId, labels)
 }
 
 private fun String.clean() = replace(Regex("""[\p{Cc}\p{Cf}\s]+"""), " ").trim()
 
 private fun JSONObject.header(key: String): String {
     val headers = optJSONArray("headers") ?: return ""
+    var found: String? = null
     for (i in 0 until headers.length()) {
         val row = headers.getJSONObject(i)
-        if (key.equals(row.optString("name"),true)) return row.optString("value")
+        if (!key.equals(row.optString("name"), true)) continue
+        if (found != null) throw Mail48Failure.invalidResponse()
+        found = row.opt("value") as? String ?: throw Mail48Failure.invalidResponse()
     }
-    return ""
+    return found.orEmpty()
 }
 
 private fun JSONObject.findText(kind: String, depth: Int = 0): String? {

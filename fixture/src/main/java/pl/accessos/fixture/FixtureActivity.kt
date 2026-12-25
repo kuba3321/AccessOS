@@ -93,9 +93,23 @@ class FixtureActivity : Activity() {
         when (key) {
             N.n01 -> {
                 heading(key, "Dzień dobry")
-                link(N.n02, "Poczta · Gmail testowy", N.n05)
-                link(N.n03, "Ustawienia", N.n20)
-                link(N.n04, "Dom · temperatury", N.n31)
+                listOf(Triple(N.n02, "Poczta · Gmail testowy", N.n05),
+                    Triple(N.n03, "Ustawienia", N.n20), Triple(N.n04, "Dom · temperatury", N.n31),
+                    Triple(N.n46, "Podróże i rozkłady", N.n47)).shuffled().forEach { (id,title,page) -> link(id,title,page) }
+            }
+            N.n47 -> {
+                heading(key,"Rozkład odjazdów")
+                listOf(Triple(N.n48,"Pociągi",N.n49), Triple(N.n51,"Autobusy",N.n52))
+                    .shuffled().forEach { (id,title,page) -> link(id,title,page) }
+            }
+            N.n49 -> {
+                heading(key,"Pociągi")
+                line(N.n50,"Pociąg do Torunia odjeżdża o 14:26 z peronu trzeciego.")
+                line(N.n54,"Pociąg do Radomia odjeżdża o 17:18 z peronu drugiego.")
+            }
+            N.n52 -> {
+                heading(key,"Autobusy")
+                line(N.n53,"Autobus do Płocka odjeżdża o 12:45 ze stanowiska numer osiem.")
             }
             N.n05 -> {
                 heading(key, "Skrzynka odbiorcza")

@@ -3,6 +3,6 @@ WORKDIR /service
 ENV NODE_ENV=production
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund
-COPY asr.mjs compute.mjs ledger.mjs server.mjs qwen.mjs plan.mjs eleven.mjs ./
+COPY providers.mjs capabilities.mjs asr.mjs compute.mjs ledger.mjs server.mjs qwen.mjs plan.mjs eleven.mjs ./
 USER node
 CMD ["node", "server.mjs"]

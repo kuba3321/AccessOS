@@ -78,6 +78,30 @@ class NavEngineTest {
         assertNull(s.engine.evidence)
     }
 
+    @Test fun transientMatchingZoomedLaunchFramesAreNotSentForPlanning() {
+        val s=Driver(home).start()
+        s.reply(NavStep("launch"))
+        s.visible=menu.copy(bounds=listOf(9,9,91,91))
+        s.advance(730)
+        assertEquals(1,s.frames.size)
+        s.visible=menu.copy(bounds=listOf(0,0,100,100))
+        s.advance(750)
+        assertEquals(2,s.frames.size)
+        s.reply(click)
+        assertEquals(listOf(NavStep("launch"),click),s.actions)
+    }
+
+    @Test fun neverContinueAfterAnUnrelatedWindowDuringLaunch() {
+        val s=Driver(home).start()
+        s.reply(NavStep("launch"))
+        s.visible=home.copy(window=99)
+        s.advance(610)
+        s.visible=menu
+        s.advance()
+        assertEquals(1,s.frames.size)
+        s.failed()
+    }
+
     @Test fun coldLaunchAndScrollWaitForAStableResultBeforePlanningAgain() {
         val s = Driver(home).start()
         assertEquals(listOf(home.frame), s.frames)

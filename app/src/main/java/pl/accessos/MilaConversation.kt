@@ -86,6 +86,10 @@ internal class MilaConversation(
     private var complete = false
     private var ending = false
     private var closed = false
+    private var task50:Task50?=null
+    private var launch50:Control50?=null
+    private val navigationCue=ControlHandoff50()
+    private var announced=false
     private var work = 0L
     private var audioId = 0L
     private var captureId = 0L
@@ -203,6 +207,7 @@ internal class MilaConversation(
         if (control == MilaInterruption.PAUSE) { state("Wstrzymano"); return listen() }
         android.util.Log.i("MilaTiming", "final")
         val id = session.begin(text)
+        announced=false
         work = id
         localResult = false
         time = SystemClock.elapsedRealtime()
@@ -225,6 +230,8 @@ internal class MilaConversation(
             return
         }
         val dailyAllowed = context is MilaFrontActivity && DailyAccess.allowsVoice(context) && context.dailyUnlocked()
+        val task=if(context is MilaFrontActivity)Task50(text,IntegrationHub50.offered(context)) else null
+        task50=task
         val previous = session.takeContext()
         val history = if (mailContext && dailyAllowed) previous.takeLast(5) +
             MilaExchange("Poczta Gmail.", "Bieżąca wiadomość jest wybierana na telefonie.") else previous
@@ -239,7 +246,7 @@ internal class MilaConversation(
         }, 2_650)
         thread(name = "Mila-turn", isDaemon = true) {
             try {
-                call.plan(text, history, options, canResume, dailyAllowed) { frame -> handler.post { accept(id,frame) } }
+                call.plan(text, history, options, canResume, dailyAllowed,task) { frame -> handler.post { accept(id,frame) } }
             } catch (problem: Exception) {
                 handler.post {
                     if (!session.current(id)) return@post
@@ -263,6 +270,10 @@ internal class MilaConversation(
                     "voice" -> {
                         pendingVoice = command.value
                         queue.addLast("Teraz mówi " + MilaVoices.name(command.value) + ".")
+                    }
+                    "control" -> {
+                        navigationCue.offer(waiting && started && playing) { startControl(id) }
+                        return
                     }
                     "daily" -> return daily(id,command.value)
                     "plan" -> return execute(id, command.value)
@@ -290,6 +301,25 @@ internal class MilaConversation(
         } catch (_: Exception) {
             fail("Nie mogę potwierdzić tej odpowiedzi. Spróbuj ponownie.")
         }
+    }
+
+    private fun startControl(id:Long) {
+        if(closed || ending || !session.current(id))return
+        val goal=task50
+        val host=context as? MilaFrontActivity
+        val service=NavService.current
+        val pilot=profile
+        if(goal==null || host==null || service==null || pilot==null ||
+            "android_control" !in goal.offered || "android_control" !in IntegrationHub50.offered(host))
+            return fail("Nie mogę teraz sterować Pracownią. Sprawdź dostęp w integracjach.")
+        ending=true
+        teardown()
+        val run=Control50(service,goal,pilot) {
+            launch50=null
+            dismiss()
+        }
+        launch50=run
+        run.begin(announced)
     }
 
     // Every system value is rendered on this phone. Neither the provider nor a
@@ -368,6 +398,13 @@ internal class MilaConversation(
     private fun daily(id:Long, raw:String) {
         require(context is MilaFrontActivity && context.dailyUnlocked() && DailyAccess.allowsVoice(context))
         val task=DailyTask.parse(raw)
+        val grant=when(task.kind) {
+            "notice"->"notifications"
+            "agenda"->"agenda"
+            "mail"->"gmail_read"
+            else->"proposal"
+        }
+        require(task.mode!="draft" && grant in checkNotNull(task50).offered && grant in IntegrationHub50.offered(context))
         if(task.proposal){
             ending=true
             teardown()
@@ -390,7 +427,7 @@ internal class MilaConversation(
             mailContext=task.kind=="mail" && mail!=null && !expired
             if(waiting)stopSound()
             protectPrivate()
-            if(task.kind=="mail" && task.mode in setOf("search","read"))pausedPrivate=emptyList()
+            if(task.kind=="mail" && task.mode in setOf("search","read","thread"))pausedPrivate=emptyList()
             queue.addAll(privateChunks(result))
             complete=true
             drain(id)
@@ -432,6 +469,7 @@ internal class MilaConversation(
             if (!localResult && cue == null && (session.command(id)?.type in listOf(null,"resume"))) bookmark.start(text)
             microphone.speaking(text)
             started = true
+            if (cue != null) announced=true
             if (cue == null && metrics.lastStartMs < 0) {
                 metrics.lastStartMs = SystemClock.elapsedRealtime() - time
                 android.util.Log.i("MilaTiming","decision_ms=" + metrics.lastDecisionMs +
@@ -455,7 +493,7 @@ internal class MilaConversation(
             synth = null
             if (localResult) (microphone as? MilaCloudEar)?.shield(false)
             microphone.speaking(null)
-            drain(id)
+            if(!navigationCue.completed()) drain(id)
         }
         val selected = pendingVoice ?: if (!localResult && profile?.externalVoice == true) MilaVoices.selected(context) else "local"
         if (localResult) (microphone as? MilaCloudEar)?.shield(true)
@@ -493,6 +531,8 @@ internal class MilaConversation(
     }
 
     private fun interrupt() {
+        navigationCue.cancel()
+        task50=null
         session.interrupt()
         bookmark.completed()
         if(mailInFlight)DailyAccess.clearReader()
@@ -570,6 +610,8 @@ internal class MilaConversation(
     fun close() {
         if (closed) return
         closed = true
+        launch50?.stop()
+        launch50=null
         teardown()
         voice.stop()
     }

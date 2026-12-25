@@ -1,3 +1,4 @@
+import {catalog,launch,tool,screenPayload,screenAction} from './capabilities.mjs'
 import { compute } from './compute.mjs'
 import { claimsActionOrTime, fields, model, qwenChunks } from './qwen.mjs'
 
@@ -33,11 +34,6 @@ const rules = [
   'płatność, wysyłkę lub wykonanie innej niedostępnej czynności, wybierz refuse. Nie zastępuj tego podobnym odczytem.'
 ].join(' ')
 
-function tool(name, description, properties = {}) {
-  const parameters = { type: 'object', additionalProperties: false, properties, required: Object.keys(properties) }
-  return { type: 'function', function: { name, description, parameters } }
-}
-
 // Rebuild the assistant/tool pair with request-local IDs. A mobile history marker
 // is never an example of a valid assistant text response.
 function exchange({ user, answer }, index) {
@@ -54,7 +50,7 @@ function exchange({ user, answer }, index) {
   ]
 }
 
-const mailActions = ['search','find','read','summary','deadline','compare','draft']
+const mailActions = ['search','find','read','thread']
 const noticeModes = ['all','important','calls','read']
 const oneOf = values => ({type:'string',enum:values})
 const dailyTools = [
@@ -63,7 +59,7 @@ const dailyTools = [
   tool('proposal','Propozycja przypomnienia lub wydarzenia. Nigdy nie oznacza zapisu. Podaj tytuł i termin. when to in:N dla N minut od teraz albo todayT15:00, tomorrowT08:30, after_tomorrowT09:00 lub YYYY-MM-DDTHH:MM. Gdy brakuje terminu, dopytaj zamiast wywołać.',{
     kind:oneOf(['reminder','event']),when:{type:'string'},title:{type:'string',maxLength:90}
   }),
-  tool('gmail_read','Gmail tylko do odczytu. search wyszukuje według query w składni Gmail. read czyta, summary skraca, find szuka dosłownej frazy query w treści aktualnego maila, deadline szuka terminu, compare porównuje z drugim listem, draft to jedynie lokalna propozycja (query to podyktowana treść). Dla pozostałych query puste. index 1-5 to numer listu, 0 to bieżący.',{
+  tool('gmail_read','Tylko testowa skrzynka Gmail. search szuka po zwykłych słowach lub adresie bez operatorów. read czyta wiadomość, thread jej wątek, find szuka dosłownej frazy query. Dla read i thread query puste. index 1-5 to numer listu, 0 to bieżący. Brak analizy treści i wysyłania.',{
     action:oneOf(mailActions),index:{type:'integer',minimum:0,maximum:5},query:{type:'string',maxLength:160}
   })
 ]
@@ -93,7 +89,9 @@ function dailyAction(name, args) {
   }
   if(name==='gmail_read'){
     requireValid(mailActions.includes(v.action) && v.query.length<=160 &&
-      (v.action!=='find' || v.query.trim()) && (!v.query || ['search','draft','find'].includes(v.action)))
+      (v.action!=='find' || v.query.trim()) && (!v.query || ['search','find'].includes(v.action)))
+    if(v.action==='search')requireValid(v.query.split(' ').every(w=>!w||
+      (/^[\p{L}\p{N}][\p{L}\p{M}\p{N}._@+-]*$/u.test(w)&&!['OR','AND','NOT','AROUND'].includes(w.toUpperCase()))))
     return task('mail',v.action,v.index,v.query)
   }
   const clock=/^(.+)T([01]\d|2[0-3]):[0-5]\d$/.exec(v.when)
@@ -102,17 +100,26 @@ function dailyAction(name, args) {
   return task(v.kind,v.when,v.title.trim())
 }
 
-function payload({ text, history, voices, canResume, daily }) {
+function availableDaily(input) {
+  const grant=input.task?.tools
+  const allowed=grant?dailyTools.filter(t=>grant.includes(t.function.name)):(input.daily?dailyTools:[])
+  return allowed.filter(t=>t.function.name!=='gmail_read'||Date.now()<Date.parse('2027-01-31T23:00:00Z'))
+}
+function payload(input) {
+  if(input.screen)return screenPayload(input,model)
+  const { text, history, voices, canResume, daily, task }=input
+  const control=task?.tools.includes('android_control')
+  const offered=availableDaily(input)
   return {
     model, stream: true, stream_options: { include_usage: true }, enable_thinking: false,
     max_completion_tokens: 384, temperature: 0.2, parallel_tool_calls: false, tool_choice: 'auto',
     messages: [
-      { role: 'system', content: rules + (daily ? ' Do spraw osobistych używaj wyłącznie funkcji notifications, agenda, gmail_read i proposal. Telefon odczyta wynik prywatnie. Bez zgadywania zawartości ani twierdzeń o zapisie. Nigdy nie wysyłaj wiadomości.' : '') },
+      { role: 'system', content: rules + (control?' Do odczytu danych w Pracowni wybierz android_control. Nie myl Pracowni z rzeczywistym stanem urządzenia.':'') + (offered.length ? ' Do spraw osobistych używaj tylko dostępnych narzędzi. Telefon odczyta wynik prywatnie. Bez zgadywania zawartości ani twierdzeń o zapisie. Nigdy nie wysyłaj wiadomości.' : '') },
       ...history.flatMap(exchange),
       { role: 'user', content: text }
     ],
-    tools: [
-      ...(daily ? dailyTools : []),
+    tools: catalog([
+      ...offered, ...(control?[launch]:[]),
       tool('calculate', 'Oblicz działanie. Wpisz tylko liczby dziesiętne, nawiasy i znaki + - * /. Reszta za zakupy to wpłata minus suma cen. PLN dla kwot w złotych, number dla pozostałych.', {
         expression: {type:'string',maxLength:96}, unit: {type:'string',enum:['PLN','number']}
       }),
@@ -134,7 +141,7 @@ function payload({ text, history, voices, canResume, daily }) {
       ...(canResume === true ? [tool('resume_reading', 'Tylko na wyraźną bieżącą prośbę o kontynuowanie urwanej lektury. Telefon ma zakładkę. Nie używaj przy pytaniu pobocznym, prośbie o skrót, przerwie ani zakończeniu rozmowy.')] : []),
       tool('end_conversation', 'Tylko na jednoznaczną prośbę zakończenia tej rozmowy.'),
       tool('refuse', 'Odmów niedostępnej czynności lub odczytu, dla którego brak właściwego źródła.')
-    ]
+    ]).map(t=>t.schema)
   }
 }
 
@@ -208,7 +215,7 @@ export function safePlanHistory({ answer }) {
   return !imitatesCall(answer) && !sentences(answer).some(unsafeSpeech)
 }
 
-const imitatesCall = text => /SYSTEM_PROMPT|[\[\]{}<>]|\b(?:now|first|last)\.[a-z]+|\b(?:notifications|agenda|proposal|gmail_read|resume_reading|calculate|shift_clock|shift_date|read_phone|give_advice|end_conversation|choose_voice|refuse)\s*\(/i.test(text)
+const imitatesCall = text => /SYSTEM_PROMPT|[\[\]{}<>]|\b(?:now|first|last)\.[a-z]+|\b(?:android_control|click|scroll|done|abort|notifications|agenda|proposal|gmail_read|resume_reading|calculate|shift_clock|shift_date|read_phone|give_advice|end_conversation|choose_voice|refuse)\s*\(/i.test(text)
 
 function requireValid(ok) {
   if (!ok) throw Error('Invalid generation')
@@ -279,7 +286,12 @@ export async function* qwenPlan(options) {
   signal.throwIfAborted()
   let event, advice
   try {
-    if (call && input.daily === true && dailyTools.some(t=>t.function.name===call.name)) {
+    if(input.screen) {
+      event=screenAction(call,input.screen)
+    } else if (call?.name==='android_control'){
+      requireValid(input.task?.tools.includes('android_control') && /^\s*\{\s*\}\s*$/.test(call.args))
+      event={type:'control'}
+    } else if (call && availableDaily(input).some(t=>t.function.name===call.name)) {
       event = dailyAction(call.name,call.args)
     } else if (call?.name === 'give_advice') {
       // Only a standalone setup instruction can be replaced. No tail or free-form destination.

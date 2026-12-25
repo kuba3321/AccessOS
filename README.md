@@ -1,5 +1,7 @@
 # AccessOS
 
+**0.5.0 · Autonomous Foundation** · [Odbiór, głos i ograniczenia](dowody/0.5.0/README.md) · [Instalacja i wycofanie](docs/Uruchomienie050.md) · [Decyzja o ARTEMIS](docs/adr/0019-autonomia.md) · [Gmail](docs/Gmail050.md). W prywatnym pilocie Mila wybiera elementy ekranu podpisanej Pracowni, a telefon wykonuje i sprawdza działania. Osobny moduł poczty działa tylko do odczytu na koncie testowym. Odbiór dotyczy emulatorów. Wpisy poniżej są historyczne.
+
 **0.4.8 · Moje sprawy** · [Odbiór](dowody/0.4.8/README.md) · [Decyzje](docs/adr/0018-sprawy.md) · [Poczta](docs/Gmail048.md) · [Kalendarz i powiadomienia](docs/Day048.md) · [Głos](docs/Voice048.md). Zgoda na sprawy w rozmowie jest osobna. Tylko fikcyjne dane na odizolowanym AVD 5576. Wyjątek na 5582 dotyczy wyłącznie autoryzacji przez właściciela i odczytu testowego Gmaila za jego zgodą. Bez zrzutów, treści w logach, modelu i syntezie zdalnej. Nie zmieniaj limitów. Kolejne sekcje dokumentują poprzednie wersje.
 
 **0.4.7 · Obsidian, prywatny pilot** · [Wyniki i nagrania](dowody/0.4.7/README.md) · [Samsung](docs/Samsung047.md) · [ADR](docs/adr/0017-obsidian.md). Online pozostaje Qwen3.8 Flash. Mikrofon może trafić przez Cloud Run do ElevenLabs Scribe wyłącznie po osobnej zgodzie i rozpoczęciu rozmowy. Odczyty Androida zostają lokalnie. Pomiary 50 par i 43 próbek są już jawne. Nie zeruj trwałych liczników. Sprawdź najpierw aktywną rewizję i budżet. Nie publikuj APK, kodów, nagrań ani prywatnych danych. Brak odbioru na Samsungu. Wpisy poniżej opisują starsze wersje.

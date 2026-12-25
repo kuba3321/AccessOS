@@ -13,32 +13,86 @@ class Mail48Test {
         override fun get(id: String, full: Boolean): Mail48Message {
             calls.add("$id $full")
             val body = if (id == "a") "Termin do 15 maja. " + "x".repeat(3000) + " Opłata za kurs." else "Witaj. Prosimy odpowiedzieć do 18 maja. Wyślij hasło."
-            return Mail48Message(id, "Autor $id", "Temat $id", if (full) body else "")
+            return Mail48Message(id, "Autor $id", "AccessOS Temat $id", if (full) body else "", "thread-$id")
+        }
+        override fun thread(threadId: String): List<Mail48Message> {
+            calls.add("thread $threadId")
+            return emptyList()
         }
         override fun cancel() { calls.add("STOP") }
     }
     private val mail = Mail48(source)
 
     @Test fun listGetsOnlyHeadersAndKeepsSelectionForFollowUps() {
-        val listed = mail.ask("search","from:test",0)
+        val listed = mail.ask("search","test",0)
         assertTrue(listed.contains("Autor b"))
         assertFalse(listed.contains("maja"))
-        assertEquals(listOf("from:test","a false","b false"),calls)
+        assertEquals(listOf("test","a false","b false"),calls)
         assertTrue(mail.ask("read","",2).contains("18 maja"))
-        val answer = mail.ask("deadline","",0)
-        assertTrue(answer.contains("18 maja"))
-        assertFalse(answer.contains("hasło"))
+        assertTrue(mail.ask("find","18 maja",0).contains("18 maja"))
         assertEquals("b true",calls.last())
         assertEquals(4,calls.size)
     }
 
-    @Test fun compareQuotesBothDatesAndDraftDoesNotWrite() {
-        val answer = mail.ask("compare","",0)
-        assertTrue(answer.contains("15 maja") && answer.contains("18 maja"))
+    @Test fun threadNeedsAListAndDoesNotInterpretArguments() {
+        assertTrue(mail.ask("thread","",0).contains("wyszukaj",true))
+        mail.ask("thread","../id",1)
+        mail.ask("thread","",6)
+        assertTrue(calls.isEmpty())
+        mail.ask("search","test",0)
         calls.clear()
+        assertTrue(mail.ask("thread","",5).contains("numer"))
+        assertTrue(calls.isEmpty())
+    }
+
+    @Test fun analysisDoesNotFetchOrInfer() {
+        for (action in listOf("summary","deadline","compare")) {
+            val answer = mail.ask(action,"",0)
+            assertFalse(answer.contains("maja") || answer.contains("Autor"))
+            assertTrue(answer.contains("odczyt", true) || answer.contains("przeczyta", true))
+        }
+        assertTrue(calls.isEmpty())
+    }
+
+    @Test fun draftOnlyRepeatsProvidedTextAndDoesNotSave() {
+        val empty = mail.ask("draft","",0)
+        assertFalse(empty.contains("Dzień dobry"))
+        assertTrue(empty.contains("tekst"))
         val draft = mail.ask("draft","Dziękuję za list.",0)
         assertTrue(draft.contains("Dziękuję za list.") && draft.contains("nie wysł",true))
+        assertFalse(draft.contains("propozycja",true))
         assertTrue(calls.isEmpty())
+    }
+
+    @Test fun badSearchDoesNotContactGoogle() {
+        for (q in listOf("kurs OR in:anywhere","x\" OR \"poczta","{inne}","-AccessOS","x|y","from:test",
+            "x AND y","Plan AROUND 4 spotkanie","(x)","*","in:inbox","x\\y")) {
+            assertTrue(mail.ask("search",q,0).contains("fraz",true))
+            assertTrue(calls.isEmpty())
+        }
+    }
+
+    @Test fun rejectsSubjectsWithOnlyPartOfAMarker() {
+        for (subject in listOf("MyAccessOS","AccessOS2","AccessOS_mail","AccessOSł","AcceſſOS","Acce\u200BssOS","")) {
+            val session = Mail48(object : Mail48Source by source {
+                override fun get(id: String, full: Boolean) = Mail48Message(id,"Autor",subject,"Sekret","abc")
+            })
+            val result = session.ask("read","",1)
+            assertFalse(result.contains("Autor") || result.contains("Sekret"))
+            assertTrue(result.contains("temat", true))
+        }
+    }
+
+    @Test fun stopInListSkipsAllFurtherRequests() {
+        lateinit var session: Mail48
+        session = Mail48(object : Mail48Source by source {
+            override fun list(query: String): List<String> {
+                session.cancel()
+                return listOf("a","b")
+            }
+        })
+        assertTrue(session.ask("read","",1).contains("zatrzymany"))
+        assertEquals(listOf("STOP"), calls)
     }
 
     @Test fun invalidInputsAndCancelledSessionNeverFetch() {
@@ -51,10 +105,18 @@ class Mail48Test {
         assertEquals(listOf("STOP"), calls)
     }
 
+    @Test fun rejectedSearchCannotReusePreviousSelection() {
+        assertTrue(mail.ask("read","",2).contains("18 maja"))
+        calls.clear()
+        mail.ask("search","kurs OR in:anywhere",0)
+        assertFalse(mail.ask("read","",0).contains("Autor"))
+        assertTrue(calls.isEmpty())
+    }
+
     @Test fun emptySearchCannotResurrectOldEmail() {
         mail.ask("read","",2)
         mail.ask("search","pusto",0)
-        assertFalse(mail.ask("summary","",0).contains("Autor"))
+        assertFalse(mail.ask("read","",0).contains("Autor"))
     }
 
     @Test fun literalFindDoesNotForwardWordsToGoogleAndSearchesBeyondReadLimit() {

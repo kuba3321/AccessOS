@@ -488,3 +488,11 @@ test('owner can pair once, phone cannot mint an invitation or bypass shared caps
   assert.equal((await post(turn,'/turn')).status,429)
   assert.ok(!JSON.stringify(log).includes(token))
 })
+
+test('provider configuration does not need a second credential and disabled service rejects secrets',()=>{
+ const off={DEVICE_TOKEN_SHA256:hash,MAX_TURNS:'0'}
+ for(const key of ['FAST_API_KEY','ADVANCED_API_KEY'])assert.throws(()=>settings({...off,[key]:'fixture'}))
+ const {QWEN_API_KEY,...rest}=active
+ assert.ok(settings({...rest,FAST_API_KEY:'fixture'}).pair.fast)
+ assert.throws(()=>settings({...rest,FAST_API_KEY:'   '}))
+})

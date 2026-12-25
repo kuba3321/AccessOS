@@ -5,7 +5,7 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.Color
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -14,6 +14,7 @@ import android.view.View
 import android.view.WindowInsets
 import android.view.WindowManager
 import android.widget.*
+import androidx.core.net.toUri
 import com.google.android.gms.auth.api.identity.AuthorizationRequest
 import com.google.android.gms.auth.api.identity.AuthorizationResult
 import com.google.android.gms.auth.api.identity.Identity
@@ -40,6 +41,7 @@ class DailyActivity : Activity() {
     private val scope="https://www.googleapis.com/auth/gmail.readonly"
     private val accent=Ice.frost
     private var oauth=false
+    private var returnToHub=false
     private fun column()=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
     private fun row(v:View,space:Int=9) {
         body.addView(v,LinearLayout.LayoutParams(-1,-2).apply { bottomMargin=ice(space) })
@@ -58,7 +60,10 @@ class DailyActivity : Activity() {
         setPadding(ice(12),ice(12),ice(12),ice(12))
         background=touch(if(strong) accent else Ice.surface,18)
         filterTouchesWhenObscured=true
-        setOnClickListener { if(active && dailyUnlocked()) run() else finish() }
+        setOnClickListener {
+            if(!active || !dailyUnlocked()) finish()
+            else if(isShown && isEnabled) run()
+        }
     }
     private fun option(s:String,strong:Boolean=false,run:()->Unit)=row(button(s,strong,run))
     private fun input(h:String,max:Int=160)=EditText(this).apply{
@@ -81,10 +86,15 @@ class DailyActivity : Activity() {
             val b=if(Build.VERSION.SDK_INT>=30)i.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.ime()).bottom else i.systemWindowInsetBottom
             v.setPadding(ice(20)+i.systemWindowInsetLeft,ice(12)+i.systemWindowInsetTop,ice(20)+i.systemWindowInsetRight,ice(12)+b);i
         }
-        root.addView(type("Moje sprawy",26,strong=true).apply{isAccessibilityHeading=true},-1,-2)
+        val compact=resources.configuration.let { it.screenHeightDp<480 || it.fontScale>1.3f }
+        val heading=type("Moje sprawy",if(compact)20 else 26,strong=true).apply{
+            id=View.generateViewId()
+            isAccessibilityHeading=true
+        }
+        root.addView(heading,-1,-2)
         status=type("Wybierz, co mam sprawdzić.",17,Ice.quiet).apply{
-            setPadding(0,ice(12),0,ice(15))
-            maxLines=4
+            setPadding(0,ice(if(compact)4 else 12),0,ice(if(compact)6 else 15))
+            maxLines=if(compact)2 else 4
             isSaveEnabled=false
             accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
@@ -93,14 +103,18 @@ class DailyActivity : Activity() {
         scroll=ScrollView(this).apply{addView(body)}
         root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
         root.addView(button("Stop i powrót") { stop();finish() }.apply {
+            id=View.generateViewId()
+            accessibilityTraversalBefore=heading.id
             setTextColor(Ice.ink);background=touch(Ice.warm,18)
         },-1,-2)
         setContentView(root)
         oauth=savedInstanceState?.getBoolean("oauth")==true
+        returnToHub=savedInstanceState?.getBoolean("returnToHub")==true
         home()
     }
     override fun onSaveInstanceState(outState:Bundle) {
         outState.putBoolean("oauth",oauth)
+        outState.putBoolean("returnToHub",returnToHub)
         super.onSaveInstanceState(outState)
     }
     override fun onResume() {
@@ -115,6 +129,9 @@ class DailyActivity : Activity() {
             val data=intent.getStringExtra("proposal").orEmpty()
             intent.removeExtra("proposal")
             runCatching { review(DailyTask.parse(data)) }.onFailure { message("Sprawdź tytuł, datę i godzinę.") }
+        } else if(returnToHub && !oauth) {
+            returnToHub=false
+            integrations()
         }
     }
     override fun onRequestPermissionsResult(code:Int,permissions:Array<out String>,results:IntArray) {
@@ -154,25 +171,139 @@ class DailyActivity : Activity() {
         if(active && dailyUnlocked())voice.say(text,1f,{}){}
     }
     private fun home(){
-        page("Odczyty zostają na telefonie.")
+        page("Wybierz sprawę lub sprawdź integracje.")
         option("Co mnie ominęło?",true){ read("notice|all") }
+        option("Integracje i sterowanie"){ integrations() }
         option("Powiadomienia i połączenia"){ notifications() }
         option("Plan dnia i wydarzenia"){ agenda() }
         option("Nowe przypomnienie"){ editor("reminder") }
         option("Gmail testowy"){ mailbox() }
         option("Sprawy w rozmowie z Milą"){ voiceSettings() }
     }
-    private fun voiceSettings(){
+    private fun readInfo(text:String, completed:()->Unit={}) {
+        stop()
+        val n=epoch
+        sayInfo50(voice,text,{ active && epoch==n && dailyUnlocked() }) { ok->
+            if(ok) completed() else status.text="Nie udało się dokończyć odsłuchu. Spróbuj ponownie."
+        }
+    }
+
+    private fun openSettings(target:Intent,fallback:String) {
+        stop()
+        returnToHub=true
+        try { startActivity(target) } catch (_:RuntimeException) {
+            returnToHub=false
+            integrations(fallback)
+        }
+    }
+
+    private fun section(name:String,detail:String) {
+        row(type(name,20,strong=true).apply {
+            isAccessibilityHeading=true
+            gravity=Gravity.START
+            setPadding(0,ice(12),0,0)
+        },6)
+        label(detail)
+    }
+
+    private fun integrations(feedback:String?=null) {
+        page("Centrum integracji")
+        val state=IntegrationHub50.status(this)
+        if(!state.unlocked) return finish()
+        val daily=if(state.daily)"Sprawy w rozmowie włączone." else "Sprawy w rozmowie wyłączone."
+        val summary=listOf(state.controlState,daily,state.noticeState,state.calendarState,state.mailState)
+            .joinToString(" ")
+        option("Przeczytaj stan integracji"){ integrations() }
+        section("Sterowanie Pracownią",state.controlState)
+        option("Ustaw sterowanie w rozmowie",true){ controlSettings() }
+        section("Moje sprawy",daily)
+        option("Zmień zgodę na sprawy w rozmowie"){ voiceSettings(fromHub=true) }
+        section("Powiadomienia",state.noticeState)
+        label("Android udostępnia powiadomienia ze wszystkich aplikacji. Możesz cofnąć dostęp Mili w ustawieniach.")
+        option("Zmień dostęp do powiadomień") {
+            openSettings(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS),
+                "W ustawieniach Androida wybierz dostęp do powiadomień i znajdź Milę.")
+        }
+        section("Kalendarz",state.calendarState)
+        option("Plan dnia i zgody kalendarza"){ agenda() }
+        option("Zmień lub cofnij uprawnienia aplikacji") {
+            openSettings(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.fromParts("package",packageName,null)),
+                "W ustawieniach Androida wybierz aplikację AccessOS, a potem Uprawnienia.")
+        }
+        section("Gmail testowy",state.mailState)
+        option(if(state.gmail)"Otwórz pocztę" else "Sprawdź zasady i połącz Gmail"){ mailbox() }
+        if(state.gmail) option("Odłącz Gmail w aplikacji"){ disconnectMail() }
+        label("Odłączenie kończy sesję w Mili. Aby cofnąć zgodę Google, wybierz AccessOS w połączeniach konta i usuń dostęp.")
+        option("Zarządzaj dostępem na stronie konta Google") {
+            openSettings(Intent(Intent.ACTION_VIEW,"https://myaccount.google.com/connections".toUri()),
+                "Na koncie Google otwórz połączenia z aplikacjami i usuń dostęp AccessOS.")
+        }
+        option("Wróć do spraw"){ home() }
+        if(feedback==null) readInfo(summary) else message(feedback)
+    }
+
+    private fun controlSettings() {
+        page("Sterowanie w rozmowie")
+        val state=IntegrationHub50.status(this)
+        if(!state.unlocked) return finish()
+        val info="Mila może odczytywać etykiety, przewijać i naciskać przyciski tylko w testowej Pracowni. "+
+            "Serwer Mili przekaże Twoje polecenie i etykiety z Pracowni do Qwena przez punkt dostępu w Singapurze. "+
+            "Przetwarzanie może odbywać się także w innych krajach. Mila nie robi zrzutów ekranu. "+
+            "Używaj tylko fikcyjnych danych. Aby przerwać, dotknij paska ze STOP u dołu ekranu."
+        val service=if(state.navigation)"Usługa dostępności Mili jest połączona."
+            else "Usługa dostępności Mili nie jest połączona."
+        val fixture=if(state.signed)"Podpis Pracowni potwierdzony."
+            else "Brakuje Pracowni z pasującym podpisem."
+        val details=if(state.supportsControl) "$service $fixture Zgodę w rozmowie i usługę dostępności włączasz osobno."
+            else "Potrzebujesz pilota lub wersji testowej Mobile QA na Androidzie 13 lub nowszym."
+        label(state.controlState)
+        if(state.control) option("Wyłącz sterowanie w rozmowie",true) {
+            IntegrationHub50.setOptedIn(this,false)
+            integrations("Wyłączyłam sterowanie. Dostępność możesz wyłączyć w ustawieniach Androida.")
+        }
+        label(info)
+        val accept=if(!state.control && state.supportsControl) {
+            button("Zgadzam się na sterowanie w rozmowie",true) {
+                IntegrationHub50.setOptedIn(this,true)
+                integrations(IntegrationHub50.status(this).controlState)
+            }.also { it.isEnabled=false; row(it) }
+        } else null
+        fun explain() {
+            accept?.apply { isEnabled=false; alpha=.6f }
+            val last=if(accept!=null)"Po odsłuchaniu możesz wyrazić zgodę albo wrócić." else ""
+            readInfo("${state.controlState} $info $details $last") {
+                accept?.apply { isEnabled=true; alpha=1f }
+                if(accept!=null) status.text="Możesz teraz wyrazić zgodę lub wrócić."
+            }
+        }
+        option("Powtórz informację o sterowaniu"){ explain() }
+        section("Dostępność w Androidzie",details)
+        if(state.supportsControl || state.control) {
+            label("Usługę Mili możesz włączyć lub wyłączyć w ustawieniach Androida.")
+            option("Otwórz ustawienia dostępności"){
+                openSettings(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS),
+                    "W ustawieniach Androida wybierz Dostępność i znajdź usługę Mili.")
+            }
+        }
+        option("Wróć do integracji"){ integrations() }
+        explain()
+    }
+
+    private fun voiceSettings(fromHub:Boolean=false){
         page("Rozmowa online")
         val enabled=DailyAccess.allowsVoice(this)
-        val text="Pytanie i historia trafiają do Qwena. Przy Scribe głos trafia do ElevenLabs. Wyszukiwana fraza z rozmowy może trafić do Gmaila. Odczyty telefonu i treść wiadomości czytam lokalnie na głos po odblokowaniu. Uważaj na osoby w pobliżu. Filtr treści powiadomień jest niedoskonały."
+        val mail=if(IntegrationHub50.status(this).gmailVoicePeriod)
+            "Do końca stycznia 2027 roku wyszukiwana fraza z rozmowy może trafić do Gmaila."
+            else "Gmail jest dostępny tylko z panelu."
+        val text="Pytanie, historia i nazwy dostępnych funkcji trafiają do Qwena. Przy Scribe głos trafia do ElevenLabs. $mail Odczyty telefonu i treść wiadomości czytam lokalnie na głos po odblokowaniu. Uważaj na osoby w pobliżu. Filtr treści powiadomień jest niedoskonały. Sterowanie Pracownią wymaga osobnej zgody."
         label(text)
         option(if(enabled)"Wyłącz sprawy w rozmowie" else "Włącz sprawy w rozmowie",true){
             DailyAccess.setVoice(this,!enabled)
-            home();message(if(enabled)"Wyłączyłam dostęp w rozmowie." else "Możesz teraz zapytać Milę o swoje sprawy.")
+            val result=if(enabled)"Wyłączyłam sprawy w rozmowie." else "Możesz teraz zapytać Milę o swoje sprawy."
+            if(fromHub) integrations(result) else { home();message(result) }
         }
-        option("Powrót"){home()}
-        message(text)
+        option("Powrót"){if(fromHub) integrations() else home()}
+        readInfo(text)
     }
     private fun notifications(){
         page("Aktywne powiadomienia")
@@ -261,27 +392,53 @@ class DailyActivity : Activity() {
         }
         message(text)
     }
+    private fun disconnectMail() {
+        stop()
+        DailyAccess.disconnect()
+        integrations("Odłączyłam Gmail w aplikacji. Zgodę Google możesz cofnąć na swoim koncie.")
+    }
+
     private fun mailbox(){
         page("Gmail • tylko testy")
         if(!DailyAccess.connected()){
-            val info="Użyj tylko testowej skrzynki. Google udzieli dostępu tylko do odczytu. Mila sprawdzi konto i wyszuka wiadomości z AccessOS w temacie. Nie zapisuje wiadomości ani nie wysyła odpowiedzi. Połączenie w aplikacji trwa do piętnastu minut."
+            val info="Użyj tylko testowej skrzynki. Uprawnienie Google gmail.readonly pozwala odczytać całą pocztę i ustawienia Gmaila. "+
+                "Mila sprawdza adres konta i sama ogranicza odczyt do tematów ze słowem AccessOS. "+
+                "Pokazuje do pięciu wyników i czyta do pięciu wiadomości w wątku. Google otrzymuje wpisaną frazę wyszukiwania. "+
+                "Mila czyta treść lokalnie, nie zapisuje wiadomości i nie wysyła odpowiedzi. Sesja w aplikacji trwa do piętnastu minut. "+
+                "Dane z Gmaila wykorzystujemy zgodnie z zasadami Google dotyczącymi danych użytkownika, w tym ograniczeniem celu użycia, czyli Limited Use."
             label(info)
             option("Połącz testowy Gmail",true){authorize()}
-            message(info)
+            option("Powtórz zasady korzystania z Gmaila"){readInfo(info)}
+            option("Zasady Google w przeglądarce"){
+                openSettings(Intent(Intent.ACTION_VIEW,"https://developers.google.com/terms/api-services-user-data-policy".toUri()),
+                    "Nie udało się otworzyć zasad Google. Wróć i spróbuj ponownie.")
+            }
+            readInfo(info)
         } else {
-            val query=input("Szukaj w Gmailu")
-            option("Wyszukaj wiadomości",true){read("mail|search|0|"+query.text.trim())}
-            val index=input("Numer na liście od 1 do 5",1).apply{inputType=android.text.InputType.TYPE_CLASS_NUMBER}
-            val phrase=input("Fraza lub treść szkicu")
-            for((name,caption) in listOf("read" to "Przeczytaj","summary" to "Skróć","deadline" to "Znajdź termin",
-                "compare" to "Porównaj","find" to "Znajdź fragment","draft" to "Odczytaj propozycję odpowiedzi")) {
+            label("Wpisz słowa lub adres bez operatorów wyszukiwania. Puste pole oznacza odebrane.")
+            val query=input("Słowa lub adres e-mail")
+            option("Wyszukaj wiadomości",true){
+                val request=mailRequest50("search","0",query.text.toString())
+                if(request!=null) read(request) else message("Wpisz słowa lub adres bez operatorów.")
+            }
+            label("Podaj numer od 1 do 5. Zero albo puste pole wybiera poprzednią wiadomość lub pierwszy wynik. Przed odczytem wątku wyszukaj lub otwórz wiadomość.")
+            val index=input("Numer na liście od 0 do 5",1).apply{inputType=android.text.InputType.TYPE_CLASS_NUMBER}
+            val phrase=input("Szukany fragment lub mój tekst")
+            for((name,caption) in listOf("read" to "Przeczytaj wiadomość","thread" to "Przeczytaj wątek",
+                "find" to "Znajdź fragment","draft" to "Odczytaj mój tekst")) {
                 option(caption) {
-                    val q=if(name in setOf("draft","find")) phrase.text.toString().trim() else ""
-                    read("mail|"+name+"|"+index.text.toString().ifEmpty{"0"}+"|"+q)
+                    val request=mailRequest50(name,index.text.toString(),phrase.text.toString())
+                    when {
+                        request!=null -> read(request)
+                        name=="draft" && phrase.text.isBlank() -> message("Najpierw wpisz własny tekst.")
+                        name=="find" && phrase.text.isBlank() -> message("Wpisz fragment, który mam znaleźć.")
+                        else -> message("Sprawdź numer od zera do pięciu i wpisany tekst.")
+                    }
                 }
             }
-            option("Odłącz Gmail w aplikacji"){DailyAccess.disconnect();home();message("Odłączyłam Gmail. Zgodę Google możesz cofnąć na swoim koncie.")}
+            option("Odłącz Gmail w aplikacji"){disconnectMail()}
         }
+        option("Centrum integracji"){integrations()}
         option("Powrót"){home()}
     }
     private fun authorize() {

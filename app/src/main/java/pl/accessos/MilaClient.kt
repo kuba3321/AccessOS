@@ -88,6 +88,8 @@ internal object MilaWire {
             "read" -> "field"
             "plan" -> "steps"
             "daily" -> "task"
+            "step" -> "step"
+            "control" -> null
             "voice" -> "id"
             "resume","done","end","refuse" -> null
             else -> throw IllegalArgumentException()
@@ -227,14 +229,14 @@ internal class MilaClient(private var profile: MilaProfile?,
     fun turn(text:String, history:List<MilaExchange>, voices:List<String>, emit:(MilaFrame)->Unit) =
         sendTurn("/v1/turn",text,history,voices,emit)
 
-    fun plan(text:String, history:List<MilaExchange>, voices:List<String>, canResume:Boolean=false, daily:Boolean=false, emit:(MilaFrame)->Unit) =
-        sendTurn("/v2/turn",text,history,voices,emit,canResume,daily)
+    fun plan(text:String, history:List<MilaExchange>, voices:List<String>, canResume:Boolean=false, daily:Boolean=false, task:Task50?=null, emit:(MilaFrame)->Unit) =
+        sendTurn("/v2/turn",text,history,voices,emit,canResume,daily,task)
 
-    private fun sendTurn(path:String, text:String, history:List<MilaExchange>, voices:List<String>, emit:(MilaFrame)->Unit, canResume:Boolean=false, daily:Boolean=false) {
+    private fun sendTurn(path:String, text:String, history:List<MilaExchange>, voices:List<String>, emit:(MilaFrame)->Unit, canResume:Boolean=false, daily:Boolean=false, task:Task50?=null) {
         val pairs=JSONArray()
         history.forEach { pairs.put(JSONObject().put("user",it.user).put("answer",it.answer)) }
         val json=JSONObject().put("text",text).put("history",pairs).put("voices",JSONArray(voices))
-        if (daily) json.put("daily",true)
+        if(task!=null)json.put("task",taskJson(task,0)) else if (daily) json.put("daily",true)
         if (canResume) json.put("canResume",true)
         request(path,json,"application/x-ndjson") { input ->
             val pending = ArrayList<MilaFrame>()
@@ -244,6 +246,7 @@ internal class MilaClient(private var profile: MilaProfile?,
                     // A broken stream must not start a voice, even for an apparently valid sentence.
                     require(pending.size < 5)
                     require(it.type != "daily" || daily)
+                    require(it.type != "control" || task?.offered?.contains("android_control")==true)
                     require(it.type != "resume" || canResume)
                     pending += it
                 }
@@ -255,6 +258,31 @@ internal class MilaClient(private var profile: MilaProfile?,
                 approved.forEach { validation.event(id,it,voices) }
                 approved.forEach { check(!cancelled.get()); emit(it) }
             }
+        }
+    }
+
+    private fun taskJson(task:Task50,seq:Int)=JSONObject().put("id",task.id).put("seq",seq)
+        .put("tools",JSONArray(if(seq==0)task.offered else listOf("android_control")))
+
+    fun screen(task:Task50,view:NavFrame):String {
+        require(NavPolicy.valid(view) && view.opened && task.seq in 1..8)
+        val nodes=JSONArray()
+        view.nodes.forEach { n ->
+            nodes.put(JSONObject().put("id",n.id).put("clickable",n.clickable).put("text",n.text.replace('\n',' ')))
+        }
+        val screen=JSONObject().put("nodes",nodes).put("scroll",view.scroll).put("trail",JSONArray(task.trail))
+        val data=JSONObject().put("text",task.goal).put("history",JSONArray()).put("voices",JSONArray(listOf("local")))
+            .put("task",taskJson(task,task.seq)).put("screen",screen)
+        return request("/v2/turn",data,"application/x-ndjson"){ input->
+            var proposal:String?=null
+            MilaWire.stream(input) { f->
+                if(f.type!="done"){
+                    require(f.type=="step" && proposal==null && step50(f.value,view)!=null)
+                    proposal=f.value
+                }
+            }
+            check(!cancelled.get())
+            checkNotNull(proposal)
         }
     }
 

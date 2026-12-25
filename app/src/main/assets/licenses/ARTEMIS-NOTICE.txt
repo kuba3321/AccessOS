@@ -1,0 +1,5 @@
+Google ARTEMIS · Copyright 2026 Google LLC
+Apache License 2.0, see ARTEMIS-Apache-2.0.txt
+https://github.com/google/artemis/blob/351ca8422f7b5b54e80a9c1ce03a222e02415b6b/artemis/utils/plan_grammar.py
+Changed by AccessOS. Task50.kt adapts missing_check_items to Kotlin, fixed typed conditions
+and fail-closed rejection. No Python runtime, bundled helper, third_party/mobile_use or model included.

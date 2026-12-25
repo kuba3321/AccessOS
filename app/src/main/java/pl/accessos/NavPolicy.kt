@@ -18,6 +18,7 @@ internal data class NavSnapshot(
 
 internal interface NavSurface {
     fun snapshot(): NavSnapshot?
+    fun recheck(expected: NavSnapshot): Boolean = snapshot() == expected
     fun stillCurrent(expected: NavSnapshot): Boolean = snapshot() == expected
     fun perform(expected: NavSnapshot, step: NavStep): Boolean
 }

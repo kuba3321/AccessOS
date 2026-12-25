@@ -14,7 +14,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import java.lang.ref.WeakReference
 
-// Bound only in the debug manifest. Never use global actions, gestures, coordinates,
+// Only the same-signed, read-only practice app. Never use global actions, gestures, coordinates,
 // accessibility event contents or screenshots. Node handles live for a single call.
 internal class NavService : AccessibilityService(), NavSurface {
     companion object {
@@ -24,12 +24,16 @@ internal class NavService : AccessibilityService(), NavSurface {
     }
 
     private var revision = 0L
+    var run50:Control50?=null
+    private val lab get()=packageName==NAV_ASSISTANT && applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE!=0
+    fun signed50()=runCatching {
+        packageManager.checkSignatures(packageName,NAV_PACKAGE)==PackageManager.SIGNATURE_MATCH
+    }.getOrDefault(false)
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         disconnect()
-        if (Build.VERSION.SDK_INT < 33 || packageName != NAV_ASSISTANT ||
-            applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE == 0) return
+        if (Build.VERSION.SDK_INT < 33 || (!lab && BuildConfig.BUILD_TYPE !in setOf("pilot","mobileQa"))) return
         val required = AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS or
             AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
         try {
@@ -44,10 +48,10 @@ internal class NavService : AccessibilityService(), NavSurface {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        if (event?.packageName?.toString() == NAV_PACKAGE) ++revision
+        if ((lab || run50!=null) && event?.packageName?.toString() == NAV_PACKAGE) ++revision
     }
 
-    override fun onInterrupt() { ++revision }
+    override fun onInterrupt() { ++revision; run50?.stop() }
 
     override fun onUnbind(intent: Intent?): Boolean {
         disconnect()
@@ -60,6 +64,7 @@ internal class NavService : AccessibilityService(), NavSurface {
     }
 
     private fun disconnect() {
+        run50?.stop()
         ++revision
         if (current === this) connected = WeakReference(null)
     }
@@ -70,6 +75,7 @@ internal class NavService : AccessibilityService(), NavSurface {
     // until the package, signing identity, foreground and single-window checks pass.
     private fun foreground(): Window? {
         if (Build.VERSION.SDK_INT < 33 || current !== this || isCacheEnabled ||
+            (!lab && run50?.enabled()!=true) ||
             getSystemService(KeyguardManager::class.java)?.isKeyguardLocked != false ||
             getSystemService(PowerManager::class.java)?.isInteractive != true ||
             packageManager.checkSignatures(packageName, NAV_PACKAGE) != PackageManager.SIGNATURE_MATCH) return null
@@ -88,7 +94,12 @@ internal class NavService : AccessibilityService(), NavSurface {
                 window.type != AccessibilityWindowInfo.TYPE_SYSTEM) return null
             val root = window.getRoot(0) ?: return null
             if (root.windowId != window.id) return null
-            val owner = NavPolicy.owner(root.packageName?.toString())
+            val pkg=root.packageName?.toString()
+            val owner=when(pkg){
+                NAV_PACKAGE->NavOwner.FIXTURE
+                packageName->NavOwner.ASSISTANT
+                else->NavOwner.OTHER
+            }
             candidates.add(Window(NavLayer(window.id, owner, front, overlay = !app), root))
         }
         val target = NavPolicy.target(candidates.map { it.layer }) ?: return null
@@ -101,11 +112,25 @@ internal class NavService : AccessibilityService(), NavSurface {
         val intent = packageManager.getLaunchIntentForPackage(NAV_PACKAGE)
         if (intent?.component?.packageName != NAV_PACKAGE ||
             !NavPolicy.permits(expected.frame, NavStep("launch")) || !stillCurrent(expected)) false else {
-            startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
             true
         }
     } catch (_: RuntimeException) {
         false
+    }
+
+    override fun recheck(expected: NavSnapshot):Boolean {
+        val fresh = snapshot()
+        val cause = when {
+            fresh == null -> "unavailable"
+            fresh.window != expected.window -> "window"
+            fresh.revision != expected.revision -> "revision"
+            fresh.frame != expected.frame -> "content"
+            fresh.bounds != expected.bounds -> "layout"
+            else -> return true
+        }
+        android.util.Log.i("MilaControl","refused=$cause")
+        return false
     }
 
     override fun stillCurrent(expected: NavSnapshot): Boolean = try {

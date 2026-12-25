@@ -162,11 +162,11 @@ function check(ok) {
   if (!ok) throw new Error('Invalid generation')
 }
 
-function usage({ prompt_tokens: input, completion_tokens: output, total_tokens: total }) {
+function usage({ prompt_tokens: input, completion_tokens: output, total_tokens: total }, provider) {
   check(Number.isSafeInteger(input) && input > 0 && input <= 32768)
   check(Number.isSafeInteger(output) && output > 0 && output <= 394 && input + output === total)
   // International Singapore list price, intentionally ignoring discounts.
-  return { input, output, usd: (input * 15 + output * 47) / 100_000_000 }
+  return { input, output, usd: (input * (provider?.input??150) + output * (provider?.output??470)) / 1e9 }
 }
 
 // A caller can cancel after the last SSE event, while HTTP is still waiting for EOF.
@@ -207,7 +207,7 @@ async function* lines(body, signal) {
   check(!(pending + decoder.decode()).trim())
 }
 
-export async function* qwenChunks({ apiKey, signal, onUsage, onQwenError, fetchImpl = fetch }, body) {
+export async function* qwenChunks({ apiKey, provider, signal, onUsage, onQwenError, fetchImpl = fetch }, body) {
   signal.throwIfAborted()
   const started = performance.now()
   const elapsed = () => Math.round(performance.now() - started)
@@ -216,10 +216,10 @@ export async function* qwenChunks({ apiKey, signal, onUsage, onQwenError, fetchI
   // may reject the proposed action and close this generator before billing.
   let stage = 'fetch'
   try {
-    const response = await fetchImpl(endpoint, {
+    const response = await fetchImpl(provider?.endpoint??endpoint, {
       method: 'POST', signal, redirect: 'error',
-      headers: { authorization: 'Bearer ' + apiKey, 'content-type': 'application/json', accept: 'text/event-stream' },
-      body: JSON.stringify(body)
+      headers: { authorization: 'Bearer ' + (provider?.key??apiKey), 'content-type': 'application/json', accept: 'text/event-stream' },
+      body: JSON.stringify(provider?provider.adapt(body):body)
     })
     if (signal.aborted) {
       response.body?.cancel().catch(() => {})
@@ -246,7 +246,7 @@ export async function* qwenChunks({ apiKey, signal, onUsage, onQwenError, fetchI
       if (stopped) {
         stage = 'usage'
         check(!chunk.choices.length && chunk.usage)
-        onUsage({ ...usage(chunk.usage), qwenFirstMs, qwenUsageMs: elapsed() })
+        onUsage({ ...usage(chunk.usage,provider), qwenFirstMs, qwenUsageMs: elapsed() })
         stage = 'stream'
         billed = true
         continue

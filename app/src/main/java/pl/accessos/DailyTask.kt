@@ -37,7 +37,7 @@ internal class DailyTask private constructor(val kind:String, val mode:String, v
                 "agenda" -> { require(p.size==2); day(m,LocalDate.now()); DailyTask(k,m) }
                 "mail" -> {
                     require(p.size==4 && p[2].matches(Regex("[0-5]")) && p[3].length<=160)
-                    require(m in setOf("search","find","read","deadline","summary","compare","draft"))
+                    require(m in setOf("search","find","read","thread","draft"))
                     require(m!="find" || p[3].isNotBlank())
                     require(p[3].isEmpty() || m in setOf("search","draft","find"))
                     DailyTask(k,m,p[3],p[2].toInt())
