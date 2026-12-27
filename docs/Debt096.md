@@ -1,0 +1,31 @@
+# Dług techniczny i warunki uruchomienia integracji
+
+Stan po [wdrożeniu 0.9.6](Deploy096.md). Implementację Secure Identity zamknięto. Nie planujemy 0.9.7. Wiersze poniżej to prace w ramach kolejnych etapów. [Plan 0.10.x](superpowers/plans/2026-12-26-integrations-010.md) przypisuje te warunki do zadań. Odbiór oznacza istnienie wskazanego mechanizmu w kodzie i brak dowodu z docelowego środowiska. Jeśli próba ujawni brak potrzebnej funkcji, wraca do implementacji w wersji właściciela.
+
+**P0** blokuje udostępnienie wskazanej funkcji. **P1** warunkuje samodzielne użytkowanie lub zakończenie etapu. **P2** ulepsza zasięg, przy zachowaniu bezpiecznego rozwiązania zastępczego. Nie trzeba czekać na test urządzenia, aby rozwijać inne narzędzia na danych syntetycznych.
+
+## Do implementacji lub rozszerzenia
+
+| ID | Priorytet i termin | Zakres i kryterium zakończenia |
+| --- | --- | --- |
+| I1 | P0 przy pierwszym zapisie 0.10.x, pełna koordynacja 0.10.6 | Kontynuacja między aplikacjami. Zmiana konta unieważnia stary plan. Powrót zachowuje cel, zależności i pokwitowania. Ponowne odczyty są świeże. Niepewna wysyłka blokuje powtórzenie i zależny zapis. Odbiór na zadaniu z co najmniej dwoma źródłami, zmianą sesji i przerwaniem po wysłaniu żądania. |
+| I2 | P0 przed pierwszą integracją wymagającą gestów w obcej aplikacji, najpóźniej 0.11.x | Trwałe sterowanie właściciela. Reader pozostaje odczytowy. Osobny odwoływalny zakres związany z aplikacją, podpisem, klasą działania, celem i urządzeniem działa po upływie godziny. Odwołanie po obu stronach blokuje także opóźniony gest. Brak uprawnienia oznacza przekazanie kontroli, bez profilu dev. Oficjalne API nie wymaga tych gestów. |
+| I3 | P1 dla wymaganej ścieżki logowania w 0.10.x, P2 dla kolejnych formularzy w 0.11.x | Niestandardowe pola, Autofill i WebView. Dodać tylko potwierdzone sygnały udostępniane przez aplikację i Androida. Dla każdej dopuszczonej klasy potwierdzić właściwy fokus lub przejście do systemu bez odczytu wartości. Ekran niejednoznaczny, przeglądarka bez informacji o pochodzeniu i bankowość nie otrzymują automatycznych gestów. |
+| I4 | P0 przed prywatnym dyktowaniem w 0.10.x, P1 pełny wybór w 0.12.x | Bezwzrokowe uruchomienie lokalnego trybu przed nagrywaniem. W pierwszych integracjach wymagany lokalny wariant domyślny dla chronionej odpowiedzi, sygnał mowy i możliwość anulowania. Docelowo pojedynczy dostępny skrót, brak transmisji przed wyborem i przeżycie restartu bez zmiany preferencji. |
+| I5 | P0 przed pierwszym przekazaniem prywatnego tekstu w 0.10.x, P1 rozwój dyktowania w 0.12.x | Rozszerzyć lokalne dyktowanie, korektę i ponowny odsłuch. Udostępnienie modelowi wyłącznie określonej wersji wybranego tekstu po informacji o celu, zakresie i odbiorcy. Anulowanie, edycja lub wygaśnięcie blokuje przekazanie. Bez potwierdzonej podstawy przetwarzania pozostaje odczyt lokalny. |
+| I6 | P0 w 0.10.0 | Rozdzielić zgody na konto, odczyt, przekazanie do AI, syntezę i zapis. Zarejestrować możliwości tylko dla rzeczywiście dostępnego kontraktu. Odebranie jednego zakresu nie włącza zastępczego dostępu przez ekran. Obowiązkowo sprawdzić aktualne zasady Google przed aktywacją. |
+| I7 | P0 w pierwszym wydaniu danego kanału | Kontrola osoby i skutku. Gdy numer, adres, konto, lista uczestników, treść lub załącznik zmieniają się, poprzednie potwierdzenie traci ważność. Brak dowodu po błędzie oznacza wynik niepewny. W szczególności otwarcie edytora lub dialera nie jest dowodem wysyłki lub rozmowy. |
+| I8 | P1 w 0.10.6, P0 przy osiągnięciu limitu wcześniej | Rozszerzyć wykonanie poza ograniczoną sekwencję odczytów. Sześć węzłów i jedno pytanie traktować jako ograniczenia pilota. Dłuższy cel obsłużyć w sprawdzanych fragmentach ze wspólnym limitem i bez odtwarzania zgód. W razie braku miejsca wskazać konkretny brak, nigdy nie ucinać istotnego parametru. |
+
+## Odbiór istniejących mechanizmów
+
+| ID | Priorytet i termin | Obserwacja wymagana do zamknięcia |
+| --- | --- | --- |
+| O1 | P0 przed prywatnymi kontami, 0.10.0 | Zgodne parowanie i Reader, wygaśnięcie sesji, odłączenie podczas transmisji oraz próba starszego klienta. Najpierw odizolowana instancja lub osobny zatwierdzony profil bez wymiany aktywnego parowania. Po odwołaniu nie dociera kolejna ramka ani wynik. Brak niezamierzonego kosztu i przywrócenia dostępu. |
+| O2 | P0 przed każdym prywatnym logowaniem lub dyktowaniem, od 0.10.0 | Potwierdzić zatrzymanie mikrofonu i obrazu przed formularzem oraz izolację późnych wyników na urządzeniu testowym. W syntetycznej próbie brak znacznika w ruchu Mili, logach, telemetrii, pamięci i syntezie zewnętrznej. Powtórzyć na Galaxy przed prywatnym użyciem na Galaxy. |
+| O3 | P0 przed użyciem danej metody na Galaxy, 0.10.x | Oddzielnie odebrać Google Password Manager, Samsung Pass, passkey i anulowanie. Dopuszczalny wynik dla nieobsługiwanej aplikacji to bezpieczne przekazanie. Nie kwalifikuje on automatycznej obsługi. Przed R3 potwierdzić jednorazową systemową autoryzację, odmowę po zmianie parametrów oraz anulowanie biometrii. |
+| O4 | P1 w 0.12.x, P0 wcześniej gdy skrót jest jedyną drogą odzyskania kontroli | Na S26 Ultra sprawdzić rozpoznanie sprzętowego źródła, powrót bez odnajdywania ekranu, haptykę, STOP, zachowanie po blokadzie i brak reaktywacji mikrofonu. Publiczna aktywność nie może udawać skrótu. Przy braku sprzętu zachować panel i jawnie otwarty odbiór. |
+| O5 | P0 przed włączeniem kontraktu w pierwszej korzystającej integracji 0.10.x | Dla 96 i nowych narzędzi sprawdzić rzeczywisty model na syntetycznej, zatwierdzonej próbie. Weryfikować właściwe konto, zakres, wybór wypowiedzi i pól, reakcję na korektę i odmowę. Sam schemat JSON nie potwierdza trafności. Osobna zgoda na dane i płatne próby. |
+| O6 | P1 przy pierwszej integracji, P0 przed codziennym użyciem w 0.13.x | Na podstawie faktycznych kosztów obliczyć budżet pełnego zadania, liczbę wywołań modelu i narzędzi, minuty mowy, odczyty rejestru, przechowywanie i opłaty integracji. Potwierdzić bezpieczną odmowę i informację głosową po wyczerpaniu. Każda zmiana limitu wymaga decyzji właściciela. |
+
+W 0.14.x pozostaje łączny odbiór rzeczywistych przepływów na sprzęcie po zaliczeniu wcześniejszych kontroli. W razie braku krytycznego dowodu funkcja pozostaje nieaktywna. Stan wdrożenia nie oznacza odbioru telefonu ani konta.

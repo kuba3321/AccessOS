@@ -5,7 +5,7 @@ import java.util.Collections
 // Match a complete request. Preserve quotes, questions and corrections as such.
 private val separators = Regex("[ ,]+")
 private val interruptionRequest = Regex(
-    """(?:mila )?(?:proszę )?(stop|anuluj(?: to)?|zatrzymaj(?: się)?|przerwij(?: rozmowę)?|""" +
+    """(?:mila )?(?:proszę )?(stop|pauza|anuluj(?: to)?|zatrzymaj(?: się)?|przerwij(?: rozmowę)?|""" +
         """przestań(?: mówić)?|zakończ(?: rozmowę)?|(?:dobra )?wystarczy|nie czytaj(?: już)?(?: tego)?|""" +
         """(?:po|za)?czekaj(?: chwilę)?(?: bo nie zrozumiał(?:em|am))?)(?: proszę)?[.!]?"""
 )
@@ -22,7 +22,7 @@ internal enum class MilaInterruption { STOP, PAUSE }
 internal fun milaInterruption(text: String): MilaInterruption? =
     when (interruptionVerb(text)) {
         null -> null
-        "czekaj", "zaczekaj", "poczekaj" -> MilaInterruption.PAUSE
+        "pauza", "czekaj", "zaczekaj", "poczekaj" -> MilaInterruption.PAUSE
         else -> MilaInterruption.STOP
     }
 
@@ -32,7 +32,8 @@ internal fun milaStop(text: String) = milaInterruption(text) == MilaInterruption
 internal class MilaDialog(
     private val onPartial: (String) -> Unit,
     private val onSpeech: () -> Unit,
-    private val overlap: Voice63.Evidence? = null
+    private val overlap: Voice63.Evidence? = null,
+    private val longTurn: Boolean = false
 ) {
     private var noise = 45.0
     private var voiced = 0
@@ -52,6 +53,7 @@ internal class MilaDialog(
     private var independentFrames = 0
     private var cloudHypothesis = false
     private var localPending = ""
+    private var turnFrames = 0
 
     // Null means keep listening, "" means audible but unclear. A provisional
     // hypothesis may cancel playback but can never become the user's request.
@@ -106,9 +108,22 @@ internal class MilaDialog(
             if (voiced > 0) quiet++
         }
 
+        if (longTurn && !cloudMode && (voiced >= 3 || turnFrames > 0) && ++turnFrames >= VOICE_TURN_FRAMES101) {
+            val audible = references.isEmpty() || interrupted
+            discard()
+            return if (audible) "" else null
+        }
+
         if (voiced >= 3 && words != null) {
             if (cloudMode) cloudHypothesis = true
             val text = join(words)
+            if (longTurn && !transcriptFits101(text, true)) {
+                if (endpoint && (references.isEmpty() || interrupted)) return ""
+                // A revised partial may still fit. It cannot interrupt playback or become the final.
+                if (!endpoint) return null
+                discard()
+                return null
+            }
             overlap?.hypothesis(text)
             if (endpoint) {
                 committed = text
@@ -148,11 +163,14 @@ internal class MilaDialog(
         // After roughly a second of speech allow a longer hesitation (1.04 s).
         // Short questions keep their 720 ms pause. STOP still interrupts
         // immediately on the first confirmed hypothesis.
-        if (quiet < 18) return null
-        if (quiet < 26 && voiced >= 24 && interrupted && milaInterruption(shown) == null) return null
+        val ordinarySpeech = milaInterruption(shown) == null
+        val standardPause = if (voiced >= 24 && interrupted && ordinarySpeech) 26 else 18
+        val extendedPause = if (longTurn && ordinarySpeech) dictationPause101(voiced) else 0
+        if (quiet < maxOf(standardPause, extendedPause)) return null
         val text = if (endpoint) committed else join(flush())
         val result = when {
             voiced < 3 -> null
+            longTurn && !transcriptFits101(text, true) -> if (references.isEmpty() || interrupted) "" else null
             text.isNotEmpty() && allowed(text) -> {
                 notifySpeech(text, final = true)
                 text
@@ -177,6 +195,7 @@ internal class MilaDialog(
 
     private fun discard() {
         voiced = 0
+        turnFrames = 0
         independentFrames = 0
         quiet = 0
         committed = ""

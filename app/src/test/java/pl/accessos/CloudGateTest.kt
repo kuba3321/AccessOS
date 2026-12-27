@@ -4,6 +4,35 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CloudGateTest {
+    @Test fun negotiatedDictationWaitsThroughAnIntraTurnPause() {
+        val gate = CloudGate(longTurn = true)
+        fun tick(level: Double) = gate.frame(level, false, byteArrayOf(1)) {}
+        repeat(300) { assertFalse(tick(900.0)) }
+        repeat(40) { assertFalse(tick(10.0)) }
+        repeat(100) { assertFalse(tick(900.0)) }
+        repeat(45) { assertFalse(tick(10.0)) }
+        assertTrue(tick(10.0))
+    }
+
+    @Test fun longTurnLimitDoesNotSendOrCommitAnExtraFrame() {
+        val gate = CloudGate(longTurn = true)
+        var sent = 0
+        fun tick() = gate.frame(900.0, false, byteArrayOf(1)) { sent++ }
+        repeat(3000) { assertFalse(tick()) }
+        assertEquals(3000, sent)
+        assertThrows(IllegalStateException::class.java) { tick() }
+        assertEquals(3000, sent)
+    }
+
+    @Test fun extendedTranscriptLimitPreservesTheExactTurnAndRejectsControlCharacters() {
+        val text = "ą".repeat(2000)
+        assertFalse(transcriptFits101(text, false))
+        assertTrue(transcriptFits101(text, true))
+        assertFalse(transcriptFits101(text + "a", true))
+        assertFalse(transcriptFits101("A\u202eB", true))
+        assertFalse(transcriptFits101("A\uD800B", true))
+    }
+
     @Test fun sentenceBreakWithOneFrameOfJitterPreservesTheFollowingRestriction(){
         val gate=CloudGate()
         fun tick(level:Double)=gate.frame(level,false,byteArrayOf(1)){}

@@ -6,6 +6,22 @@ import org.junit.Test
 class CloudTurnTest {
     private val voices = listOf("local","ada")
 
+    @Test fun offlineGrammarCannotInterceptOrRetryAnOnlineCorrection() {
+        val cloud = MilaSession(online = true, extended101 = true)
+        val q = "Która jest godzina, nie, poprawka, jaki mam model telefonu?"
+        val turn = cloud.begin(q)
+        assertThrows(IllegalStateException::class.java) { cloud.offlineDecision(turn, voices) }
+        cloud.event(turn, MilaFrame("plan","now.model"), voices)
+        cloud.event(turn, MilaFrame("done"), voices)
+        assertTrue(cloud.played(turn))
+        assertEquals(q, cloud.history.single().user)
+        val local = MilaSession()
+        val old = local.begin("Która jest?")
+        assertEquals("time", local.offlineDecision(old, voices).value)
+        local.interrupt()
+        assertThrows(IllegalStateException::class.java) { local.offlineDecision(old, voices) }
+    }
+
     @Test fun onlyCompletedPlansEnterHistoryAndNoValuesDo() {
         val chat = MilaSession(online = true)
         val q = "Pomyliłem się, chodziło mi o to, czy starczy mi prądu i czy kabel w ogóle coś daje."

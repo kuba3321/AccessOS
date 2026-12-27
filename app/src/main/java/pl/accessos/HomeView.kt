@@ -269,6 +269,12 @@ class HomeView @JvmOverloads constructor(
         }, layout(dp(48), dp(48)))
     }
 
+    internal fun showStart() {
+        if (previous.active) return
+        open(Page.HOME)
+        guardStart()
+    }
+
     internal fun back(): Boolean {
         if (page == Page.HOME) return false
         open(if (page == Page.INFO) Page.SETUP else Page.HOME)
@@ -430,6 +436,7 @@ class HomeView @JvmOverloads constructor(
         }
         options.addView(live, layout())
         note(disclosure)
+        setting("Pamięć Mili") { context.startActivity(Intent(context, MemoryActivity80::class.java)) }
         setting("Głos Mili") { context.startActivity(Intent(context, MilaVoiceActivity::class.java)) }
         if (context.checkSelfPermission(android.Manifest.permission.INTERNET) == PackageManager.PERMISSION_GRANTED)
             setting("Połączenie Mili") { context.startActivity(Intent(context, MilaSetupActivity::class.java)) }
@@ -663,14 +670,15 @@ class HomeView @JvmOverloads constructor(
         progress.visibility = GONE
         if (mobile) {
             val configured = MilaVault.configured(context)
-            badge.showMode(homeMode(configured, localNext, state.active))
+            val privateMode = localNext || VoicePrivacy96.local(context)
+            badge.showMode(homeMode(configured, privateMode, state.active))
             signature.stage(when (state.phase) {
                 Phase.SPEAKING -> "Odpowiadam"
                 Phase.THINKING -> "Sprawdzam"
                 else -> ""
             })
             shortcuts.visibility = if (state.active) GONE else VISIBLE
-            val online = !localNext && configured
+            val online = !privateMode && configured
             val permission = context.checkSelfPermission(RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
             talk.contentDescription = when {
                 !permission -> "Mów. Poproś o dostęp do mikrofonu"

@@ -59,7 +59,7 @@ class MilaVoiceActivity : Activity() {
     private var generation = 0L
     private var active = false
     private var readingChoices = false
-    private var foreground = false
+    @Volatile private var foreground = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -336,9 +336,13 @@ class MilaVoiceActivity : Activity() {
         }
     }
 
+    private fun approved(profile:MilaProfile?)=foreground &&
+        OwnerConsent106.remoteVoice(profile){OwnerConsent106.current(this,it)}
+
     private fun selectVoice(id: String) {
         halt()
-        val ok = id in conversationVoices() && MilaVoices.choose(this, id)
+        val ok = id in conversationVoices() && (id=="local" || approved(runCatching { MilaVault.read(this) }.getOrNull())) &&
+            MilaVoices.choose(this, id)
         refresh()
         val message = if (ok) "Głos rozmowy. " + MilaVoices.name(id) + "."
             else "Ten głos jest niedostępny. Możesz wybrać Justynę."
@@ -428,10 +432,11 @@ class MilaVoiceActivity : Activity() {
     private fun checkVoices() {
         halt()
         val profile = runCatching { MilaVault.read(this) }.getOrNull()
-        if (profile?.externalVoice != true || !MilaEndpoint.provisionable)
+        if (profile==null || !approved(profile) || !MilaEndpoint.provisionable)
             return announce("Brak połączenia z usługą głosową. Próbki działają bez internetu.")
         MilaVoices.updateServer(this, null)
         val client = MilaClient(profile)
+        if(profile.owner106)client.ownerValid105={approved(profile)}
         query = client
         checkServer.isEnabled = false
         status.text = "Sprawdzam głosy na serwerze."
@@ -441,6 +446,11 @@ class MilaVoiceActivity : Activity() {
                 if (foreground && query === client) {
                     query = null
                     checkServer.isEnabled = true
+                    if(!approved(profile)) {
+                        MilaVoices.updateServer(this,emptyList())
+                        checkServer.visibility=View.GONE
+                        return@runOnUiThread warn("Połączenie lub zgoda na głos wygasły. Wróć do ustawień Mili.")
+                    }
                     MilaVoices.updateServer(this, voices)
                     val names = conversationVoices().joinToString(", ") { MilaVoices.name(it) }
                     announce(if (voices == null) "Nie potwierdziłam głosów. Możesz wybrać Justynę."
@@ -456,8 +466,7 @@ class MilaVoiceActivity : Activity() {
         MilaVoices.updateServer(this, null)
         MilaVoices.observe { runOnUiThread { if (foreground) refresh() } }
         val previews = shelf.conversation.isNotEmpty()
-        val allowed = previews && MilaEndpoint.provisionable &&
-            runCatching { MilaVault.read(this)?.externalVoice }.getOrNull() == true
+        val allowed = previews && MilaEndpoint.provisionable && approved(runCatching { MilaVault.read(this) }.getOrNull())
         checkServer.visibility = if (allowed) View.VISIBLE else View.GONE
         access.text = when {
             !previews -> "Do rozmowy jest dostępna Justyna."

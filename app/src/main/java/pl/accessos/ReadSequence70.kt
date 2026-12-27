@@ -63,10 +63,41 @@ internal object ReadSequence70 {
     // Cancellation or changed authorization invalidates the whole batch. A failed
     // individual read may leave independently verified results available locally.
     fun run(raw: String, offered: Collection<String>, active: () -> Boolean,
-            current: () -> Collection<String>, read: (String) -> LocalEvidence70?): ReadResults70? {
+            current: () -> Collection<String>, concurrent: Boolean = false, read: (String) -> LocalEvidence70?): ReadResults70? {
         if (!allowed(raw,offered)) return null
         val scope = grants(raw)
         fun authorized() = active() && current().containsAll(scope) && active()
+        if (concurrent) {
+            val steps = raw.split(',')
+            val groups = steps.indices.groupBy { source(steps[it]) }
+            // One worker per source. Operations on the same provider stay ordered.
+            val workers = java.util.concurrent.Executors.newFixedThreadPool(minOf(3, groups.size)) {
+                Thread(it, "Mila-independent-read").apply { isDaemon = true }
+            }
+            val live = java.util.concurrent.atomic.AtomicBoolean(true)
+            fun validNow() = live.get() && authorized().also { if (!it) live.set(false) }
+            try {
+                val slots = arrayOfNulls<LocalEvidence70>(steps.size)
+                val jobs = groups.values.map { indices ->
+                    java.util.concurrent.Callable {
+                        for (index in indices) {
+                            if (!validNow()) return@Callable false
+                            val result = try { read(steps[index]) } catch (_: Exception) { null }
+                            if (!validNow()) return@Callable false
+                            slots[index] = result?.takeIf { it.speech.isNotBlank() }
+                        }
+                        true
+                    }
+                }
+                val all = workers.invokeAll(jobs, 11, java.util.concurrent.TimeUnit.SECONDS)
+                return if (all.all { !it.isCancelled && it.get() } && validNow()) ReadResults70(slots.toList()) else null
+            } catch (_: Exception) {
+                return null
+            } finally {
+                live.set(false)
+                workers.shutdownNow()
+            }
+        }
         val results = mutableListOf<LocalEvidence70?>()
         for (step in raw.split(',')) {
             if (!authorized()) return null
@@ -82,6 +113,16 @@ internal object ReadSequence70 {
 internal object Progress70 {
     fun encode(remaining: Int, completed: Int, blocked: Boolean, replans: Int, resumed: Boolean): String {
         require(remaining in 1..6 && completed in 0..5 && remaining + completed <= 6 && replans in 0..2)
-        return listOf(1, remaining, completed, if (blocked) 1 else 0, replans, if (resumed) 1 else 0).joinToString(".")
+        return packet(1, remaining, completed, blocked, replans, resumed)
     }
+
+    fun encode101(remaining: Int, completed: Int, blocked: Boolean, replans: Int, resumed: Boolean,
+                  profile: ControlProfile101): String {
+        require(remaining in 1..profile.goals && completed in 0 until profile.goals &&
+            remaining + completed <= profile.goals && replans in 0..profile.replans)
+        return packet(2, remaining, completed, blocked, replans, resumed)
+    }
+
+    private fun packet(version: Int, remaining: Int, completed: Int, blocked: Boolean, replans: Int, resumed: Boolean) =
+        listOf(version, remaining, completed, if (blocked) 1 else 0, replans, if (resumed) 1 else 0).joinToString(".")
 }

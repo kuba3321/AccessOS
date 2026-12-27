@@ -4,6 +4,22 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class Hands60Test {
+    @Test fun onlyTheSameDepartingAssistantBehindTheSameStopMayDelayInspection() {
+        val front = app.copy(owner="assistant")
+        val own = listOf(panel,front)
+        val stamp = HandsPolicy60.departing(own,"assistant")
+        assertNotNull(stamp)
+        assertEquals(stamp,HandsPolicy60.departing(listOf(panel,front.copy(active=false,focused=false)),"assistant"))
+        assertNull(HandsPolicy60.target(own,"test.app","assistant"))
+        assertNull(HandsPolicy60.departing(listOf(panel,app),"assistant"))
+        assertNull(HandsPolicy60.departing(own.reversed(),"assistant"))
+        assertNull(HandsPolicy60.departing(own+app,"assistant"))
+        assertNull(HandsPolicy60.departing(listOf(panel.copy(active=true),front),"assistant"))
+        assertNull(HandsPolicy60.departing(listOf(panel,front.copy(parent=panel.id)),"assistant"))
+        assertNotEquals(stamp,HandsPolicy60.departing(listOf(panel,front.copy(id=42)),"assistant"))
+        assertNotEquals(stamp,HandsPolicy60.departing(listOf(panel.copy(id=42),front),"assistant"))
+    }
+
     private val box = Box60(30, 200, 300, 240)
     private val first = Item60("n01", "Opcje", "Button", "", box, listOf("click", "long"))
     private val second = first.copy(id = "n02", box = Box60(30, 300, 300, 340))
@@ -38,6 +54,31 @@ class Hands60Test {
         }
         assertFalse(HandsPolicy60.safeInput(1, true, false))
         assertFalse(HandsPolicy60.safeInput(0, false, true))
+    }
+
+    @Test fun authenticationCanBeDeclaredOnlyInOmittedNodeMetadata() {
+        for (marker in listOf("OTP", "otp_field", "enterOtpCode", "TOTPEntry", "sms_otp_4",
+            "Wpisz kod SMS", "Kod jednorazowy", "One-time password", "hasło", "PIN_Code",
+            "BiometricPrompt", "Face ID", "Uwierzytelnij", "Autoryzacja operacji", "Autoryzuj",
+            "Weryfikacja tożsamości", "otpinput", "login_form", "Kod bezpieczeństwa",
+            "Potwierdź swoją tożsamość", "verification code", "authorization_code", "O\u200bTP")) {
+            assertTrue(marker, HandsPolicy60.authorization171(marker))
+        }
+    }
+
+    @Test fun ordinaryHiddenLabelsAndMeasurementsAreNotAuthentication() {
+        for (label in listOf(null, "", "WebView", "android.widget.TextView", "Wybierz kartę",
+            "Pinezka", "spin", "dropdown", "authenticationless", "123456", "Wysokość 123456 m",
+            "Rok 2026", "Kod pocztowy", "Numer katalogowy", "Wykres temperatury")) {
+            assertFalse(label, HandsPolicy60.authorization171(label))
+        }
+    }
+
+    @Test fun signInShortcutAloneDoesNotMakePublicContentAnAuthenticationForm() {
+        for (marker in listOf("Zaloguj się", "Sign_in", "Login", "Nazwa użytkownika")) {
+            assertFalse(marker, HandsPolicy60.authorization171(marker))
+            assertTrue(marker, HandsPolicy60.authorization171(marker, editable = true))
+        }
     }
 
     @Test fun passiveTipMustBelongToActiveParent() {

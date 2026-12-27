@@ -187,3 +187,33 @@ test('STOP aborts a pending response, dropping later PCM chunks', async () => {
   assert.equal(signal.aborted, true)
   await assert.rejects(frames.next())
 })
+
+test('voice errors expose a finite category without including untrusted service text',async()=>{
+ const observed=[]
+ const request=async()=>Response.json({detail:{status:'quota_exceeded',message:'untrusted content'}},{status:401})
+ await assert.rejects(eleven(options({onIssue:x=>observed.push(x)}),{env,request}))
+ assert.deepEqual(observed,['quota_exceeded'])
+})
+test('voice trial account check returns only allowance and availability without raw identity',async()=>{
+ const {voiceAllowance101}=await import('./eleven.mjs')
+ const quota=await voiceAllowance101(env,async(url)=> {
+  assert.ok(url.endsWith('/v1/user/subscription'))
+  return Response.json({character_count:4,character_limit:15,customer:'untrusted'})
+ })
+ assert.deepEqual(quota,{limit:15,used:4})
+ assert.deepEqual(await voiceAllowance101(env,async()=>Response.json({detail:{message:'untrusted'}},{status:403})),{status:403})
+})
+
+test('unbounded error body cannot forge the quota result or occupy the parser',async()=>{
+ const issues=[]
+ let stopped=false
+ const fake=JSON.stringify({detail:{status:'quota_exceeded'}})+' '.repeat(9000)
+ const request=async()=>new Response(new ReadableStream({
+  start(c){c.enqueue(Buffer.from(fake))},
+  cancel(){stopped=true}
+ }),{status:401,headers:{'content-length':'3'}})
+ const reply=eleven(options({onIssue:x=>issues.push(x)}),{env,request})
+ await assert.rejects(Promise.race([reply,new Promise((_,no)=>setTimeout(()=>no(Error('timeout')),250))]))
+ assert.deepEqual(issues,['http_401'])
+ assert.equal(stopped,true)
+})

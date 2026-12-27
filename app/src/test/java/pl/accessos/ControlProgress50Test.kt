@@ -29,6 +29,56 @@ class ControlProgress50Test {
         now = to
     }
 
+    @Test fun freshMicrophoneGetsOneBoundedWindowBeforeAProgressCueAndStopCancelsIt() {
+        var waiting=true
+        val delayed = ControlProgress50(::schedule, { waiting }) { heard += it }
+        delayed.start()
+        delayed.stage("open")
+        advance(2_000)
+        assertTrue(heard.isEmpty())
+        delayed.stage("search")
+        waiting=false
+        advance(3_200)
+        assertEquals(listOf("Szukam."),heard)
+        delayed.close()
+        waiting=true
+        val cancelled = ControlProgress50(::schedule, { waiting }) { heard += it }
+        cancelled.start()
+        advance(5_200)
+        cancelled.close()
+        waiting=false
+        advance(7_500)
+        assertEquals(1,heard.size)
+    }
+
+    @Test fun stillOpeningAtSecondDeadlineSkipsCueAndNeverMutesInput() {
+        var waiting=true
+        val delayed = ControlProgress50(::schedule, { waiting }) { heard += it }
+        delayed.start()
+        delayed.stage("open")
+        advance(3_200)
+        assertTrue(heard.isEmpty())
+        waiting=false
+        delayed.stage("search")
+        advance(8_200)
+        assertEquals(listOf("Szukam."),heard)
+        delayed.close()
+    }
+
+    @Test fun terminalNoticeWaitsOnlyForTheActiveStatusAndIsLostOnInterruption() {
+        val notice = ControlHandoff50()
+        assertFalse(notice.waiting)
+        notice.offer(true) { heard += "rejected" }
+        assertTrue(notice.waiting)
+        notice.cancel()
+        assertFalse(notice.waiting)
+        assertFalse(notice.completed())
+        notice.offer(true) { assertFalse(notice.waiting); heard += "error" }
+        assertTrue(notice.completed())
+        assertFalse(notice.completed())
+        assertEquals(listOf("error"), heard)
+    }
+
     @Test fun conversationCueFinishesBeforeOpeningAndCannotResurrectStoppedWork() {
         val handoff = ControlHandoff50()
         handoff.offer(true) { heard += "cancelled" }
@@ -96,6 +146,33 @@ class ControlProgress50Test {
         progress.stage("scroll")
         advance(20001)
         assertEquals(listOf("Sprawdzam.", "Sprawdzam wynik.", "Przewijam."), heard)
+    }
+
+    @Test fun overdueProgressCannotStartARecorderBetweenActionChecksAndDispatch() {
+        var moving=false
+        val nav=ControlProgress50(::schedule, { moving }) { heard += it }
+        nav.start()
+        nav.stage("search")
+        advance(7_000) // first cue finished, duplicate suppressed, no timer remains
+        nav.stage("verify", dispatching=true)
+        assertEquals(listOf("Szukam."),heard)
+        moving=true
+        advance(7_000)
+        assertEquals(listOf("Szukam."),heard)
+        moving=false
+        nav.stage("back")
+        advance(8_200)
+        assertEquals(listOf("Szukam.","Wracam."),heard)
+        nav.close()
+    }
+
+    @Test fun stopAtTheDispatchBoundaryDiscardsALateNotice() {
+        progress.start()
+        advance(7_000)
+        progress.stage("verify", dispatching=true)
+        progress.close()
+        advance(8_500)
+        assertEquals(listOf("Zaczynam."),heard)
     }
 
     @Test fun stopDuringCooldownInvalidatesPendingChange() {

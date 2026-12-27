@@ -28,9 +28,30 @@ interface VoiceEngine {
 
 // One handle per listen. Start and stop run off the UI thread. The lock prevents
 // a late stop from touching a released recorder, even when STOP races its start.
-internal class Capture(private val stopper: Executor) {
-    @Volatile var cancelled = false
-        private set
+internal class Capture(private val stopper: Executor, private val local: Handoff91.Ticket?) {
+    constructor(stopper: Executor) : this(stopper, null)
+
+    private val permit = if (local == null) Handoff91.audio.permit() else null
+    @Volatile private var stopped = false
+    val cancelled get() = stopped || if (local == null) !Handoff91.audio.valid(permit) else !Handoff91.audio.localAllowed(local)
+
+    // stopRecording() only halts reads. AudioRecord.release() is the barrier.
+    inline fun <T> useRecorder(open: () -> T, release: (T) -> Unit, record: (T) -> Unit) {
+        val lease = (if (local == null) Handoff91.audio.reserve(permit, ::cancel)
+            else Handoff91.audio.reserveLocal(local, ::cancel)) ?: return
+        var released = true
+        try {
+            val input = open()
+            try {
+                if (!cancelled) record(input)
+            } finally {
+                stopRecording()
+                released = runCatching { release(input) }.isSuccess
+                check(released)
+            }
+        } finally { lease.released(released) }
+    }
+
     private var stop: (() -> Unit)? = null
 
     @Synchronized fun start(begin: () -> Unit, end: () -> Unit): Boolean {
@@ -41,7 +62,8 @@ internal class Capture(private val stopper: Executor) {
     }
 
     fun cancel() {
-        cancelled = true
+        if (stopped) return
+        stopped = true
         stopper.execute { stopRecording() }
     }
 
@@ -118,4 +140,9 @@ internal class ClipPlayback(
         active = false
         done(success && began)
     }
+}
+
+internal fun localPlaybackDeadline101(samples:Int,rate:Int):Long {
+    require(samples>0 && rate>0)
+    return ((samples*1000L+rate-1)/rate+5000L).coerceIn(8000L,120000L)
 }

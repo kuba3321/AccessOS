@@ -104,6 +104,17 @@ class Voice63Test {
         assertEquals(listOf("cut", "stop"), run.events)
     }
 
+    @Test fun aCompleteLocalStopNeverEntersCorrectionOrReopensListening() {
+        for (request in listOf("proszę stop", "zatrzymaj się", "przerwij proszę")) {
+            val run = Prompt()
+            run.speak(request)
+            assertEquals(listOf("cut"), run.events)
+            run.end(request)
+            assertEquals(request, listOf("cut", "stop"), run.events)
+            assertNull(run.proposal)
+        }
+    }
+
     @Test fun withoutEchoCancellationIndependentSpeechCanOnlyPauseAndEchoDoesNothing() {
         val run = Prompt()
         run.speak(correction, isolated = false)

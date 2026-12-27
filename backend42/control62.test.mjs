@@ -8,6 +8,17 @@ const s={app:'clock',dialog:false,ops:['wait'],image:'',nodes:[],trail:['bez zmi
   phase:{context:['Bieżący odczyt'],next:other}}
 const call={name:'defer',args:'{}'}
 const offered=screen=>screenPayload({text:'Cel',screen,task},'mock').tools.map(t=>t.function.name)
+test('only negotiated dependency results may use 512 characters, never goals or trail',()=>{
+  const view=(context,trail=s.trail)=>({...s,phase:{...s.phase,context},trail})
+  const goal='a'.repeat(160), result='b'.repeat(512)
+  assert.ok(validTask(task,view([goal,result]),true))
+  assert.ok(validTask(task,view([goal,goal])))
+  assert.ok(!validTask(task,view([goal,goal+'1'])))
+  assert.ok(!validTask(task,view([goal+'1',result]),true))
+  assert.ok(!validTask(task,view([goal,result+'1']),true))
+  assert.ok(!validTask(task,view([goal,result],[goal+'1']),true))
+  assert.ok(!validTask(task,view([goal,'wynik\nnowa linia']),true))
+})
 test('0.6.1 keeps its exact offer. Only a permitted independent milestone can be deferred',()=>{
   assert.equal(validTask(task,s),true)
   assert.ok(!offered(s).includes('defer'))

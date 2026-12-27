@@ -108,10 +108,11 @@ export function providerAdapter(config, codec, key) {
   const provider = {
     ...config,
     supports(body) {
-      try { requestFor(body, config); return true } catch { return false }
+      try { if(codec.quote)provider.quote(body); else requestFor(body, config); return true } catch { return false }
     },
+    quote(body) { return codec.quote ? codec.quote(provider.adapt(body),config) : config.reserve },
     adapt(body) {
-      return codec.encode(requestFor(body, config))
+      return codec.encode(requestFor(body, config),body)
     },
     chunks(options, body) {
       return exchange(provider, codec, options, body)
@@ -148,7 +149,7 @@ async function* bytesFrom(body, signal) {
   }
 }
 
-async function* packets(body, signal, streaming) {
+async function* packets(body, signal, streaming, responses) {
   const decoder = new TextDecoder('utf-8', { fatal: true })
   let pending = '', bytes = 0
   for await (const chunk of bytesFrom(body, signal)) {
@@ -158,10 +159,11 @@ async function* packets(body, signal, streaming) {
     if (!streaming) continue
     const parts = pending.split('\n')
     pending = parts.pop()
-    check(pending.length <= 16384)
+    check(pending.length <= (responses?256*1024:16384))
     for (const line of parts) {
       if (!line.trim() || line.startsWith(':')) continue
-      check(line.length <= 16384 && line.startsWith('data:'))
+      if(responses && line.startsWith('event: '))continue
+      check(line.length <= (responses?256*1024:16384) && line.startsWith('data:'))
       yield line.slice(5).trim()
     }
   }
@@ -175,7 +177,7 @@ async function* exchange(provider, codec, options, body) {
   signal.throwIfAborted()
   const started = performance.now()
   const elapsed = () => Math.round(performance.now() - started)
-  const receipt = usage => ({ ...cost(usage, provider), qwenUsageMs: elapsed() })
+  const receipt = usage => ({ ...(codec.cost??cost)(usage, provider), qwenUsageMs: elapsed() })
   const { streaming } = provider.capabilities
   const accept = streaming ? 'text/event-stream' : 'application/json'
   const auth = codec.auth === 'x-api-key' ? { 'x-api-key': provider.key } : { authorization: 'Bearer ' + provider.key }
@@ -203,7 +205,7 @@ async function* exchange(provider, codec, options, body) {
       check(false)
     }
     stage = 'stream'
-    for await (const packet of packets(response.body, signal, streaming)) {
+    for await (const packet of packets(response.body, signal, streaming,provider.kind==='openai')) {
       signal.throwIfAborted()
       stage = 'frame'
       check(!done && (!bill || packet === '[DONE]'))
@@ -213,14 +215,15 @@ async function* exchange(provider, codec, options, body) {
         done = true
         continue
       }
-      const frame = codec.decode(JSON.parse(packet), validate)
+      const frame = codec.decode(JSON.parse(packet), validate,provider)
+      if(!frame && provider.kind==='openai')continue
       if (!stopped) {
         stage = 'finish'
         const { finish, text, call } = frame
         check(finish === 'tool' || finish === 'text' || streaming && finish == null)
         stage = 'delta'
         check(text == null || typeof text === 'string')
-        check(!streaming || frame.usage == null)
+        check(!streaming || provider.kind==='openai' || frame.usage == null)
         const delta = { content: text }
         if (call != null) {
           check(typeof call === 'object' && !Array.isArray(call))
@@ -236,7 +239,7 @@ async function* exchange(provider, codec, options, body) {
             function: { name: call.name, arguments: call.arguments } }]
         }
         if (text?.trim() || call) qwenFirstMs ??= elapsed()
-        if (!streaming) {
+        if (!streaming || provider.kind==='openai') {
           stage = 'plan'
           check((finish === 'tool') === Boolean(call) && (!call || !text?.trim()))
           stage = 'usage'

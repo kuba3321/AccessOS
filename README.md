@@ -1,6 +1,74 @@
-# AccessOS
+# AccessOS · Mila
 
-[Roadmapa i status wydania](ROADMAP.md) · Wersja 0.7.0 jest lokalnym pilotem. Zakres 0.7.1 czeka na decyzję.
+**0.10.3 · wersja rozwojowa do przeglądu kodu.** Mila ma umożliwić osobie niewidomej głosową obsługę Androida po polsku. Model wybiera dozwolone narzędzia lub ruchy na podstawie obrazu aplikacji. Telefon kontroluje zgodę, STOP, aktualny stan i wykonanie działania.
+
+[Plan i warunki odbioru](ROADMAP.md) · [Próby, w tym nieukończona D8](docs/Delivery101.md) · [Zasady projektu](AGENTS.md)
+
+### Od czego zacząć przegląd
+
+| Obszar | Źródła |
+|---|---|
+| Sterowanie i wznowienie po pauzie | [Control60.kt](app/src/main/java/pl/accessos/Control60.kt), [Hands60.kt](app/src/main/java/pl/accessos/Hands60.kt) |
+| Obraz, prywatność i świeżość obserwacji | [Vision60.kt](app/src/main/java/pl/accessos/Vision60.kt), [Visual61.kt](app/src/main/java/pl/accessos/Visual61.kt), [ImageGate104.kt](app/src/main/java/pl/accessos/ImageGate104.kt) |
+| Uprawnienia i wysyłka obrazu | [Owner106.kt](app/src/main/java/pl/accessos/Owner106.kt), [OwnerProtocol106.kt](app/src/main/java/pl/accessos/OwnerProtocol106.kt), [Pilot60.kt](app/src/main/java/pl/accessos/Pilot60.kt), [MilaClient.kt](app/src/main/java/pl/accessos/MilaClient.kt) |
+| Decyzje modeli i serwer | [runtime70.mjs](backend42/runtime70.mjs), [openai101.mjs](backend42/openai101.mjs), [server.mjs](backend42/server.mjs) |
+| Próba na Androidzie | [OwnerTrial111.kt](app/src/androidTest/java/pl/accessos/OwnerTrial111.kt), [Recheck185.kt](app/src/androidTest/java/pl/accessos/Recheck185.kt) |
+
+### Stan odbioru
+
+Podpisany pilot 77 jest wcześniejszym punktem kontrolnym. Ta kopia zawiera też późniejsze zmiany robocze QA. Po pauzie i wznowieniu udało się uzyskać nowy obraz oraz przekazać gest do Androida. Odczyt wyniku pozostał niepotwierdzony. Nie przeprowadzono odbioru na docelowym Samsungu.
+
+To publiczny eksport źródeł. Adresy prywatnych usług i identyfikatory środowiska zastąpiono przykładami. Nie dołączono kluczy, profili, prywatnych zasobów audio, surowych logów ani APK. Odnośniki do lokalnych materiałów, archiwalnych rewizji i punktów przywracania w dokumentacji dotyczą środowiska deweloperskiego. Dokumentacja historyczna opisuje poszczególne etapy.
+
+## Poprzednie wydania
+
+**0.10.0 · Integration Foundation & Gmail · podpisany pilot lokalny** · [Wydanie i wynik prób](dowody/0.10.0/README.md) · [Konto i autoryzacja](docs/Google100.md) · [Transport MCP](docs/Transport100.md) · [Decyzje i ograniczenia](docs/adr/0031-integrations-100.md) · [Dalsza kolejność](ROADMAP.md).
+
+Na Androidzie 15+ w Moich sprawach można wybrać lokalny testowy PDF z tekstem. Po prywatnym odczycie mikrofon pozostaje wyłączony. STOP przerywa zadanie. Dostęp do Gmaila jest wyłączony. Klient 100 wymaga oddzielnej rejestracji agenta testowego, zgodnego serwera, nowego parowania Reader i zgody na konkretną sesję. Ostatnie potwierdzone wdrożenie to 0.9.6. Dalsza część opisuje wcześniejsze wydania.
+
+**0.9.6 · Secure Login & Accessibility Refinement · prywatny pilot lokalny** · [Wydanie i obsługa](dowody/0.9.6/README.md) · [Decyzje](docs/adr/0030-refinement-096.md) · [Serwer](docs/Server096.md) · [Plan](docs/superpowers/plans/2026-12-26-refinement-096.md) · [Wdrożenie i powrót](docs/Release096.md).
+
+Zamknięto implementację infrastruktury Secure Identity. [Wdrożenie 0.9.6](docs/Deploy096.md) potwierdzono 26.12.2026 w Warszawie. Rewizja revision-example ma 100% ruchu. Awaryjna revision-example zachowuje obsługę odwołań 90. Nie kierować automatycznie do 081 ani nie odtwarzać dawnego rejestru. Wdrożenie nie nadaje profilu Reader i nie oznacza odbioru urządzenia ani prywatnych kont. [Dług i warunki uruchomienia](docs/Debt096.md) · [Roadmapa](ROADMAP.md). [Plan 0.10.x](docs/superpowers/plans/2026-12-26-integrations-010.md) został zatwierdzony. [Możliwości i ograniczenia integracji](docs/Integrations010.md).
+
+[Tryb prywatny i powrót](docs/Forms096.md) · [Zachowanie celu](docs/Goals096.md) · [Zakresy i ograniczenia dowodów](docs/adr/0030-refinement-096.md). Właściciel może wybrać lokalny głos przed rozpoczęciem dyktowania. Po prywatnej autoryzacji dostępny jest ograniczony odczyt. Samo otwarcie aplikacji nie potwierdza tożsamości. Wersja do kontrolowanej weryfikacji.
+
+## Poprzednie wydania
+
+**0.9.5 · Assisted Sign-In & Task Continuity · prywatny pilot lokalny** · [Wydanie](dowody/0.9.5/README.md) · [Instrukcja](docs/Help095.md) · [Decyzja 0029](docs/adr/0029-assisted-095.md) · [Plan](docs/superpowers/plans/2026-12-26-assisted-095.md).
+
+Etap implementacji Secure Identity zamknięty. Odbiór użytkowy pozostaje otwarty. Dalej 0.10.x, integracje i komunikacja. [Poprawka sesji](docs/Release090.md) wciąż wymaga osobnej zgody na wdrożenie. Ostatnie potwierdzone wdrożenie to 0.8.1. Bez obsługi 90 i ponownego parowania zdalny odczyt po powrocie pozostaje niedostępny.
+
+Skrót Mili pozwala wrócić do prywatnego panelu bez ponownego włączania mikrofonu. W ustawieniach można wybrać czas oczekiwania i włączyć wyłącznie lokalne przypomnienie celu. Dostęp do poświadczeń i potwierdzanie logowania pozostają po stronie Androida, aplikacji i jej użytkownika.
+
+## Poprzednie wydania
+
+**0.9.4 · Secure Identity · prywatny pilot lokalny** · [Wydanie i odbiór](dowody/0.9.4/README.md) · [Decyzja 0028](docs/adr/0028-identity-09.md) · [Plan](docs/superpowers/plans/2026-12-26-secure-identity.md) · [Poprawka sesji](docs/Release090.md).
+
+Po przejściu do [formatu pamięci 94](docs/Storage094.md) wersja 0.8.3 nie odczyta danych. Ostatnie potwierdzone wdrożenie w Warszawie to 0.8.1. Zdalne odwołanie sesji i jednorazowe udostępnienie kontekstu wymagają zgodnego serwera. Osobna zgoda przed aktualizacją. Nie wysyłaj bieżącego katalogu do chmury.
+
+Mila pomaga po polsku korzystać z Androida bez patrzenia na ekran. W nowym pilocie można sprawdzić dostęp i zakończyć sesję lokalnie. Podczas autoryzacji kontrolę przejmuje użytkownik. [Gmail](docs/Google092.md) pozostaje ograniczony do prób odczytu. [Poznawanie aplikacji sieciowych](docs/Paths094.md) obejmuje publiczne widoki na izolowanym urządzeniu bez kont. Przed codziennym użyciem wymagany jest odbiór urządzenia i usług.
+
+## Historia
+
+**0.8.3 · Pamięć spraw i poznawanie aplikacji** · [Wydanie lokalne](dowody/0.8.3/README.md) · [Doświadczenia 0.8.2](dowody/0.8.2/README.md) · [Serwer 0.8.1 i wycofanie](docs/Deploy081.md) · [Decyzja 0027](docs/adr/0027-learning-083.md) · [Plan](docs/superpowers/plans/2026-12-25-memory-082-083.md).
+
+Pamięć jest domyślnie wyłączona. Do nauki potrzebna jest osobna zgoda dla konkretnej aplikacji bez uprawnienia do internetu. Poznawanie kart tylko na polecenie. Wiedza historyczna nie upoważnia do działania ani do podania wyniku bez nowego odczytu. Po STOP, zmianie profilu, ekranu lub uprawnień odrzuć spóźnioną decyzję. Historia spraw trwa do siedmiu dni. Kolejna prośba ma własny zakres i budżet. Nie przesyłaj zapisanych nazw, faktów, wyników, obrazów ani treści historycznych.
+
+W Warszawie wdrożono 0.8.1. Kod serwera w bieżącym katalogu zawiera też **niewdrożone** rozszerzenie 82. Nie wysyłaj go bez nowej zgody. Zachowaj starsze parowanie bez dodatkowych praw. Bez prób na koncie, TalkBacka, płatnych wywołań, publikacji i zmian limitów. Nowy format magazynu wymaga [ostrożności przy powrocie](docs/Storage082.md). Następny etap to Secure Identity po zatwierdzeniu zakresu. Poniżej historia.
+
+**0.8.1 · Pamięć i powiązania** · [Stan i ograniczenia](dowody/0.8.1/README.md) · [Plan](docs/superpowers/plans/2026-12-25-memory-080-081.md) · [Ochrona](docs/MemoryDisk080.md).
+
+Pamięć Mili jest domyślnie wyłączona. Obsługa osób, miejsc, urządzeń i faktów pozostaje lokalna. [Tryby głosowe i koszty](docs/Backend081.md) opisują stan sprzed [aktualizacji](docs/Deploy081.md). Dla nowej funkcji potrzebne jest ponowne parowanie. Nie wysyłaj wyników, zapisanych faktów ani aliasów. Nie uruchamiaj prób AI. [Decyzja 0026](docs/adr/0026-memory-081.md). Zgoda na wdrożenie dotyczyła wyłącznie wersji 0.8.1.
+
+**0.8.0 · Pamięć lokalna** · [Stan i ograniczenia](dowody/0.8.0/README.md) · [Plan](docs/superpowers/plans/2026-12-25-memory-080-081.md) · [Ochrona](docs/MemoryDisk080.md).
+
+Odczyt i zmiany w odblokowanym profilu. Osobny klucz, lokalne dyktowanie i odsłuch. Bez automatycznego zapisu treści sesji. Zakaz używania pamięci jako zgody lub dowodu wykonania. Zmiany lokalne. Stan starszych wydań poniżej.
+
+**0.7.1 · Advanced Agent Orchestration** · [Stan i ograniczenia](dowody/0.7.1/README.md) · [Roadmapa](ROADMAP.md) · [Plan](docs/superpowers/plans/2026-12-25-orchestration-071.md) · [ADR 0025](docs/adr/0025-orchestration-071.md) · [Obliczenia](docs/Flow071.md) · [Wątki](docs/Topics071.md) · [Budżet](docs/Budget071.md).
+
+W lokalnym pilocie Mila może powiązać odpowiedź z wcześniejszym wątkiem, poprosić o jedno doprecyzowanie i przekazać telefonowi plan zależnych obliczeń. Po niedostępnym odczycie model może zaproponować inną metodę. Telefon zachowuje poprawne wyniki i czyta je lokalnie. Zakres obejmuje miejsce w pamięci urządzenia oraz poziom baterii. Zmiany wymagają zgodnego serwera i nowej zgody przy parowaniu. Serwer 0.7.1 pozostaje lokalny. Odbiór głosowy oraz sprzętowy jest otwarty.
+
+## Historia wersji
 
 **0.7.0 · Intelligence & Architecture** · [Wynik i ograniczenia](dowody/0.7.0/README.md) · [Plan](docs/superpowers/plans/2026-12-25-intelligence-070.md) · [ADR 0024](docs/adr/0024-intelligence-070.md) · [Adaptery](docs/Provider070.md) · [Kontekst](docs/Context070.md) · [Narzędzia](docs/Tools070.md) · [Zgodność i wycofanie](docs/Uruchomienie070.md). Podpisany pilot i serwer lokalnie, bez wdrożenia. Odbiór użytkowy 0.6.x i 0.7.0 pozostaje otwarty.
 

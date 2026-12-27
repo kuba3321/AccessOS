@@ -4,6 +4,50 @@ import org.junit.Test
 import org.junit.Assert.*
 
 class Pilot60Test {
+    @Test fun pagerMovesKeepMonitoringTheWindowWithoutHoldingTheWholeTask() {
+        val s=Settling60()
+        s.turningPage(100)
+        s.event(TYPE_VIEW_SCROLLED,0,460)
+        assertTrue(s.changingPage104(535))
+        assertFalse(s.busy(535))
+        assertFalse(s.changingPage104(640))
+        s.event(TYPE_VIEW_SCROLLED,0,1200)
+        assertFalse(s.changingPage104(1300))
+        s.observationReady()
+        s.event(TYPE_WINDOW_STATE_CHANGED,0,1301)
+        assertFalse(s.changingPage104(1301))
+    }
+    @Test fun changingLaunchCanWaitForAQuietTreeButNeverExtendsItsOwnCeiling() {
+        val s=Settling60()
+        s.launching(100)
+        s.event(TYPE_WINDOW_STATE_CHANGED,0,600)
+        assertTrue(s.changingPage104(960))
+        assertFalse(s.busy(960)) // watchdog still probes the authorised surface
+        s.event(TYPE_WINDOW_CONTENT_CHANGED,CONTENT_CHANGE_TYPE_SUBTREE,1150)
+        assertTrue(s.changingPage104(1350))
+        assertFalse(s.changingPage104(1600))
+        s.event(TYPE_WINDOW_STATE_CHANGED,0,1700)
+        assertFalse(s.changingPage104(1700))
+        s.launching(2000)
+        s.observationReady()
+        s.event(TYPE_VIEW_SCROLLED,0,2070)
+        assertFalse(s.changingPage104(2080))
+    }
+    @Test fun onlyAnEmptyAppLaunchMayDeferTheVeryFirstObservation(){
+        val settle=Settling60()
+        assertFalse(settle.waitingForApp(0){error("not launching")})
+        settle.launching(100)
+        assertTrue(settle.waitingForApp(460){true})
+        assertTrue(settle.waitingForApp(605){true})
+        // A visible app, other overlay, or unknown metadata must face the real guard.
+        assertFalse(settle.waitingForApp(750){false})
+        assertFalse(settle.waitingForApp(751){error("never hide a later missing window")})
+        settle.launching(1000)
+        assertFalse(settle.waitingForApp(2200){error("no unbounded grace period")})
+        settle.launching(2300)
+        settle.opened(2400,true)
+        assertFalse(settle.waitingForApp(2800){error("no deferral after a click")})
+    }
     @Test fun windowBoundaryInvalidatesReadAndGesture(){
         val node=Item60("n01","Opcje","Button","",Box60(0,0,120,75),listOf("click"))
         val page=View60("pkg",1,1,640,1024,listOf(node))
@@ -28,6 +72,48 @@ class Pilot60Test {
         settle.event(TYPE_WINDOW_STATE_CHANGED,CONTENT_CHANGE_TYPE_PANE_APPEARED,6800)
         assertFalse(settle.busy(14000))
     }
+    @Test fun aDismissableStatusLetsATabSettleWithoutHoldingOtherMoves() {
+        val settle = Settling60()
+        settle.opened(10)
+        assertFalse(settle.awaitingTransientStatus(1_000, visible = true))
+        settle.opened(1_000, automaticTab = true)
+        assertTrue(settle.awaitingTransientStatus(5_499, visible = true))
+        assertFalse(settle.awaitingTransientStatus(5_500, visible = true))
+        assertFalse(settle.awaitingTransientStatus(1_400, visible = false))
+        settle.observationReady()
+        assertFalse(settle.awaitingTransientStatus(1_700, visible = true))
+        settle.opened(1_800, automaticTab = true)
+        settle.opened(1_800)
+        assertFalse(settle.awaitingTransientStatus(2_000, visible = true))
+    }
+
+    @Test fun tabOfferWaitsForSubtreeQuietWhileWindowGuardStaysAvailable() {
+        val settle = Settling60()
+        settle.opened(1_000, automaticTab = true)
+        settle.event(TYPE_WINDOW_CONTENT_CHANGED, CONTENT_CHANGE_TYPE_SUBTREE, 1_400)
+        assertFalse(settle.busy(1_500))
+        assertTrue(settle.awaitingOffer(1_500, visibleStatus = false))
+        assertFalse(settle.awaitingOffer(1_620, visibleStatus = false))
+        assertTrue(settle.awaitingOffer(1_620, visibleStatus = true))
+        settle.event(TYPE_WINDOW_CONTENT_CHANGED, CONTENT_CHANGE_TYPE_SUBTREE, 5_490)
+        assertFalse(settle.awaitingOffer(5_500, visibleStatus = true))
+        settle.observationReady()
+        assertFalse(settle.awaitingOffer(5_499, visibleStatus = true))
+    }
+
+    @Test fun onlyACompleteSampleOfTheSameWindowCanReopenAnUnsentOffer() {
+        val page = View60("pkg", 2, 4, 200, 300, emptyList())
+        val changed = page.copy(revision = 5, items = listOf(
+            Item60("n01", "Komunikat", "TextView", "", Box60(1, 2, 20, 40), emptyList())))
+        assertTrue(Guard60.sameObservationWindow(page, changed))
+        assertFalse(Guard60.sameObservationWindow(page, null))
+        assertFalse(Guard60.sameObservationWindow(page, changed.copy(pkg = "other")))
+        assertFalse(Guard60.sameObservationWindow(page, changed.copy(window = 9)))
+        assertFalse(Guard60.sameObservationWindow(page, changed.copy(dialog = true)))
+        assertFalse(Guard60.sameObservationWindow(page, changed.copy(width = 201)))
+        assertFalse(Guard60.sameObservationWindow(page, changed.copy(revision = 3)))
+    }
+
     @Test fun subtreeSignalInvalidatesSnapshot(){
         assertTrue(Guard60.boundary(TYPE_WINDOW_CONTENT_CHANGED,CONTENT_CHANGE_TYPE_SUBTREE))
         assertTrue(Guard60.boundary(TYPE_WINDOW_STATE_CHANGED,CONTENT_CHANGE_TYPE_SUBTREE))
@@ -44,7 +130,7 @@ class Pilot60Test {
         var dispatched=0
         val remote=object:Actuator60 {
             override val capabilities=setOf("back")
-            override fun dispatch(before:View60,move:Move60):Dispatch60 {
+            override fun dispatch(before:View60,move:Move60,onChanged:((View60)->Unit)?):Dispatch60 {
                 dispatched++
                 throw IllegalStateException()
             }

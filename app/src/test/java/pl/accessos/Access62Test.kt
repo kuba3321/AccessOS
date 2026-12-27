@@ -5,6 +5,14 @@ import org.junit.Test
 import android.view.accessibility.AccessibilityEvent.*
 
 class Access62Test {
+    @Test fun queuedSpeechCannotRenewExpiredOrRevokedPixels() {
+        assertTrue(Visual61.allowStart(6_500,{6_500}) { true })
+        assertFalse(Visual61.allowStart(6_500,{6_501}) { true })
+        assertFalse(Visual61.allowStart(6_500,{4_001}) { false })
+        assertTrue(Visual61.allowStart(Long.MAX_VALUE,{100_000}) { true })
+        var now=6_499L
+        assertFalse(Visual61.allowStart(6_500,{now}) { now+=5; true })
+    }
     private val net = "android.permission.INTERNET"
     @Test fun internetNeedsDedicatedPolicyAndCannotGrantImage(){
         val pkg="org.example.read"
@@ -64,6 +72,16 @@ class Access62Test {
         val before=Photo60(v,data,Ground60.stamp(data),1_000,"x".repeat(44))
         val fresh=before.copy(capturedAt=4_000)
         assertEquals(6_500L,Visual61.validThrough(before,fresh))
+        assertTrue(SpeechWindow178.sameFrame(before,before,fresh,4000L))
+        assertFalse(SpeechWindow178.sameFrame(before,before.copy(),fresh,4000L))
+        assertFalse(SpeechWindow178.sameFrame(before,before,fresh.copy(view=v.copy(window=6)),4000L))
+        assertFalse(SpeechWindow178.sameFrame(before,before,fresh.copy(rawStamp="w".repeat(44)),4000L))
+        assertFalse(SpeechWindow178.sameFrame(before,before,fresh,6501L))
+        assertEquals(6_500L,Visual61.regionThrough(before,fresh))
+        assertNull(Visual61.regionThrough(before,before))
+        assertNull(Visual61.regionThrough(before,fresh.copy(capturedAt=61_001)))
+        assertNull(Visual61.regionThrough(before,fresh.copy(view=v.copy(window=6))))
+        assertNull(Visual61.regionThrough(before,fresh.copy(capturedAt=Long.MAX_VALUE)))
         assertEquals(61_000L,Visual61.validThrough(before,fresh.copy(capturedAt=60_000)))
         assertNull(Visual61.validThrough(before,fresh.copy(rawStamp="y".repeat(44))))
         assertNull(Visual61.validThrough(before,fresh.copy(capturedAt=61_001)))

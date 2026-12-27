@@ -106,6 +106,20 @@ class Day48Test {
         assertEquals("Będzie padać", day48Public(true, "Będzie padać", "Pogoda"))
     }
 
+    @Test fun publicNumbersNeedAnUnambiguousTimeOrRecognizedUnit() {
+        fun notice(text: String, title: String? = null) = day48Public(true, text, title, allowNumbers = true)
+        assertEquals("Spotkanie w piątek o 18:30", notice("Spotkanie w piątek o 18:30"))
+        assertEquals("Autobus za 12 minut", notice("Autobus za 12 minut"))
+        assertEquals("Temperatura -5 °C", notice("Temperatura -5 °C"))
+        assertNull(notice("Piątek o 26:30"))
+        assertNull(notice("Piątek 18:30"))
+        assertNull(notice("Przesyłka 123456"))
+        assertNull(notice("Kod ważny 2 minuty"))
+        assertNull(notice("Autobus za 3 minuty. 2541"))
+        assertNull(notice("Autobus za 3 minuty", "Kod zdarzenia"))
+        assertNull(day48Public(true, "Spotkanie w piątek o 18:30"))
+    }
+
     @Test fun longAutumnDayIncludesLateNightButExcludesTomorrow() {
         val day = Day48Window(LocalDate.parse("2026-10-25"), zone)
         assertEquals(25 * 3600000L, day.end - day.start)

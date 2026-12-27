@@ -41,9 +41,10 @@ internal object LiveSetup {
 // One service session owns one conversation. MainActivity retains its own foreground-only lifetime.
 internal class LiveCoordinator(private val context: Context, private val dismiss: () -> Unit) {
     private val app = context.applicationContext as AccessApp
-    private val localOnly = (context as? MilaFrontActivity)?.localOnly == true
+    private val localOnly = (context as? MilaFrontActivity)?.localOnly == true || VoicePrivacy96.local(context)
     private val main = Handler(Looper.getMainLooper())
     private val panel = LivePanel(context, dismiss, dismiss)
+    private val audioSession = Handoff91.audio.permit()
     private var stopped = false
     private var live: MilaConversation? = null
     private var openedAt = 0L
@@ -61,6 +62,8 @@ internal class LiveCoordinator(private val context: Context, private val dismiss
         }
     }
     private var disclosed: MilaProfile? = null
+    private var disclosedContact: Epoch90.Lease? = null
+    private var disclosedNavigation=OwnerConsent106.Navigation.OFF
     private var opening: MilaVoiceStream? = null
     private var completed = false
     private var finished = false
@@ -86,6 +89,11 @@ internal class LiveCoordinator(private val context: Context, private val dismiss
     }
 
     fun show(trustedGesture: Boolean): View {
+        if (!Handoff91.audio.valid(audioSession)) {
+            panel.render("Mikrofon wyłączony", false)
+            panel.post { if (!stopped) dismiss() }
+            return panel
+        }
         openedAt = SystemClock.elapsedRealtime()
         LiveSetup.closeWalk?.invoke()
         LiveSetup.interruptHome?.invoke()
@@ -93,38 +101,93 @@ internal class LiveCoordinator(private val context: Context, private val dismiss
         LiveSetup.closeLive?.takeUnless { it === dismiss }?.invoke()
         LiveSetup.closeLive = dismiss
         panel.render("Uruchamiam", false)
-        if (!localOnly && MilaVault.configured(context)) {
+        val memoryAccess=(context as? MilaFrontActivity)?.memoryAccess81
+        if(localOnly && context is MilaFrontActivity && (memoryAccess!=null || context.visit82!=null || context.note83!=null)){
+            panel.render("Wymaga połączenia",false)
+            panel.post {
+                if(!stopped)app.liveVoice.say("To zadanie wymaga połączenia z modelem. Tryb prywatny jest włączony. Mikrofon pozostał wyłączony.",1f,{}) { if(!stopped)dismiss() }
+            }
+            return panel
+        }
+        if(memoryAccess!=null && (!memoryAccess.valid() || !MilaVault.configured(context))){
+            panel.post { if(!stopped) dismiss() }
+            return panel
+        }
+        if (VoicePrivacy96.online(localOnly,MilaVault.configured(context))) {
             // A system gesture is not consent to transmit. Require a fresh tap after the entire notice.
             panel.render("Mikrofon wyłączony", false)
             panel.post {
                 if (stopped) return@post
                 val profile = runCatching { MilaVault.read(context) }.getOrNull()
-                if (profile == null) {
+                if (profile == null || memoryAccess!=null &&
+                    (!profile.supports81 || !profile.orchestration71 || !profile.selectiveContext ||
+                        memoryAccess.selection!=null && !profile.context93 || !memoryAccess.valid())) {
                     answer(false,"Nie mogę otworzyć połączenia. Ustaw je ponownie w AccessOS.")
                     return@post
                 }
+                if(profile.owner106 && !OwnerConsent106.current(context,profile))return@post dismiss()
                 app.liveVoice.onRouteLost = dismiss
                 val speech = if (profile.externalVoice) " ElevenLabs dostanie tekst wypowiedzi Mili." else ""
                 val asr = if (profile.scribe) "ElevenLabs Scribe otrzyma głos i dźwięki tła. " else ""
-                app.liveVoice.say("${asr}Pytania, kontekst i nazwy odczytów otrzyma przez serwer ${profile.processor.display}.$speech Jeśli się zgadzasz, dotknij Mów. Stop kończy rozmowę.",1f,{}) { ok ->
+                val visit=(context as? MilaFrontActivity)?.visit82
+                if(visit!=null && (!visit.valid(context) || !profile.supports81 || !profile.orchestration71 || !profile.selectiveContext))return@post dismiss()
+                val note=(context as? MilaFrontActivity)?.note83
+                if(note!=null && (!note.current(context) || !profile.supports81 || !profile.orchestration71 || !profile.selectiveContext))return@post dismiss()
+                val controls=if(!profile.owner106 && (visit!=null || note!=null) && Registry61.microphone(context))
+                    " W trakcie zadania dalsze polecenia głosowe trafią do ElevenLabs Scribe i ${profile.processor.display}. " else ""
+                if(profile.access96==Access96.OWNER && (note!=null || visit!=null || memoryAccess!=null))return@post dismiss()
+                val navigation=OwnerConsent106.navigation(context,profile)
+                val notice=controls+if(profile.owner106)OwnerConsent106.notice(profile.scribe,profile.externalVoice,navigation)
+                else if(profile.access96==Access96.OWNER)
+                    "Profil właściciela. OpenAI otrzyma przez serwer bieżące pytanie, nazwy dozwolonych aplikacji i elementy ich ekranów. Głos zostaje na telefonie. Nie otwieraj prywatnych danych. Dotknij Mów, żeby zacząć. Stop kończy rozmowę."
+                else if(note!=null)
+                    "${asr}Nowe polecenie odczytu i dozwolone ekrany otrzyma ${profile.processor.display}. Opis sprawy i postęp pozostaną na telefonie przez siedem dni. Nie dyktuj haseł. Dotknij Mów, żeby zacząć."
+                else if(visit?.explore==true)
+                    "${asr}Prośbę o otwarcie aplikacji ${visit.grant.label} otrzyma ${profile.processor.display}. Widok sprawdzę tylko na telefonie. Jeśli się zgadzasz, dotknij Mów. Stop kończy poznawanie."
+                else if(visit!=null)
+                    "${asr}Polecenie, dostępny ekran i wskazówki o ruchach dla aplikacji ${visit.grant.label} otrzyma ${profile.processor.display}. Wynik odczytam na telefonie. Jeśli się zgadzasz, dotknij Mów. Stop kończy zadanie."
+                else if(memoryAccess?.selection!=null)
+                    "${asr}Jedno pytanie i "+(if(memoryAccess.selection.style)"preferowane tempo" else "rodzaj wybranego wpisu")+
+                        " otrzyma ${profile.processor.display}. Bez historii i treści pamięci. Nie podawaj sekretów. Jeśli się zgadzasz, dotknij Mów."
+                else if(memoryAccess?.lookupOnly==true)
+                    "${asr}Pytania, kontekst i możliwość wyszukania wpisu otrzyma przez serwer ${profile.processor.display}.$speech Wyniki pamięci odczytam na telefonie. Nie podawaj sekretów. Jeśli się zgadzasz, dotknij Mów. Stop kończy rozmowę."
+                else if(memoryAccess!=null)
+                    "${asr}Jedno polecenie o pamięci otrzyma przez serwer ${profile.processor.display}. Wpisy i wynik pozostaną na telefonie. Nie podawaj sekretów. Jeśli się zgadzasz, dotknij Mów. Stop kończy rozmowę."
+                else if (Apps60.consented(context) && Registry61.grants(context).values.any { it.assisted95 })
+                    "${asr}Pytania, kontekst, nazwy odczytów i dozwolonych aplikacji otrzyma przez serwer ${profile.processor.display}.$speech Nie dyktuj haseł ani kodów. Jeśli się zgadzasz, dotknij Mów. Stop kończy rozmowę."
+                else "${asr}Pytania, kontekst i nazwy odczytów otrzyma przez serwer ${profile.processor.display}.$speech Jeśli się zgadzasz, dotknij Mów. Stop kończy rozmowę."
+                val contact = if (!profile.owner106 && context is MilaFrontActivity && note==null && visit==null && memoryAccess==null &&
+                    ContactVoice102.TOOL in IntegrationHub50.offered(context,profile)) ContactVoice102.lease() else null
+                val contactNotice = if (contact==null) "" else ContactVoice102.disclosure(profile.processor)+" "
+                fun navigationCurrent()=OwnerConsent106.current(context,profile) &&
+                    navigation==OwnerConsent106.navigation(context,profile)
+                fun afterNotice(ok:Boolean) {
                     if (!stopped) {
-                        if (!ok) dismiss()
+                        if (!ok || !contactStillApproved(contact,profile) ||
+                            profile.owner106 && !navigationCurrent()) dismiss()
                         else {
                             disclosed = profile
+                            disclosedContact = contact
+                            disclosedNavigation=navigation
                             panel.discloseMic(profile.scribe,profile.processor)
                             panel.confirmStart { begin() }
                             buzz(0,40,100,160)
                         }
                     }
                 }
+                if(profile.owner106)sayInfo50(app.liveVoice,notice,{
+                    if(!stopped && !navigationCurrent()){dismiss();false} else !stopped
+                },::afterNotice)
+                else app.liveVoice.say(contactNotice+notice,1f,{},::afterNotice)
             }
-        } else if (!trustedGesture) {
+        } else if (!trustedGesture || localOnly) {
             panel.confirmStart { begin() }
             buzz(0, 40, 100, 160)
             panel.post {
                 if (!stopped && !micActive && planner == null && !finished) {
                     app.liveVoice.onRouteLost = dismiss
-                    app.liveVoice.say("Mikrofon jest wyłączony. Dotknij Mów, żeby zacząć, albo Stop, żeby zamknąć.", 1f, {}) {}
+                    val mode=if(localOnly)"Tryb prywatny. Mowa zostaje na telefonie. Tylko funkcje lokalne. " else ""
+                    app.liveVoice.say(mode+"Mikrofon jest wyłączony. Dotknij Mów, żeby zacząć, albo Stop, żeby zamknąć.", 1f, {}) {}
                 }
             }
         } else panel.post { if (!stopped) begin(true) }
@@ -134,8 +197,44 @@ internal class LiveCoordinator(private val context: Context, private val dismiss
     }
 
 
+    private fun contactStillApproved(lease:Epoch90.Lease?, profile:MilaProfile) =
+        lease==null || IntegrationHub50.contactCurrent103(lease) { ContactVoice102.offered(context,profile) }
+
+    private fun stillApproved(approved: MilaProfile): Boolean {
+        val front = context as? MilaFrontActivity
+        if(approved.owner106)return front?.memoryAccess81==null && front?.visit82==null && front?.note83==null &&
+            disclosedContact==null && context.checkSelfPermission(RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED &&
+            OwnerConsent106.current(context,approved) &&
+            disclosedNavigation==OwnerConsent106.navigation(context,approved)
+        val current = runCatching { MilaVault.read(context) }.getOrNull() ?: return false
+        return !current.owner106 && approved.identity90.current && current.origin == approved.origin && current.bearer == approved.bearer &&
+            current.processor.wire == approved.processor.wire && current.selectiveContext == approved.selectiveContext &&
+            current.orchestration71 == approved.orchestration71 && current.supports81 == approved.supports81 &&
+            current.paths82 == approved.paths82 && current.context93 == approved.context93 && current.access96 == approved.access96 &&
+            current.integrations100==approved.integrations100 && current.offers103==approved.offers103 &&
+            contactStillApproved(disclosedContact,current) &&
+            front?.visit82?.valid(context) != false && front?.note83?.current(context) != false &&
+            front?.memoryAccess81?.valid() != false && current.scribe == approved.scribe && current.externalVoice == approved.externalVoice
+    }
+
+    private fun armAfterPrivate(listen: () -> Unit) {
+        if (stopped) return
+        panel.confirmStart {
+            if (stopped) return@confirmStart
+            val approved = disclosed ?: return@confirmStart dismiss()
+            if (context !is MilaFrontActivity || !context.dailyUnlocked() || VoicePrivacy96.local(context) ||
+                !context.getSystemService(PowerManager::class.java).isInteractive ||
+                context.checkSelfPermission(RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED ||
+                !stillApproved(approved)) return@confirmStart dismiss()
+            deadline.progress(SystemClock.uptimeMillis())
+            listen()
+        }
+        buzz(0,40,100,160)
+    }
+
     private fun begin(trusted: Boolean = false) {
         if (stopped) return
+        if (!Handoff91.audio.valid(audioSession)) return dismiss()
         // A fresh user gesture is progress even while the recognizer is starting.
         deadline.progress(SystemClock.uptimeMillis())
         app.liveVoice.interruptClip()
@@ -149,7 +248,7 @@ internal class LiveCoordinator(private val context: Context, private val dismiss
             return
         }
         app.liveVoice.onRouteLost = dismiss
-        if (trusted && context !is MilaFrontActivity) {
+        if (trusted && !localOnly && context !is MilaFrontActivity) {
             val inbox = try { gmailSurface(context) } catch (_: Exception) {
                 return answer(false, "Próba Gmaila niedostępna. Sprawdź dostęp i tryb offline.")
             }
@@ -165,17 +264,19 @@ internal class LiveCoordinator(private val context: Context, private val dismiss
         }
         if (context !is MilaFrontActivity && !LiveSetup.enabled(context)) return answer(false, "Włącz AccessOS Live w ustawieniach aplikacji.")
         if (context.checkSelfPermission(RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
-            return answer(false, "W ustawieniach AccessOS przyznaj dostęp do mikrofonu.")
+            return answer(false, "Nie słucham. W ustawieniach Androida wybierz Aplikacje, AccessOS, Uprawnienia i Mikrofon. Po powrocie uruchom Milę ponownie.")
+        if(VoicePrivacy96.local(context) && !localOnly)return dismiss()
         val approved = disclosed
         if (approved != null) {
-            val current = runCatching { MilaVault.read(context) }.getOrNull()
-            if (current == null || current.origin != approved.origin || current.bearer != approved.bearer ||
-                current.processor.wire != approved.processor.wire || current.selectiveContext != approved.selectiveContext ||
-                current.scribe != approved.scribe || current.externalVoice != approved.externalVoice) return dismiss()
+            if (!stillApproved(approved)) return dismiss()
+            if ((context as? MilaFrontActivity)?.memoryAccess81?.lookupOnly==false ||
+                (context as? MilaFrontActivity)?.note83!=null || (context as? MilaFrontActivity)?.visit82!=null)
+                return conversation(MilaProfile(approved.origin,approved.bearer,false,approved.scribe,
+                    approved.processor,approved.selectiveContext,approved.orchestration71,approved.supports81,approved.paths82,approved.identityServer90,approved.identity90,approved.context93,approved.access96,approved.integrations100,approved.offers103))
             return conversation(approved)
         }
-        if (!localOnly && MilaVault.configured(context)) return dismiss()
-        if (context is MilaFrontActivity) return conversation(null)
+        if ((context as? MilaFrontActivity)?.memoryAccess81!=null || (context as? MilaFrontActivity)?.visit82!=null || (context as? MilaFrontActivity)?.note83!=null || !localOnly && MilaVault.configured(context)) return dismiss()
+        if (localOnly || context is MilaFrontActivity) return conversation(null)
         val key = LivePlanner.pairing(context)
         val transcript = runCatching { labInput(context) }.getOrNull()
         if (transcript != null) {
@@ -217,7 +318,7 @@ internal class LiveCoordinator(private val context: Context, private val dismiss
         if (profile?.scribe != true) app.liveMic.prepareModel()
         panel.render("Uruchamiam rozmowę", false)
         app.liveMic.onLevel = { if (!stopped) panel.level(it) }
-        val owner = MilaConversation(context,profile,{ status ->
+        val owner = try { MilaConversation(context,profile,{ status ->
             if (!stopped) {
                 deadline.progress(SystemClock.uptimeMillis())
                 panel.render(status,false)
@@ -231,14 +332,20 @@ internal class LiveCoordinator(private val context: Context, private val dismiss
                 }
                 if (status == "Rozmowa przerwana") buzz(0,240,65,50)
             }
-        },dismiss,level = { if (!stopped) panel.level(it) })
+        },dismiss,level = { if (!stopped) panel.level(it) }, contactDisclosure = disclosedContact,
+            armAfterPrivate = ::armAfterPrivate) } catch (failure:RuntimeException) {
+            // STOP, screen lock or revocation can race the Scribe constructor.
+            if(profile?.owner106!=true)throw failure
+            return dismiss()
+        }
         panel.privatePause(owner::pauseDaily)
         live = owner
         owner.start { listen ->
             fun arm(ok: Boolean) {
                 if (stopped || live !== owner) return
                 opening = null
-                if (ok) listen() else dismiss()
+                if (ok && Handoff91.audio.valid(audioSession) &&
+                    (profile?.owner106!=true || stillApproved(profile))) listen() else dismiss()
             }
             // A single short local cue precedes the microphone. The double vibration still
             // belongs to the first real samples, including after a cold model start.
@@ -312,7 +419,7 @@ internal class LiveCoordinator(private val context: Context, private val dismiss
             systemRead = true
             val text = runCatching { PhoneTools(context).spoken(field) }.getOrNull()
                 ?: return@finish answer(false, "Odczyt telefonu jest niedostępny. Spróbuj ponownie.")
-            Log.i("AccessLive","source=system field=$field")
+            Log.i("AccessLive","source=system")
             answer(true, text)
         }
     }
@@ -322,7 +429,7 @@ internal class LiveCoordinator(private val context: Context, private val dismiss
         val nav = NavEngine(surface, client::decide, surface::launchFixture,
             { delay, task -> main.postDelayed({ if (!stopped) task() }, delay) },
             { title ->
-                Log.i("AccessLive", "activity=$title")
+                Log.i("AccessLive", "activity")
                 panel.render(title, true)
             }, ::answer)
         engine = nav
@@ -371,6 +478,8 @@ internal class LiveCoordinator(private val context: Context, private val dismiss
         live?.close()
         live = null
         disclosed = null
+        disclosedContact = null
+        disclosedNavigation=OwnerConsent106.Navigation.OFF
         reading = null
         source = null
         turn.cancel()

@@ -4,6 +4,60 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class Voice61Test {
+    @Test fun visualCheckMustFinishWithinTheOriginalClaimAndOnlyOnce() {
+        var now=100L
+        val claim=VoiceClaim171 { now }
+        now+=4_999
+        assertTrue(claim.reply(true) { true })
+        assertFalse(claim.reply(true) { error("duplicate response") })
+        assertTrue(claim.await())
+        val blocked=VoiceClaim171 { now }
+        assertFalse(blocked.reply(true) { now+=5_000; true })
+        assertFalse(blocked.await())
+        val missed=VoiceClaim171 { now }
+        now+=5_000
+        assertFalse(missed.await())
+        assertFalse(missed.reply(true) { error("late inspection") })
+    }
+
+    @Test fun cancellationAndWindowChangesDiscardTheWholePreRoll() {
+        for(reason in listOf("private","window","stop","expired","failed")) {
+            var now=100L
+            val claim=VoiceClaim171 { now }
+            val gate=CloudGate {
+                claim.reply(reason!="private") {
+                    when(reason) {
+                        "window" -> false
+                        "stop" -> { claim.cancel(); true }
+                        "failed" -> error("window unavailable")
+                        "expired" -> { now+=5_000; true }
+                        else -> true
+                    }
+                }
+                claim.await()
+            }
+            repeat(8) { gate.frame(800.0,false,byteArrayOf(1)) { fail("unexpected transmission") } }
+            assertFalse(gate.sending)
+            assertFalse(claim.reply(true) { error("stale authorization") })
+        }
+    }
+
+    @Test fun aFreshVisualCheckPreservesTheBufferedFramesInOrder() {
+        var now=0L
+        val sent=mutableListOf<Int>()
+        val gate=CloudGate {
+            assertTrue(sent.isEmpty())
+            val claim=VoiceClaim171 { now }
+            now+=4_100
+            assertTrue(claim.reply(true) { true })
+            claim.await()
+        }
+        repeat(7) { i ->
+            gate.frame(if(i<3) 0.0 else 800.0,false,byteArrayOf(i.toByte())) { sent+=it.single().toInt() }
+        }
+        assertEquals((0..6).toList(),sent)
+    }
+
     @Test fun onlyAVisibleConsentedSessionCanHandOverTheMicrophone() {
         fun allowed(visible: Boolean = true, consent: Boolean = true, mic: Boolean = true,
             unlocked: Boolean = true, scribe: Boolean = true) =
@@ -104,6 +158,30 @@ class Voice61Test {
         assertEquals("resume", action("resume", paused = true))
         for (intent in listOf("pause", "status", "correct", "cancel", "unclear"))
             assertEquals(intent, action(intent))
+    }
+
+    @Test fun withdrawalRequiresTheCurrentStandaloneUtteranceAndKeepsDispatchBlocked() {
+        for(paused in listOf(false,true)) {
+            val gate=Voice61Gate()
+            val current=turn(gate,null,paused,"Cofnij dostęp")
+            assertFalse(gate.withdraw172(Voice61Turn(current.text,null,paused)))
+            assertTrue(gate.blocked)
+            assertTrue(gate.withdraw172(current))
+            assertTrue(gate.blocked)
+            assertFalse(gate.withdraw172(current))
+            assertNull(gate.resolve(current,"resume"))
+            assertNull(gate.arm(null,false))
+        }
+        val asking=Voice61Gate()
+        assertFalse(asking.withdraw172(turn(asking,"a")))
+        val echo=Voice61Gate()
+        assertFalse(echo.withdraw172(echo.propose(echo.beginPrompt()!!,"Cofnij dostęp")!!))
+        val stopped=Voice61Gate()
+        val late=turn(stopped,null)
+        stopped.close()
+        assertFalse(stopped.withdraw172(late))
+        val ordinary=Voice61Gate()
+        assertEquals("unclear",ordinary.resolve(turn(ordinary,null),"broad_revoke172"))
     }
 
     @Test fun stopInvalidatesPendingVoiceBeforeAnyFinalOrLateDetector() {

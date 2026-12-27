@@ -7,6 +7,7 @@ internal class Route63 {
     private val path = mutableListOf<Int>()
     private val open = mutableMapOf<Int, Set<Way63>>()
     private val firstSeen = mutableMapOf<Int, Int>()
+    private val native = Regex("""(?:click|up|down|left|right) n[0-9]{2,3}""")
 
     fun arrive(page: Int, step: Int, via: Way63?) {
         val here = firstSeen.getOrPut(page) { step }
@@ -26,27 +27,31 @@ internal class Route63 {
 
     fun hint(live: Map<Way63, String>, canGoBack: Boolean, learning: Learning63): String? {
         val here = path.lastOrNull() ?: return null
-        val tried = edges.filter { it.from == here }.map { it.via }.toSet()
-        val choices = live.keys - tried
+        val attempts = edges.filter { it.from == here }
+        val tried = attempts.map { it.via }.toSet()
+        val tokens = live.filter { (way, token) ->
+            native.matches(token) && token.substringBefore(' ') == way.motion.name.lowercase()
+        }
+        val choices = tokens.keys - tried
         open[here] = choices
         if (edges.isEmpty()) return null
         val branch = if (canGoBack) path.dropLast(1).lastOrNull { !open[it].isNullOrEmpty() } else null
-        val alternative = if (choices.isEmpty()) "" else {
+        val order = if (choices.isEmpty() || learning === Learning63.local) choices else {
             val ranked = runCatching { learning.rank(Options63(here, edges.toList(), choices.toList())) }
                 .getOrDefault(emptyList())
             // An unknown, stale or fabricated slot cannot create a new suggestion.
-            val order = ranked.filterTo(linkedSetOf()) { it in choices } + choices
-            order.take(3).joinToString(", ") { live.getValue(it) }
+            ranked.filterTo(linkedSetOf()) { it in choices } + choices
         }
-        if (alternative.isEmpty() && branch == null) return null
-        return buildString {
-            append("Jeśli brak wyniku, rozważ ")
-            if (alternative.isNotEmpty()) append(alternative)
-            if (branch != null) {
-                if (alternative.isNotEmpty()) append(" lub ")
-                append("back. Inna droga była na ekranie z kroku $branch")
+        if (order.isEmpty() && branch == null) return null
+        // Only report observed transitions. A changed tree does not prove
+        // that the action succeeded, nor does an unchanged one prove failure.
+        return buildList {
+            if (attempts.isNotEmpty()) {
+                val same = attempts.count { it.from == it.to }
+                add("Po ruchach stąd zmiana drzewa ×${attempts.size-same}, bez zmiany ×$same.")
             }
-            append(". Sprawdź nowy widok.")
-        }
+            if (order.isNotEmpty()) add("Dostępne m.in. "+order.take(3).joinToString(", ") { tokens.getValue(it) }+".")
+            if (branch != null) add("Dostępny back. Inna droga była w kroku $branch.")
+        }.joinToString(" ")
     }
 }

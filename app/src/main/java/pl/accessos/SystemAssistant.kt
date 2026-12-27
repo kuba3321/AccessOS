@@ -29,6 +29,13 @@ import java.lang.ref.WeakReference
 private const val NO_CONTEXT =
     VoiceInteractionSession.SHOW_WITH_ASSIST or VoiceInteractionSession.SHOW_WITH_SCREENSHOT
 
+// Only the protected session supplies these flags. Never decode a public intent as a gesture.
+internal fun systemGesture96(flags: Int, sdk: Int): Boolean = when (flags and NO_CONTEXT.inv()) {
+    VoiceInteractionSession.SHOW_SOURCE_ASSIST_GESTURE -> true
+    VoiceInteractionSession.SHOW_SOURCE_PUSH_TO_TALK -> sdk >= 29
+    else -> false
+}
+
 internal fun Context.unlocked(): Boolean {
     val keyguard = getSystemService(KeyguardManager::class.java) ?: return false
     return getSystemService(PowerManager::class.java)?.isInteractive == true &&
@@ -97,11 +104,28 @@ class SystemAssistant : VoiceInteractionService() {
     }
 }
 
+// Public intents are never forwarded. The private ticket belongs to the navigation owner.
+private fun Context.privateShortcut(sessionFlags: Int? = null, open: (Intent) -> Unit): Boolean {
+    val owner = NavService.current?.handoff91
+    return when (Assistance95.route(Handoff91.blocked, owner != null)) {
+        Shortcut95.LIVE -> false
+        Shortcut95.HIDE -> true
+        Shortcut95.PANEL -> {
+            if (owner?.busy95==true) { owner.cancel(); return true }
+            if (owner != null) Handoff91.return96(this, owner, sessionFlags) {
+                open(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
+            true
+        }
+    }
+}
+
 // Public ACTION_ASSIST only opens the confirmation UI. It is not proof of a key press.
 class AssistantShortcut : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null && intent?.action in setOf(Intent.ACTION_ASSIST, Intent.ACTION_MAIN)) {
+            if (privateShortcut { startActivity(it) }) return finish()
             if (SystemAssistant.isSelected(this)) SystemAssistant.showUntrusted()
             else android.widget.Toast.makeText(this, "Wybierz AccessOS jako domyślnego asystenta.", android.widget.Toast.LENGTH_LONG).show()
         }
@@ -152,15 +176,14 @@ private class AssistantWindow(service: Context) : VoiceInteractionSession(servic
     override fun onShow(args: Bundle?, showFlags: Int) {
         super.onShow(args, showFlags)
         if (destroyed || coordinator != null) return
-        if (!SystemAssistant.isSelected(context) || !context.unlocked() ||
-            (closedAt >= 0 && SystemClock.uptimeMillis() - closedAt < ViewConfiguration.getDoubleTapTimeout())) {
+        if (!SystemAssistant.isSelected(context) || !context.unlocked()) return hide()
+        if (context.privateShortcut(showFlags) { startAssistantActivity(it) }) return hide()
+        if (closedAt >= 0 && SystemClock.uptimeMillis() - closedAt < ViewConfiguration.getDoubleTapTimeout()) {
             hide()
             return
         }
         // Strip context request bits only. Ambiguous, application and unknown sources require a tap.
-        val source = showFlags and NO_CONTEXT.inv()
-        val trusted = source == SHOW_SOURCE_ASSIST_GESTURE ||
-            (Build.VERSION.SDK_INT >= 29 && source == SHOW_SOURCE_PUSH_TO_TALK)
+        val trusted = systemGesture96(showFlags, Build.VERSION.SDK_INT)
         if (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) {
             Log.i("AccessLive", "show flags=$showFlags trusted=$trusted")
         }

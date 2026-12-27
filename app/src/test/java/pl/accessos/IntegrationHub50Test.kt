@@ -51,6 +51,59 @@ class IntegrationHub50Test {
         assertEquals(listOf("android_control", "notifications", "agenda", "proposal"), later.offered)
     }
 
+    @Test fun legacyContactOfferNeedsDailyConsentAndNeverSharesTheMailboxOffer() {
+        val contacts = ready.copy(gmail = false, contactVoice = true)
+        val grant = ContactVoice102.TOOL
+        assertTrue(grant in contacts.offered)
+        assertFalse(grant in contacts.copy(daily = false).offered)
+        assertFalse(grant in contacts.copy(unlocked = false).offered)
+        assertFalse(grant in contacts.copy(contactVoice = false).offered)
+        assertFalse(grant in contacts.copy(gmail = true).offered)
+        val mcp = contacts.copy(gmail = true, mcp100 = true, voice100 = true)
+        assertTrue(Wire100.GMAIL in mcp.offered)
+        assertFalse(grant in mcp.offered)
+        assertTrue(grant in mcp.copy(voice100 = false).offered)
+    }
+
+    @Test fun negotiatedOfferKeepsOnlyIndependentlyApprovedLocalSources() {
+        val both = ready.copy(control=false, mcp100=true, voice100=true, contactVoice=true, sharedReader103=true)
+        assertEquals(listOf("notifications", "agenda", "gmail_mcp", "contact_lookup"), both.offered)
+        assertEquals(listOf("notifications", "agenda", "gmail_mcp"), both.copy(contactVoice=false).offered)
+        assertEquals(listOf("notifications", "agenda", "proposal", "contact_lookup"), both.copy(voice100=false).offered)
+        assertFalse("contact_lookup" in both.copy(mcp100=false).offered)
+        assertFalse("contact_lookup" in both.copy(sharedReader103=false).offered)
+        assertTrue(both.copy(unlocked=false).offered.isEmpty())
+        assertTrue(both.copy(daily=false).offered.isEmpty())
+    }
+
+    @Test fun clarificationCanReturnOnlyOriginalReadTypesForTheCurrentProtocol() {
+        val tools=listOf("agenda","notifications","gmail_mcp","contact_lookup")
+        val commands=listOf(MilaFrame("daily","mail|read|16|"), MilaFrame("daily","contact|lookup|0|Irena Lis"),
+            MilaFrame("daily","notice|important"), MilaFrame("bundle","agenda.today,notifications.all"))
+        for(command in commands) {
+            assertTrue(MilaWire.afterQuestion103(command,tools,true,true,1))
+            assertFalse(MilaWire.afterQuestion103(command,tools,true,false,1))
+            assertFalse(MilaWire.afterQuestion103(command,tools,false,true,1))
+            assertFalse(MilaWire.afterQuestion103(command,emptyList(),true,true,1))
+        }
+        assertTrue(MilaWire.afterQuestion103(MilaFrame("agenda_range"),tools,true,false,1))
+        assertFalse(MilaWire.afterQuestion103(MilaFrame("daily","mail|draft|0|Treść"),tools,true,true,1))
+        assertFalse(MilaWire.afterQuestion103(MilaFrame("daily","mail|read|1|"),listOf("gmail_read"),true,true,1))
+        assertFalse(MilaWire.afterQuestion103(MilaFrame("navigate","clock"),tools,true,true,1))
+        assertFalse(MilaWire.afterQuestion103(MilaFrame("ask"),tools,true,true,5))
+    }
+
+    @Test fun revokingTheContactDuringDisclosureOrTheLastPermissionReadBlocksUse() {
+        val access=Epoch90()
+        val approved=access.now()
+        assertTrue(IntegrationHub50.contactCurrent103(approved){true})
+        assertFalse(IntegrationHub50.contactCurrent103(approved,null))
+        assertFalse(IntegrationHub50.contactCurrent103(approved){false})
+        assertFalse(IntegrationHub50.contactCurrent103(approved){throw SecurityException()})
+        assertFalse(IntegrationHub50.contactCurrent103(approved){access.advance();true})
+        assertFalse(IntegrationHub50.contactCurrent103(approved){true})
+    }
+
     @Test fun threadUsesOnlyIndexAndDraftRequiresOwnText() {
         assertEquals("mail|thread|0|", mailRequest50("thread", "", "stara fraza"))
         assertEquals("mail|thread|5|", mailRequest50("thread", "5", ""))

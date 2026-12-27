@@ -13,9 +13,9 @@ internal class MilaCallbacks(
 ) {
     private var active: Capture? = null
 
-    fun begin(): Capture {
+    fun begin(local: Handoff91.Ticket? = null): Capture {
         cancel()
-        return Capture(stopper).also { active = it }
+        return Capture(stopper, local).also { active = it }
     }
 
     fun cancel(request: Capture? = active) {
@@ -42,7 +42,8 @@ internal class MilaCallbacks(
 
 // Main-thread entry points. The existing Live microphone owns the model,
 // worker, callback generation and independent hardware STOP for both modes.
-internal class MilaListen(context: Context, private val overlap: Voice63.Evidence? = null) : MilaEar {
+internal class MilaListen(context: Context, private val overlap: Voice63.Evidence? = null,
+    private val longTurn: Boolean = false) : MilaEar {
     private val mic = (context.applicationContext as AccessApp).liveMic
     @Volatile private var output: String? = null
     private var active: Capture? = null
@@ -65,17 +66,16 @@ internal class MilaListen(context: Context, private val overlap: Voice63.Evidenc
 
     private fun listen(open: () -> MilaInput, onReady: () -> Unit, onPartial: (String) -> Unit,
         onSpeech: () -> Unit, onFinal: (String) -> Unit, onError: () -> Unit) {
+        if (Handoff91.blocked) return onError()
         val request = mic.calls.begin()
         active = request
         fun post(action: () -> Unit) = mic.calls.dispatch(request, action = action)
         mic.decode(request, onError) { recognizer ->
-            val dialog = MilaDialog({ text -> post { onPartial(text) } }, { post(onSpeech) }, overlap)
+            val dialog = MilaDialog({ text -> post { onPartial(text) } }, { post(onSpeech) }, overlap, longTurn)
             var poll = false
             var final: String? = null
-            val input = open()
-            readMila(request, input, { post(onReady) }) { samples ->
+            readMila(request, open, { post(onReady) }) { samples, isolated ->
                 val playing = output
-                val isolated = input.isolated
                 val rms = milaRms(samples)
                 mic.onLevel?.let { callback -> post { callback((rms / 4800).coerceAtMost(1.0).toFloat()) } }
                 val endpoint = recognizer.acceptWaveForm(samples, samples.size)
@@ -101,40 +101,36 @@ internal interface MilaInput : DuplexInput {
     fun halt()
 }
 
-internal fun readMila(capture: Capture, input: MilaInput, ready: () -> Unit,
-    onFrame: (ShortArray) -> Boolean) {
-    input.use {
-        try {
-            if (!capture.start(input::start, input::halt)) return
-            val samples = ShortArray(INPUT_RATE / 25)
-            var used = 0
-            var first = true
-            var lastRead = System.nanoTime()
-            while (!capture.cancelled) {
-                val n = input.read(samples, used)
-                if (capture.cancelled) return
-                check(n in 0..samples.size - used)
-                if (n == 0) {
-                    // This is a stalled driver. Captured silence returns samples.
-                    check(System.nanoTime() - lastRead < 2_000_000_000L)
-                    Thread.sleep(6)
-                    continue
-                }
-                lastRead = System.nanoTime()
-                used += n
-                if (used == samples.size) {
-                    // A short read can precede a failure or a silenced recorder.
-                    // The input checks for system silencing on a complete frame.
-                    if (first) {
-                        first = false
-                        ready()
-                    }
-                    if (capture.cancelled || onFrame(samples)) return
-                    used = 0
-                }
+internal fun readMila(capture: Capture, open: () -> MilaInput, ready: () -> Unit,
+    onFrame: (ShortArray, Boolean) -> Boolean) {
+    capture.useRecorder(open, MilaInput::close) { input ->
+        if (!capture.start(input::start, input::halt)) return
+        val samples = ShortArray(INPUT_RATE / 25)
+        var used = 0
+        var first = true
+        var lastRead = System.nanoTime()
+        while (!capture.cancelled) {
+            val n = input.read(samples, used)
+            if (capture.cancelled) return
+            check(n in 0..samples.size - used)
+            if (n == 0) {
+                // This is a stalled driver. Captured silence returns samples.
+                check(System.nanoTime() - lastRead < 2_000_000_000L)
+                Thread.sleep(6)
+                continue
             }
-        } finally {
-            capture.stopRecording()
+            lastRead = System.nanoTime()
+            used += n
+            if (used == samples.size) {
+                // A short read can precede a failure or a silenced recorder.
+                // The input checks for system silencing on a complete frame.
+                if (first) {
+                    first = false
+                    ready()
+                }
+                if (capture.cancelled || onFrame(samples, input.isolated)) return
+                used = 0
+            }
         }
     }
 }

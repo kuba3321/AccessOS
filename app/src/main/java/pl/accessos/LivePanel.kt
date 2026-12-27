@@ -149,7 +149,7 @@ internal class LivePanel(
             }
         }
     }
-    private val face = front?.let { MilaFrontFace(it, !it.localOnly && MilaVault.configured(it), stop, talk) }
+    private val face = front?.let { MilaFrontFace(it, !it.localOnly && !VoicePrivacy96.local(it) && MilaVault.configured(it), stop, talk) }
     private val closeButton = context.iconAction(Glyph.CLOSE, "Zakończ rozmowę i zamknij panel") {
         lifetime.close(onDismiss)
     }.apply { id = View.generateViewId() }

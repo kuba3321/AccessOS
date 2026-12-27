@@ -88,6 +88,7 @@ internal class LiveBridge(context: Context, private val pairing: Pairing) : Live
 
     override fun connect(event: (LiveEvent) -> Unit) {
         cancel()
+        if (Handoff91.blocked) return event(LiveEvent.End("error"))
         val handle = Connection(style.code, event)
         active = handle
         thread(name = "AccessOS-live") { handle.run() }
@@ -108,6 +109,8 @@ internal class LiveBridge(context: Context, private val pairing: Pairing) : Live
         @Volatile private var generation = 0L
         @Volatile private var captured = false
         private val order = LiveFrameOrder(source)
+        private val session91 = Handoff91.audio.permit()
+        private val transport = checkNotNull(Handoff91.audio.reserve(session91) { close() })
         private val waiting = WaitVoice(schedule = { ms, task ->
             val action = Runnable { task() }
             main.postDelayed(action, ms)
@@ -135,9 +138,9 @@ internal class LiveBridge(context: Context, private val pairing: Pairing) : Live
             writer?.interrupt()
             runCatching { socket.shutdownOutput() }
             runCatching { socket.shutdownInput() }
-            runCatching { socket.close() }
+            transport.released(runCatching { socket.close() }.isSuccess)
             if (reason != null) main.post {
-                if (active === this) {
+                if (active === this && Handoff91.audio.valid(session91)) {
                     active = null
                     event(LiveEvent.End(reason))
                 }
@@ -146,7 +149,7 @@ internal class LiveBridge(context: Context, private val pairing: Pairing) : Live
 
         private fun emit(value: LiveEvent, turn: Long? = null) {
             main.post {
-                if (active === this && !stopped.get() && (turn == null || turn == generation)) event(value)
+                if (active === this && Handoff91.audio.valid(session91) && !stopped.get() && (turn == null || turn == generation)) event(value)
             }
         }
 
@@ -156,13 +159,13 @@ internal class LiveBridge(context: Context, private val pairing: Pairing) : Live
 
         fun run() {
             try {
-                check(!stopped.get())
+                check(!stopped.get() && Handoff91.audio.valid(session91))
                 socket.connect(LocalSocketAddress("pl.accessos.bridge", LocalSocketAddress.Namespace.ABSTRACT))
                 socket.soTimeout = 65_000
                 val output = socket.outputStream
                 val input = socket.inputStream.buffered()
                 fun write(value: JSONObject) {
-                    check(!stopped.get())
+                    check(!stopped.get() && Handoff91.audio.valid(session91))
                     output.write((value.toString() + "\n").toByteArray())
                     output.flush()
                 }

@@ -10,13 +10,37 @@ import java.util.concurrent.TimeUnit
 
 /** Explicit opt-in suite on a disposable account-free emulator. No hardware microphone. */
 internal object MilaMobileChecks {
-    fun run(test: Instrumentation, report: Bundle) {
-        check(Build.HARDWARE in setOf("ranchu","goldfish"))
+    fun returnFromControl(test: Instrumentation, report: Bundle) {
         val ctx = test.targetContext
-        val home = test.startActivitySync(android.content.Intent(ctx,MainActivity::class.java)
-            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK))
+        check(Build.HARDWARE in setOf("ranchu","goldfish") && ctx.packageName=="pl.accessos.qa" &&
+            !MilaVault.configured(ctx) && ctx.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) !=
+                android.content.pm.PackageManager.PERMISSION_GRANTED)
+        val intent = returnFromControl60(ctx)
+        check(intent.component?.className == MainActivity::class.java.name && intent.action != android.content.Intent.ACTION_MAIN &&
+            intent.data == null && intent.extras == null)
+        val activity = test.startActivitySync(intent)
+        try {
+            checkHome(test, activity, finish = false)
+            test.runOnMainSync {
+                val matches = arrayListOf<android.view.View>()
+                val root = activity.window.decorView
+                root.findViewsWithText(matches,"Ustawienia AccessOS",android.view.View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION)
+                check(matches.single { it.isShown }.performClick())
+                matches.clear()
+                root.findViewsWithText(matches,"Mów",android.view.View.FIND_VIEWS_WITH_TEXT)
+                check(matches.none { it is VoiceAction && it.isShown })
+                activity.startActivity(returnFromControl60(ctx))
+            }
+            test.waitForIdleSync()
+            checkHome(test, activity, finish = false, timeout = 3_000)
+            check(LiveSetup.closeLive == null)
+        } finally { test.runOnMainSync { activity.finish() } }
+        report.putString("returnHome","PASS")
+    }
+
+    private fun checkHome(test: Instrumentation, home: android.app.Activity, finish: Boolean = true, timeout: Long = 15_000) {
         var entrance = false
-        val deadline = android.os.SystemClock.elapsedRealtime() + 15_000
+        val deadline = android.os.SystemClock.elapsedRealtime() + timeout
         while (!entrance && android.os.SystemClock.elapsedRealtime() < deadline) {
             test.runOnMainSync {
                 val matches = arrayListOf<android.view.View>()
@@ -26,8 +50,16 @@ internal object MilaMobileChecks {
             }
             if (!entrance) Thread.sleep(100)
         }
-        test.runOnMainSync { home.finish() }
+        if (finish) test.runOnMainSync { home.finish() }
         check(entrance) { "No primary Live entrance" }
+    }
+
+    fun run(test: Instrumentation, report: Bundle) {
+        check(Build.HARDWARE in setOf("ranchu","goldfish"))
+        val ctx = test.targetContext
+        val home = test.startActivitySync(android.content.Intent(ctx,MainActivity::class.java)
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK))
+        checkHome(test, home)
         report.putString("home","PASS")
         PanelChecks.run(test)
         report.putString("live_panel","PASS")

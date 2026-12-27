@@ -6,6 +6,8 @@ import java.util.Base64
  * details, executable fields or credentials are accepted in this disclosure. */
 internal class Recipient70 private constructor(val wire:String,val name:String,val region:String) {
     val display get() = "$name, region usługi $region"
+    val openai101 get() = wire=="c3b468c883a1c9e464b1d9294edb958e415442372509f2bca9a4ed300b47f7f4.T3BlbkFJ.Z2xvYmFsbnk"
+    val readerReceiver get() = legacy || openai101
     val legacy get() = wire=="qwen-sg"
     fun store(base:String) = if (legacy) base else base+"_"+wire.substringBefore('.')
     fun route(path:String):String {

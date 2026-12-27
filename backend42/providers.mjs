@@ -1,3 +1,4 @@
+import {openaiConfig, responses101} from './openai101.mjs'
 import { chatCodec, providerAdapter } from './adapter70.mjs'
 
 // Only the deployment selects models, credentials, codecs, destinations and prices.
@@ -17,6 +18,11 @@ export function providers(env, registry = {}) {
   function read(prefix) {
     const get = name => env[prefix + '_' + name]
     const kind = get('PROVIDER') ?? 'qwen'
+    if(kind==='openai'){
+      const key=get('API_KEY')
+      valid(typeof key==='string' && /^[!-~]{1,512}$/.test(key))
+      return providerAdapter(openaiConfig(prefix,get),responses101,key)
+    }
     const builtin = kind === 'qwen' || kind === 'compatible'
     valid(/^[a-z][a-z0-9_-]{0,40}$/.test(kind) && (builtin || Object.hasOwn(registry, kind)))
     const codec = builtin ? chatCodec(kind) : Object.freeze({ ...registry[kind] })

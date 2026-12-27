@@ -55,6 +55,36 @@ class Voice62Test {
         assertFalse(ear.active)
     }
 
+    @Test fun confirmedStopAfterAnEchoEndsBothProgressAndReading() {
+        for (reading in listOf(false, true)) {
+            val input = LocalInput()
+            val events = mutableListOf<String>()
+            val monitor = Barge62(input, { events += "cut" },
+                { events += if (it) "stop" else "pause" }, { events += "done" }, finalRead = reading)
+            monitor.watch(if (reading) "Szlak biegnie wzdłuż jeziora." else "Sprawdzam dostępne wyniki.")
+            val echo = if (reading) "wzdłuż jeziora" else "sprawdzam dostępne"
+            input.speech(echo, isolated = false)
+            input.segment(echo)
+            assertTrue(events.isEmpty())
+            input.speech("mila stop", isolated = false)
+            monitor.finish(true)
+            assertEquals(listOf("cut"), events)
+            input.end("Mila, stop!")
+            monitor.timeout()
+            assertEquals(listOf("cut", "stop"), events)
+            assertFalse(input.active)
+        }
+    }
+
+    @Test fun hearingThePromptStopVerbCannotInterruptEvenWithAnAddedName() {
+        cue.watch("W każdej chwili możesz dotknąć Stop.")
+        ear.speech("mila stop")
+        ear.end("mila stop")
+        assertTrue(output.isEmpty())
+        cue.finish(true)
+        assertEquals(listOf("done true"), output)
+    }
+
     @Test fun missingFinalAfterInterruptionCannotReopenAPrompt() {
         cue.watch("Czytam.")
         ear.speech("stop", isolated = false)
@@ -104,6 +134,12 @@ class Voice62Test {
         }
         fun speech(text: String, isolated: Boolean = true) {
             repeat(6) { dialog?.frame(1350.0, clip, isolated, text, false) { "" } }
+        }
+        fun segment(text: String) {
+            dialog?.frame(0.0, clip, false, text, true) { "" }?.let(final)
+        }
+        fun end(text: String) {
+            repeat(18) { dialog?.frame(0.0, clip, false, null, false) { text }?.let(final) }
         }
         override fun stop() { active = false }
     }

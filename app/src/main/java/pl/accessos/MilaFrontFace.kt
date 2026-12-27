@@ -1,7 +1,6 @@
 package pl.accessos
 
 import android.view.Gravity
-import android.view.View
 import android.widget.LinearLayout
 
 /** Full screen. Unclaimed touches still reach LivePanel's immediate STOP. */
@@ -101,6 +100,10 @@ internal class MilaFrontFace(
         detail.visibility = if (short) GONE else VISIBLE
         detail.text = when {
             stage == MilaStage.ERROR -> "Wróć do ekranu głównego i sprawdź połączenie."
+            waiting && (context as? MilaFrontActivity)?.memoryAccess81!=null -> {
+                val disclosure=if(cloudMic)"ElevenLabs Scribe otrzyma dźwięk. " else ""
+                "${disclosure}Pytanie otrzyma ${recipient?.name}. Wpisy pozostaną na telefonie."
+            }
             waiting && cloudMic -> "Mów oznacza zgodę na dźwięk dla ElevenLabs Scribe. Tekst otrzyma ${recipient?.name}."
             waiting && recipient!=null -> "Mów oznacza zgodę na przekazanie tekstu. Odbiorca to ${recipient?.name}."
             waiting -> context.getString(R.string.mila_confirm)

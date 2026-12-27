@@ -4,6 +4,31 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class Vision60Test {
+    @Test fun callbackDuringRevocationIsTerminalEvenIfTheSameWindowReturns() {
+        var current = true
+        val received = mutableListOf<Photo60?>()
+        val shot = Shot60({ current }) { received.add(it) }
+        assertTrue(shot.allowed())
+        current = false
+        assertFalse(shot.onResponse())
+        current = true
+        assertFalse(shot.claimTimeoutRetry())
+        shot.finish(photo)
+        assertEquals(listOf<Photo60?>(null), received)
+        assertArrayEquals(ByteArray(2), photo.jpeg)
+    }
+
+    @Test fun timeoutDuringEncodingNeverRequestsAnotherScreenshot() {
+        val received = mutableListOf<Photo60?>()
+        val shot = Shot60({ true }) { received.add(it) }
+        assertTrue(shot.onResponse())
+        assertFalse(shot.claimTimeoutRetry())
+        shot.finish(null)
+        shot.finish(photo)
+        assertEquals(listOf<Photo60?>(null), received)
+        assertArrayEquals(ByteArray(2), photo.jpeg)
+    }
+
     @Test fun atMostOneLocalRetryOfAnUnansweredCapture(){
         var available=true
         var sent=0

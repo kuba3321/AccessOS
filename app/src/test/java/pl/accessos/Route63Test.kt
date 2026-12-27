@@ -36,6 +36,19 @@ class Route63Test {
         run.accepted(view, move)
     }
 
+    @Test fun anUnavailableBranchNeverPromptsTheModelToReturnOrRetry() {
+        assertTrue(scope.observe("a",page,run))
+        val narrowed=page.copy(items=listOf(a,b.copy(ops=emptyList())))
+        run.availableOps(page,setOf("wait"),narrowed)
+        dispatch(page,click)
+        assertFalse(offer(leaf).any { it.contains("Inna droga") })
+        dispatch(leaf,back)
+        val again=page.copy(revision=60)
+        assertTrue(scope.observe("a",again,run))
+        run.availableOps(again,emptySet(),narrowed.copy(revision=60))
+        assertFalse(run.history().any { "click n02" in it })
+    }
+
     @Test fun nestedDeadEndPointsBackToTheNearestRemainingChoiceAndRebindsOnlyLiveIds() {
         offer(page)
         dispatch(page, click)

@@ -190,7 +190,9 @@ class Conversation(
             "dwanaście trzynaście czternaście piętnaście szesnaście siedemnaście osiemnaście dziewiętnaście").split(' ')
         private val tens = listOf("", "", "dwadzieścia", "trzydzieści", "czterdzieści", "pięćdziesiąt")
 
-        fun spokenTime(time: LocalTime): String {
+        fun spokenTime(time: LocalTime): String = "Jest "+clockValue(time)+"."
+
+        internal fun clockValue(time: LocalTime): String {
             val m = time.minute
             val h = if (time.hour == 0 && m != 0) "zero" else hours[time.hour]
             val minutes = when {
@@ -200,7 +202,7 @@ class Conversation(
                 m % 10 == 0 -> " ${tens[m / 10]}"
                 else -> " ${tens[m / 10]} ${small[m % 10]}"
             }
-            return "Jest $h$minutes."
+            return h+minutes
         }
     }
 }

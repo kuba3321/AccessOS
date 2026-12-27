@@ -14,7 +14,6 @@ import android.graphics.drawable.RippleDrawable
 import android.os.SystemClock
 import android.view.Gravity
 import android.view.MotionEvent
-import android.view.View
 import android.widget.Button
 import android.widget.TextView
 import kotlin.math.min

@@ -26,38 +26,15 @@ enum class Command : Decision {
 // An answer is only for speaking. It can never enter the command parser.
 data class Explanation(val text: String) : Decision
 
-// Standalone offline pilot. Do not call this before the API or as a silent fallback.
-object OfflineDemo : Interpreter {
-    override fun cancel() = Unit
-    override fun interpret(text: String, result: (Decision) -> Unit) = result(parse(text))
+// Playback transport only. A complete, fresh utterance can repeat the interrupted
+// fragment. It cannot grant an operation or enter a conversation interpreter.
+internal val resumePhrases = setOf(
+    "czytaj dalej", "dalej", "kontynuuj", "wznów", "wznów czytanie",
+    "czytaj dalej od miejsca gdzie przerwałem"
+)
 
-    fun parse(input: String): Command {
-        val phrase = input.lowercase(Locale.forLanguageTag("pl"))
-            .replace(Regex("[^a-ząćęłńóśźż]+"), " ").trim()
-            .removePrefix("proszę ").removeSuffix(" proszę")
-        return when (phrase) {
-            "która jest godzina", "która godzina", "która jest", "godzina", "podaj godzinę",
-            "podaj mi godzinę", "którą mamy godzinę", "jaka jest godzina", "powiedz która jest godzina",
-            "powiedz mi która jest godzina", "która teraz jest godzina", "która jest teraz godzina" -> Command.CLOCK
-            "powtórz", "powtórzę", "powtórz to", "jeszcze raz", "powiedz jeszcze raz", "powtórz ostatnią odpowiedź" -> Command.REPEAT
-            "czytaj", "czytaj tekst", "przeczytaj tekst", "czytaj przykład", "przeczytaj przykład",
-            "przeczytaj przykładowy tekst", "czytaj długi tekst", "przeczytaj długi tekst",
-            "czytaj wiadomość", "przeczytaj wiadomość", "przeczytaj mi wiadomość", "czytaj maila",
-            "przeczytaj maila", "przeczytaj mi maila", "przeczytaj długiego maila", "przeczytaj mail",
-            "przeczytaj przykładowego maila", "przeczytaj e mail", "przeczytaj e maila" -> Command.OPEN
-            "czytaj od początku", "od początku", "zacznij od początku", "przeczytaj od początku" -> Command.RESTART
-            "czytaj dalej", "dalej", "kontynuuj", "wznów", "wznów czytanie", "czytaj dalej od miejsca gdzie przerwałem" -> Command.RESUME
-            "wróć o jedno zdanie", "wróć o zdanie", "cofnij o zdanie", "cofnij o jedno zdanie",
-            "cofnij się o jedno zdanie", "poprzednie zdanie", "wróć do poprzedniego zdania" -> Command.PREVIOUS
-            // Vosk sometimes transcribes the same imperative with an extra final vowel.
-            "powtórz ostatnie zdanie", "powtórzę ostatnie zdanie", "powtórz to zdanie",
-            "powtórz zdanie", "jeszcze raz ostatnie zdanie" -> Command.REPLAY
-            "zwolnij", "wolniej", "czytaj wolniej", "trochę wolniej", "zwolnij tempo" -> Command.SLOW
-            "przyspiesz", "szybciej", "czytaj szybciej", "przyśpiesz", "przyspiesza" -> Command.FAST
-            "normalne tempo", "zwykłe tempo", "czytaj normalnie", "wróć do normalnego tempa" -> Command.NORMAL
-            "zakończ", "zakończę", "zakończ czytanie", "zamknij wiadomość", "zamknij maila", "zakończ lekturę" -> Command.CLOSE
-            "pomoc", "co mogę powiedzieć", "jak to działa" -> Command.HELP
-            else -> Command.UNKNOWN
-        }
-    }
+internal fun resumeFragment(text: String): Boolean {
+    if (text.length !in 1..80 || text.any { it.isISOControl() }) return false
+    return text.trim().lowercase(Locale.forLanguageTag("pl")).trimEnd('.', '!')
+        .removePrefix("proszę ").removeSuffix(" proszę") in resumePhrases
 }

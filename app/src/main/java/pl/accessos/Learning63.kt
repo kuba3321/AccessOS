@@ -11,11 +11,8 @@ internal fun interface Learning63 {
     fun rank(options: Options63): List<Way63>
 
     companion object {
-        // Stateless preference for motions that have led to fewer unchanged trees.
-        val local = Learning63 { options ->
-            options.choices.sortedBy { way ->
-                options.graph.count { it.from == it.to && it.via.motion == way.motion }
-            }
-        }
+        // The default keeps the offer order. Only explicitly supplied
+        // historical adapters may rank the copy.
+        val local = Learning63 { it.choices }
     }
 }

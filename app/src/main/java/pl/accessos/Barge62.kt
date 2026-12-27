@@ -10,7 +10,8 @@ internal class Barge62(
     private val cut: () -> Unit,
     private val interrupted: (stop: Boolean) -> Unit,
     private val done: (Boolean) -> Unit,
-    private val overlap: Voice63? = null
+    private val overlap: Voice63? = null,
+    private val finalRead: Boolean = false
 ) {
     private var listening = false
     private var retired = false
@@ -18,16 +19,20 @@ internal class Barge62(
     var checking = false
         private set
 
-    fun watch(text: String) {
+    fun watch(text: String, ready: () -> Unit = {}) {
         if (retired || listening) return
         listening = true
         local.speaking(text)
         // MilaDialog requires independent words and AEC before releasing speech.
         // A provisional hypothesis can cut sound, never decide an action.
-        local.start({}, {}, ::silence, { words ->
+        local.start({ if (!retired && !checking) ready() }, {}, ::silence, { words ->
             silence()
             settle(words)
-        }, { if (checking) timeout() else close() })
+        }, {
+            if (checking) timeout()
+            else if (finalRead && !retired) finish(false)
+            else close()
+        })
     }
 
     private fun silence() {
@@ -42,7 +47,10 @@ internal class Barge62(
         if (retired || !checking) return
         finished = true
         close()
-        if (words != null && emergencyVoice61(words)) interrupted(true)
+        // MilaDialog has already checked the complete utterance against the clip.
+        // A local STOP during progress must not rearm the recorder via pause.
+        val stop = if (words.isNullOrBlank()) finalRead else milaStop(words) || emergencyVoice61(words)
+        if (stop) interrupted(true)
         else if (words == null || overlap?.offer(words) != true) interrupted(false)
     }
 

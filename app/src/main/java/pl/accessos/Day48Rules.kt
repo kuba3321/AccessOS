@@ -9,10 +9,11 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 internal class Day48Notice(
-    val app: String, val label: String, val high: Boolean, val missed: Boolean, val text: String? = null
+    val app: String, val label: String, val high: Boolean, val missed: Boolean, val text: String? = null,
+    val postedAt: Long = 0L
 )
 
-// Never extract digits or a prefix from a rejected notification.
+// Validate the full text before reading it. Never extract a safe-looking prefix.
 private val sensitive = Regex(
     "bank|finans|płat|blik|przelew|saldo|karta|paypal|revolut|wallet|payme|auth|otp|kod|code|pin\\b|" +
         "token|logow|zalog|login|hasł|password|passkey|dostęp|weryfik|verif|reset|sekret|tajne|secret|" +
@@ -21,26 +22,34 @@ private val sensitive = Regex(
 )
 private val plain = Regex("""[a-zA-ZĄąĆćĘęŁłŃńÓóŚśŹźŻż ,.!?–-]+""")
 private val capitals = Regex("""\b[A-Z]{4,}\b""")
+private val time = Regex("""(?<!\p{L})o (?:godzinie )?(?:[01]?[0-9]|2[0-3]):[0-5][0-9](?![\p{L}\p{N}:])""", RegexOption.IGNORE_CASE)
+private val measurement = Regex(
+    """(?<![\p{L}\p{N}.,:+-])-?[0-9]{1,2} (?:°C|minut(?:a|y)?|godzin(?:a|y)?|kilometr(?:y|ów)?)(?![\p{L}\p{N}])""",
+    RegexOption.IGNORE_CASE
+)
 
-internal fun day48Public(public: Boolean, text: String?, heading: String? = null): String? {
-    if (heading != null && day48Public(public, heading) == null) return null
-    if (!public || text == null || text.length !in 1..96 || !plain.matches(text)) return null
+internal fun day48Public(public: Boolean, text: String?, heading: String? = null, allowNumbers: Boolean = false): String? {
+    if (heading != null && day48Public(public, heading, allowNumbers = allowNumbers) == null) return null
+    if (!public || text == null || text.length !in 1..96) return null
     if (sensitive.containsMatchIn(text) || capitals.containsMatchIn(text)) return null
+    val checked = if (allowNumbers) measurement.replace(time.replace(text, " godzina "), " jednostka ") else text
+    if (!plain.matches(checked)) return null
     return text.trim().takeIf { it.any(Char::isLetter) }
 }
 
-internal fun day48Summary(entries: List<Day48Notice>, mode: String): String {
+internal fun day48Summary(entries: List<Day48Notice>, mode: String, range: NoticeRange101? = null): String {
     val safe = entries.filter {
-        !sensitive.containsMatchIn(it.app) && it.label.length in 1..40 &&
+        range?.includes(it.postedAt) != false && !sensitive.containsMatchIn(it.app) && it.label.length in 1..40 &&
             plain.matches(it.label) && !sensitive.containsMatchIn(it.label)
     }
+    val scope = range?.let { " ${it.explain()}" }.orEmpty()
     if (mode == "read") {
         val lines = safe.mapNotNull { item ->
-            day48Public(true, item.text)?.let { "${item.label}. $it" }
+            day48Public(true, item.text, allowNumbers = true)?.let { "${item.label}. $it" }
         }
-        if (lines.isEmpty()) return "Nie ma krótkich publicznych powiadomień do odczytania."
+        if (lines.isEmpty()) return "Nie ma krótkich publicznych powiadomień do odczytania.$scope"
         return "Publiczne powiadomienia. " + lines.take(3).joinToString(". ") +
-            if (lines.size > 3) ". Są też kolejne." else "."
+            (if (lines.size > 3) ". Są też kolejne." else ".") + scope
     }
     val selected = when (mode) {
         "calls" -> safe.filter { it.missed }
@@ -53,7 +62,7 @@ internal fun day48Summary(entries: List<Day48Notice>, mode: String): String {
         "important" -> "ważnych powiadomień"
         else -> "aktywnych powiadomień"
     }
-    if (selected.isEmpty()) return "Nie widzę $kind do odczytania."
+    if (selected.isEmpty()) return "Nie widzę $kind do odczytania.$scope"
     val groups = selected.groupBy { it.app }.values
     val details = groups.take(5).joinToString(". ") {
         val label=if(it.first().app=="com.android.systemui") "System Android" else it.first().label
@@ -75,7 +84,7 @@ internal fun day48Summary(entries: List<Day48Notice>, mode: String): String {
         else -> ""
     }
     val topic = if(mode=="calls") " o nieodebranych połączeniach" else ""
-    return "$intro$topic. $details." + (if (groups.size > 5) " Są też inne aplikacje." else "") + suffix
+    return "$intro$topic. $details." + (if (groups.size > 5) " Są też inne aplikacje." else "") + suffix + scope
 }
 
 internal class Day48Window(date: LocalDate, private val zone: ZoneId) {

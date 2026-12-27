@@ -13,22 +13,27 @@ import android.os.SystemClock
 
 private const val PCM = AudioFormat.ENCODING_PCM_16BIT
 
-internal class DuplexRecorder : MilaInput {
-    private val recorder = create()
+// AudioRecord takes bytes. Only the OCR-gated worker can pause reads for
+// five seconds at speech onset. Keep one second of margin in its native ring.
+internal fun recorderBytes171(minimum: Int, waitForOcr171: Boolean) =
+    maxOf(minimum, if (waitForOcr171) INPUT_RATE * 2 * 6 else INPUT_RATE)
+
+internal class DuplexRecorder(waitForOcr171: Boolean) : MilaInput {
+    constructor() : this(false)
+    private val recorder = create(waitForOcr171)
     private var echo: AudioEffect? = null
     private var noise: AudioEffect? = null
     override val isolated: Boolean
         get() = runCatching { echo?.enabled == true }.getOrDefault(false)
 
     @SuppressLint("MissingPermission") // The activity requests RECORD_AUDIO before starting the session.
-    private fun create(): AudioRecord {
+    private fun create(waitForOcr171: Boolean): AudioRecord {
         val mono = AudioFormat.CHANNEL_IN_MONO
         val minimum = AudioRecord.getMinBufferSize(INPUT_RATE, mono, PCM)
         check(minimum > 0)
         val source = if (AcousticEchoCanceler.isAvailable()) MediaRecorder.AudioSource.VOICE_COMMUNICATION
             else MediaRecorder.AudioSource.VOICE_RECOGNITION
-        return AudioRecord(source, INPUT_RATE, mono, PCM,
-            maxOf(minimum, INPUT_RATE))
+        return AudioRecord(source, INPUT_RATE, mono, PCM, recorderBytes171(minimum, waitForOcr171))
     }
 
     override fun start() {

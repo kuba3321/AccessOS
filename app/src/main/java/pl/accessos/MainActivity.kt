@@ -45,8 +45,20 @@ open class MainActivity : Activity() {
     private var pendingPermission = false
     private var foreground = false
 
+    // Returning from MilaFrontActivity is not a request to show the private panel.
+    private var explicitReturn95 = false
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        explicitReturn95 = intent.action == Intent.ACTION_MAIN && Handoff91.blocked
+        // This exported action can only show the idle landing page. It never
+        // proves a gesture, returns from private login or enables the microphone.
+        if (intent.action == SHOW_HOME60 && !Handoff91.blocked && !session.screen.active) home.showStart()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (intent.action == SHOW_HOME60) first = false
+        explicitReturn95 = savedInstanceState == null && intent.action == Intent.ACTION_MAIN && Handoff91.blocked
         if (savedInstanceState != null) {
             requestingPermission = savedInstanceState.getBoolean("requestingPermission")
             pendingPermission = savedInstanceState.getBoolean("pendingPermission")
@@ -115,6 +127,12 @@ open class MainActivity : Activity() {
         app.voice.onRouteLost = ::interrupt
         LiveSetup.interruptHome = ::interrupt
         registerReceiver(routeReceiver, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY))
+        val requested = explicitReturn95
+        explicitReturn95 = false
+        if (Handoff91.blocked) {
+            if (requested) Handoff91.returnToPanel(this)
+            return
+        }
         if (pendingPermission) {
             pendingPermission = false
             announcePermission()
@@ -202,7 +220,7 @@ open class MainActivity : Activity() {
     private fun announcePermission() {
         home.refreshSetup()
         if (session.screen.active || LiveSetup.closeLive != null || !unlocked() || !requestAudio()) return
-        if (checkSelfPermission(RECORD_AUDIO) == PERMISSION_GRANTED) session.permissionGranted(home.localNext)
+        if (checkSelfPermission(RECORD_AUDIO) == PERMISSION_GRANTED) session.permissionGranted(home.localNext || VoicePrivacy96.local(this))
         else session.denied()
     }
 

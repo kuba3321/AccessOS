@@ -12,6 +12,13 @@ import android.view.WindowManager
 
 /** Private entry from a fresh tap. A restored activity cannot start listening. */
 class MilaFrontActivity : Activity() {
+    internal val noMemory80 get() = intent.getBooleanExtra("noMemory80",false)
+    internal var note83:Note83?=null
+        private set
+    internal var visit82:Visit82?=null
+        private set
+    internal var memoryAccess81:MemoryAccess81?=null
+        private set
     internal val localOnly get() = intent.getBooleanExtra("localOnly",false)
     private var live: LiveCoordinator? = null
     private val interrupt = object : BroadcastReceiver() {
@@ -26,6 +33,24 @@ class MilaFrontActivity : Activity() {
         if (savedInstanceState != null || !unlocked()) {
             finish()
             return
+        }
+        if(intent.hasExtra("note83")){
+            if(localOnly || noMemory80 || intent.hasExtra("request81") || intent.hasExtra("visit82"))return finish()
+            note83=Note83.take(this,intent.getStringExtra("note83").orEmpty())?:return finish()
+            intent.removeExtra("note83")
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+        if(intent.hasExtra("visit82")){
+            if(localOnly || noMemory80 || intent.hasExtra("request81"))return finish()
+            visit82=Visit82.take(this,intent.getStringExtra("visit82").orEmpty())?:return finish()
+            intent.removeExtra("visit82")
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+        if(intent.hasExtra("request81")) {
+            if(localOnly || noMemory80) return finish()
+            memoryAccess81=MemoryLaunch81.take(intent.getStringExtra("request81").orEmpty()) ?: return finish()
+            intent.removeExtra("request81")
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         volumeControlStream = AudioManager.STREAM_MUSIC

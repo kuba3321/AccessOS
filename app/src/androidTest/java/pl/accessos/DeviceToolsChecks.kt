@@ -56,8 +56,9 @@ class DeviceToolsChecks {
 
     @Test fun appRequestsOnlyThePilotPermissionsAndNormalStateReads() {
         val info = target.packageManager.getPackageInfo(target.packageName, PackageManager.GET_PERMISSIONS)
-        // DailyActivity (0.4.8) requests the calendar and reminder grants individually.
+        // This checks declarations only. Contacts and calendar still require separate runtime grants.
         val allowed = mutableSetOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.VIBRATE,
+            Manifest.permission.USE_BIOMETRIC, Manifest.permission.READ_CONTACTS,
             Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR, Manifest.permission.POST_NOTIFICATIONS,
             Manifest.permission.ACCESS_NETWORK_STATE, Manifest.permission.ACCESS_WIFI_STATE)
         if (Build.VERSION.SDK_INT <= 30) allowed.add(Manifest.permission.BLUETOOTH)

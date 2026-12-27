@@ -46,9 +46,10 @@ class Pixel63Test {
         repeat(h) { rows[it + y].fill(ink, x, x + w) }
     }
 
+    private val refused = mutableListOf<String>()
     private fun prepare(view: View60 = page): Pixel63.Prepared? = Pixel63.prepare(view,
         read = { y, row -> rows[y].copyInto(row) },
-        write = { y, row -> row.copyInto(rows[y]) })
+        write = { y, row -> row.copyInto(rows[y]) }, qaFailure = { refused.add(it.name) })
 
     @Test fun drawnCodeWithNoNodesIsCoveredBeforeEncodingWhileSeparateSliderSurvives() {
         for (x in listOf(50, 70, 90, 110, 130, 150)) fill(x, 75, 8, 12)
@@ -67,6 +68,27 @@ class Pixel63Test {
     @Test fun aPatternUnlockGridWithoutAnAndroidDescriptionBlocksTheFrame() {
         repeat(3) { r -> repeat(3) { c -> fill(26 + c * 83, 86 + r * 83, 20, 20) } }
         assertNull(prepare())
+        if (BuildConfig.BUILD_TYPE == "mobileQa") assertEquals(listOf("PIXEL_GRID"), refused)
+        else assertTrue(refused.isEmpty())
+    }
+
+    @Test fun unevenlySpacedColumnsStillVetoTheWholeWindowBeforeLocalOcr() {
+        // Uneven horizontal pitch rules out a horizontal triple. Repeated
+        // glyph-like elements in three vertical runs could still be keys.
+        for (x in listOf(18,60,178)) for (y in listOf(54,126,198)) fill(x,y,16,10)
+        assertNull(prepare())
+        val scan = Pixel63Scan.localLine(page.width,page.height)
+        try {
+            rows.forEachIndexed(scan::observe)
+            assertNull(scan.zones())
+        } finally { scan.erase() }
+        val local = mutableListOf<String>()
+        val frame = LocalFrame106.inspect(page,100,{ local.add(it.name) }) { y,row -> rows[y].copyInto(row) }
+        try { assertNull(frame) } finally { frame?.erase() }
+        if (BuildConfig.BUILD_TYPE == "mobileQa") {
+            assertEquals(listOf("PIXEL_GRID_VERTICAL"),refused)
+            assertEquals(refused,local)
+        } else assertTrue(refused.isEmpty() && local.isEmpty())
     }
 
     @Test fun twoGroupsOfThreeMarksAreCoveredAcrossTheGap() {
@@ -76,6 +98,42 @@ class Pixel63Test {
         assertFalse(Pixel63.clear(frame(1, prepared.zones), Box60(88, 59, 97, 64)))
     }
 
+    @Test fun rotatedCodeIsMaskedWithoutCoveringThePublicIconBesideIt() {
+        for (y in listOf(18, 40, 62, 103, 125, 147)) fill(58, y, 16, 12)
+        fill(88, 82, 24, 8)
+        fill(96, 74, 8, 24)
+        val prepared = requireNotNull(prepare())
+        val photo = frame(1, prepared.zones)
+        assertTrue((18..158).all { rows[it][65] == black })
+        assertFalse(Pixel63.clear(photo, Box60(60, 88, 71, 97)))
+        assertEquals(ink, rows[86][99])
+        assertTrue(Pixel63.clear(photo, Box60(88, 74, 112, 98)))
+    }
+
+    @Test fun verticalLowContrastTextureBlocksBothScansBeforeWritingAnyRow() {
+        repeat(4) { fill(30 + it * 18, 30, 8, 12) }
+        for (y in 110..147) rows[y].fill(-1 - (y % 16) * 0x010101, 80, 120)
+        val local = Pixel63Scan.localLine(page.width, page.height)
+        try {
+            rows.forEachIndexed(local::observe)
+            assertNull(local.zones())
+        } finally { local.erase() }
+        assertNull(Pixel63.prepare(page, read = { y, row -> rows[y].copyInto(row) },
+            write = { _, _ -> fail("A veto must precede redaction") }))
+    }
+
+    @Test fun flatBreakSeparatesShortGradientsBesideJoinedRotatedMarks() {
+        fill(58, 18, 3, 104)
+        repeat(6) { fill(58, 18 + it * 20, 16, 4) }
+        for (start in listOf(30, 60)) repeat(21) {
+            rows[start + it].fill(-1 - it * 0x010101, 88, 112)
+        }
+        val prepared = requireNotNull(prepare())
+        assertTrue((18..121).all { rows[it][60] == black })
+        assertEquals(-1 - 20 * 0x010101, rows[80][99])
+        assertTrue(Pixel63.clear(frame(1, prepared.zones), Box60(88, 30, 112, 81)))
+    }
+
     @Test fun evenASparseMatrixWithThreeNestedCornerMarkersBlocksTheFrame() {
         for ((x, y) in listOf(30 to 40, 142 to 40, 30 to 152)) {
             fill(x, y, 56, 56)
@@ -83,6 +141,7 @@ class Pixel63Test {
             fill(x + 16, y + 16, 24, 24)
         }
         assertNull(prepare())
+        if (BuildConfig.BUILD_TYPE == "mobileQa") assertEquals(listOf("PIXEL_CORNERS"), refused)
     }
 
     @Test fun denseMatrixAndParallelBarcodeAreRefusedBeforeEncoding() {
@@ -91,6 +150,8 @@ class Pixel63Test {
         rows.forEach { it.fill(-1) }
         repeat(26) { i -> fill(41 + 6*i, 150, 1 + i % 4, 56) }
         assertNull(prepare())
+        if (BuildConfig.BUILD_TYPE == "mobileQa")
+            assertEquals(listOf("PIXEL_DENSE", "PIXEL_BARS"), refused)
     }
 
     @Test fun pixelMaskAlsoRemovesOverlappingLabelsAndStillHonoursTreeMask() {

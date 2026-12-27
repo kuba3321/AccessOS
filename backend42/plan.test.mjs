@@ -52,7 +52,7 @@ test('switch from arithmetic to a live reading keeps the phone tool available wi
   const body = JSON.parse(calls[0].opts.body)
   assert.ok(body.tools.some(t => t.function.name === 'read_phone'))
   assert.doesNotMatch(body.messages[0].content, /Nie masz podglądu telefonu/)
-  assert.match(body.messages[0].content, /zleć read_phone/)
+  assert.ok(body.tools.find(t=>t.function.name==='read_phone').function.parameters.properties.steps.items.enum.includes('now.battery'))
 })
 
 test('one v2 request preserves references and corrections, joins calls and emits just one validated plan', async t => {

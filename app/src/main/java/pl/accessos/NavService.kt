@@ -19,15 +19,18 @@ internal class NavService : AccessibilityService(), NavSurface {
     companion object {
         @Volatile private var connected = WeakReference<NavService>(null)
         val current: NavService? get() = connected.get()
+        // A rebind changes this identity even if Android retains the service instance.
+        val connection106:Any? get() = connected.takeIf { it.get()!=null }
         private const val PREFIX = "$NAV_PACKAGE:id/"
     }
 
     private var revision = 0L
-    var revision60=0L
+    @Volatile var revision60=0L
         private set
     var run60:Control60?=null
+    var handoff91: Handoff91Navigation? = null
     fun scope60(pkg:String?){
-        require(pkg==null || run60!=null && Registry61.grants(this).values.any{it.pkg==pkg})
+        require(pkg==null || !Handoff91.blocked && run60!=null && Registry61.grants(this).values.any{it.pkg==pkg})
         val info=serviceInfo
         info.packageNames=arrayOf(pkg?:NAV_PACKAGE)
         serviceInfo=info
@@ -57,15 +60,18 @@ internal class NavService : AccessibilityService(), NavSurface {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (Handoff91.blocked) return
         if (run60!=null && event!=null && event.packageName?.toString()==serviceInfo?.packageNames?.singleOrNull() &&
             Guard60.boundary(event.eventType,event.contentChangeTypes)) {
             ++revision60
+            if (event.eventType==AccessibilityEvent.TYPE_VIEW_SCROLLED)
+                run60?.scroll106(event,revision60)
             run60?.settling?.event(event.eventType,event.contentChangeTypes,android.os.SystemClock.elapsedRealtime())
         }
         if ((lab || run50!=null) && event?.packageName?.toString() == NAV_PACKAGE) ++revision
     }
 
-    override fun onInterrupt() { ++revision; run60?.stop(); run50?.stop() }
+    override fun onInterrupt() { ++revision; handoff91?.cancel(); run60?.stop(); run50?.stop() }
 
     override fun onUnbind(intent: Intent?): Boolean {
         disconnect()
@@ -78,6 +84,7 @@ internal class NavService : AccessibilityService(), NavSurface {
     }
 
     private fun disconnect() {
+        handoff91?.cancel()
         run60?.stop()
         run50?.stop()
         ++revision
@@ -89,7 +96,7 @@ internal class NavService : AccessibilityService(), NavSurface {
     // packageNames filters events only. Inspect root metadata, never text or children,
     // until the package, signing identity, foreground and single-window checks pass.
     private fun foreground(): Window? {
-        if (Build.VERSION.SDK_INT < 33 || current !== this || isCacheEnabled ||
+        if (Handoff91.blocked || Build.VERSION.SDK_INT < 33 || current !== this || isCacheEnabled ||
             (!lab && run50?.enabled()!=true) ||
             getSystemService(KeyguardManager::class.java)?.isKeyguardLocked != false ||
             getSystemService(PowerManager::class.java)?.isInteractive != true ||

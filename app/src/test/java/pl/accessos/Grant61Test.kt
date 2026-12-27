@@ -3,6 +3,65 @@ import org.junit.Test
 import org.junit.Assert.*
 
 class Grant61Test {
+    @Test fun ownerRegistryKeepsValidGrantsBeyondTheRequestByteBudget() {
+        val active=(1..8).map { Grant61("tools.p$it","a",1,"Tool $it",Access61.READ) }
+        val next=Grant61("tools.ninth","b",1,"Atlas",Access61.NAV)
+        assertTrue(Registry61.ownerRoom158(active,next))
+        assertFalse(Registry61.room101(active,next))
+        assertFalse(Registry61.ownerRoom158(active+active.first(),next))
+        assertFalse(Registry61.ownerRoom158(active,next.copy(pkg=Apps60.packages.getValue("music"))))
+        val extended=(1..25).map { Grant61("tools.u$it","a",1,"山".repeat(36),Access61.READ) }
+        // 125 bytes per tool, including app_, alias prefix and separators.
+        assertTrue(Registry61.ownerRoom158(extended.take(23),extended[23]))
+        assertTrue(Registry61.ownerRoom158(extended.take(24),extended.last()))
+        assertTrue(Registry61.ownerRoom158(extended.take(24),extended[1].copy(mode=Access61.NAV)))
+        assertTrue(Registry61.ownerRoom158(extended.take(24),next))
+        val exact=next.copy(label="山".repeat(18)+"x")
+        assertTrue(Registry61.ownerRoom158(extended.take(24),exact))
+        val over=exact.copy(label=exact.label+"y")
+        assertTrue(Registry61.ownerRoom158(extended.take(24),over))
+        assertTrue(OwnerProtocol106.apps((extended.take(24)+exact).map { "app_"+it.alias }))
+        assertFalse(OwnerProtocol106.apps((extended.take(24)+over).map { "app_"+it.alias }))
+    }
+
+    @Test fun furtherOwnerGroupsKeepTheWholeRegistryButDoNotEnlargeSingleOffers() {
+        val entries=(1..136).map { Grant61("tools.p$it","a",1,"A$it",Access61.READ) }
+        val active=entries.take(128)
+        assertTrue(OwnerProtocol106.apps(active.map { "app_"+it.alias }))
+        assertFalse(OwnerProtocol106.apps(entries.take(129).map { "app_"+it.alias }))
+        for (index in 128 until entries.size)
+            assertTrue(Registry61.ownerRoom158(entries.take(index),entries[index]))
+        val last=entries.last()
+        assertTrue(Registry61.ownerRoom158(entries,last.copy(mode=Access61.NAV)))
+        assertFalse(Registry61.ownerRoom158(entries,last.copy(label="")))
+        assertFalse(Registry61.ownerRoom158(entries+active.first(),last))
+        assertFalse(Registry61.room101(active,last))
+    }
+
+    @Test fun ninthActiveOwnerPermissionIsBoundToTheSameVisitAndRevocation() {
+        val entries=(1..9).map { Grant61("tools.p$it","a",1,"Tool $it",Access61.READ) }
+        val live=entries.associate { it.alias to Owner106.Permit(it,Core80.fresh(),emptySet()) }
+        val user=Any()
+        val service=Any()
+        val visit=Owner106.Visit(user,live,service)
+        val task=visit.create("Odczytaj publiczne dane.")
+        val last=entries.last()
+        assertEquals(live.keys,task.applications95.keys)
+        assertTrue(visit.valid(user,task,live,service,mapOf(last.alias to last)))
+        assertFalse(visit.valid(user,task,live-last.alias,service))
+        val renewed=live+(last.alias to Owner106.Permit(last,Core80.fresh(),emptySet()))
+        assertFalse(visit.valid(user,task,renewed,service))
+    }
+
+    @Test fun activeWindowNeverSilentlyDisplacesOrGrantsAnotherApp() {
+        val active=(1..8).map { Grant61("tools.p$it","a",1,"Tool $it",Access61.READ) }
+        val added=Grant61("tools.ninth","b",1,"Załączniki",Access61.NAV)
+        assertFalse(Registry61.room101(active,added))
+        assertTrue(Registry61.room101(active,active.first().copy(mode=Access61.NAV)))
+        assertTrue(Registry61.room101(active.drop(1),added))
+        assertFalse(Registry61.room101(active,added.copy(label=active[2].label)))
+    }
+
     @Test fun labelIsNotIdentity() {
         val x=Grant61("org.tools.reader","s1",1,"Słownik PL",Access61.VISUAL)
         assertTrue(x.alias.matches(Regex("x[0-9a-f]{8}_Słownik_PL")))
@@ -12,6 +71,13 @@ class Grant61Test {
         assertFalse(x.permits(x.copy(mode=Access61.READ)))
         assertTrue(x.permits(x.copy()))
     }
+    @Test fun modelCannotLaunchAppsOrGoHomeThroughScreenActions() {
+        for (access in Access61.entries) {
+            assertFalse(access.allows("open"))
+            assertFalse(access.allows("home"))
+        }
+    }
+
     @Test fun noBlindNavigationFromEmptyView(){
         val view=View60("pkg",2,3,640,1024,emptyList())
         assertEquals(listOf("vision"),Wire60.operations(view,Access61.VISUAL,false))

@@ -71,8 +71,21 @@ class PolishMic(private val context: Context) : Microphone {
         }
     }
 
-    internal fun listenInput(pcm: ShortArray?, ready: () -> Unit, result: (Heard) -> Unit) {
-        val request = calls.begin()
+    internal fun listenInput(pcm: ShortArray?, ready: () -> Unit, result: (Heard) -> Unit) =
+        listenInput(pcm, null, ready, result)
+
+    internal fun listenLocal(ticket: Handoff91.Ticket, ready: () -> Unit, result: (Heard) -> Unit) =
+        listenInput(null, ticket, ready, result)
+
+    internal fun listenLocalQa(ticket: Handoff91.Ticket, samples: ShortArray, ready: () -> Unit, result: (Heard) -> Unit) {
+        check(BuildConfig.BUILD_TYPE == "debug" && Build.HARDWARE in setOf("ranchu", "goldfish") &&
+            context.checkSelfPermission(android.Manifest.permission.INTERNET) == android.content.pm.PackageManager.PERMISSION_DENIED)
+        listenInput(samples, ticket, ready, result)
+    }
+
+    private fun listenInput(pcm: ShortArray?, local: Handoff91.Ticket?, ready: () -> Unit, result: (Heard) -> Unit) {
+        if (if (local == null) Handoff91.blocked else !Handoff91.ready(local)) return result(Heard.Unavailable)
+        val request = calls.begin(local)
         main.postDelayed({
             if (calls.current(request)) {
                 cancel()
@@ -102,8 +115,9 @@ class PolishMic(private val context: Context) : Microphone {
         val minimum = AudioRecord.getMinBufferSize(RATE, mono, encoding)
         if (minimum <= 0) return Heard.Unavailable
         val buffer = maxOf(minimum, RATE)
-        val audio = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE, mono, encoding, buffer)
-        try {
+        request.useRecorder({
+            AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE, mono, encoding, buffer)
+        }, AudioRecord::release) { audio ->
             check(audio.state == AudioRecord.STATE_INITIALIZED)
             if (!request.start(audio::startRecording, audio::stop)) return Heard.Unavailable
             check(audio.recordingState == AudioRecord.RECORDSTATE_RECORDING)
@@ -117,10 +131,8 @@ class PolishMic(private val context: Context) : Microphone {
                 }
                 read
             }
-        } finally {
-            request.stopRecording()
-            audio.release()
         }
+        return Heard.Unavailable
     }
 
     private fun recognize(request: Capture, recognizer: Recognizer, ready: () -> Unit,
@@ -173,6 +185,8 @@ val speechAttributes: AudioAttributes = AudioAttributes.Builder()
     .build()
 
 class PolishVoice(private val context: Context) : Voice {
+    // Set only by synthetic mobileQa instrumentation. No input audio or production sink.
+    internal var playbackProbe104: ((String,ShortArray,Int)->Unit)? = null
     private val worker = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
     private var current: ClipPlayback? = null
@@ -279,14 +293,19 @@ class PolishVoice(private val context: Context) : Voice {
 
     internal fun prepareGreeting() { worker.execute { runCatching { readyClip } } }
 
-    override fun say(text: String, speed: Float, started: () -> Unit, done: (Boolean) -> Unit) {
+    override fun say(text: String, speed: Float, started: () -> Unit, done: (Boolean) -> Unit) =
+        sayChecked(text, speed, started, { true }, done)
+
+    internal fun sayChecked(text: String, speed: Float, started: () -> Unit,
+                            permitted: () -> Boolean, done: (Boolean) -> Unit) {
         stopClip()
         val request = ClipPlayback(started, { success ->
             stopClip()
             done(success)
         }, turnRoute)
         current = request
-        main.postDelayed({ request.finish(false) }, 20_000)
+        val synthesisTimeout=Runnable { request.finish(false) }
+        main.postDelayed(synthesisTimeout,20_000L)
         worker.execute {
             if (!request.active) return@execute
             val output = runCatching {
@@ -301,14 +320,22 @@ class PolishVoice(private val context: Context) : Voice {
             if (!request.active) return@execute
             main.post {
                 if (!request.active) return@post
-                runCatching { play(request, output.getOrThrow()) }.onFailure { request.finish(false) }
+                main.removeCallbacks(synthesisTimeout)
+                runCatching {
+                    val clip=output.getOrThrow()
+                    // Only the AudioTrack end marker represents playback completion.
+                    main.postDelayed({ request.finish(false) },localPlaybackDeadline101(clip.pcm.size,clip.rate))
+                    play(request, clip, permitted)
+                    if (BuildConfig.BUILD_TYPE == "mobileQa")
+                        playbackProbe104?.invoke(text,clip.pcm,clip.rate)
+                }.onFailure { request.finish(false) }
             }
         }
     }
 
     private data class Clip(val pcm: ShortArray, val rate: Int, val first: Int)
 
-    private fun play(request: ClipPlayback, clip: Clip) {
+    private fun play(request: ClipPlayback, clip: Clip, permitted: () -> Boolean) {
         val player = AudioTrack.Builder().setAudioAttributes(speechAttributes)
             .setAudioFormat(AudioFormat.Builder().setSampleRate(clip.rate)
                 .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
@@ -342,6 +369,7 @@ class PolishVoice(private val context: Context) : Voice {
             override fun onPeriodicNotification(track: AudioTrack) = Unit
         }, main)
         check(player.setNotificationMarkerPosition(clip.pcm.size) == AudioTrack.SUCCESS)
+        check(request.active && permitted() && request.active)
         player.play()
 
         // play() only queues playback. Wait until the head has passed the first
@@ -363,6 +391,10 @@ class PolishVoice(private val context: Context) : Voice {
 }
 
 class AccessApp : android.app.Application(), VoiceEngine {
+    override fun onCreate() {
+        super.onCreate()
+        if(!android.os.Process.isIsolated())Identity90.install(this)
+    }
     internal val liveMic by lazy { PolishMic(this) }
     internal val liveVoice by lazy { PolishVoice(this) }
     override val microphone by lazy { PolishMic(this) }

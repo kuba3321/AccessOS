@@ -7,6 +7,20 @@ class Agent70Test {
     private val request = "now.battery,agenda.today,notifications.calls"
     private val grants = listOf("agenda","notifications")
 
+    @Test fun parallelReadsJoinInRequestOrderAndRecheckRevocation() {
+        val gate=java.util.concurrent.CountDownLatch(3)
+        val active=java.util.concurrent.atomic.AtomicBoolean(true)
+        val ordered=ReadSequence70.run(request,grants,active::get,{grants},concurrent=true) {
+            gate.countDown()
+            if(gate.await(3,java.util.concurrent.TimeUnit.SECONDS)) LocalEvidence70(it,true) else null
+        }
+        assertEquals(request.split(','),ordered?.evidence?.map{ it?.speech })
+        assertNull(ReadSequence70.run(request,grants,active::get,{grants},concurrent=true) {
+            if(it=="agenda.today") active.set(false)
+            LocalEvidence70(it,true)
+        })
+    }
+
     @Test fun exactScopeAndNoForeignOperation() {
         assertTrue(ReadSequence70.allowed(request,grants))
         assertFalse(ReadSequence70.allowed(request,grants.drop(1)))

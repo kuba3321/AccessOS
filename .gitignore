@@ -15,4 +15,5 @@ captures/
 *.aab
 /wydania/Mila.html
 /wydania/Mila-15-glosow.zip
+/wydania/AccessOS-backend-*.zip
 node_modules/

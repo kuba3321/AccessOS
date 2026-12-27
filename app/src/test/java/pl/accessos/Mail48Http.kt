@@ -16,7 +16,8 @@ internal class Mail48Http(
     token: String,
     private val client: Call.Factory = OkHttpClient.Builder()
         .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false)
-        .callTimeout(6, TimeUnit.SECONDS).build()
+        .callTimeout(6, TimeUnit.SECONDS).build(),
+    private val onRefused:(Int)->Unit={}
 ) : Mail48Source {
     private val bearer = AtomicReference<String?>(token)
     private val active = AtomicReference<Call?>()
@@ -61,12 +62,17 @@ internal class Mail48Http(
         val call = client.newCall(request)
         active.set(call)
         try {
-            check(bearer.get() != null)
+            check(bearer.get() != null && Workspace92.legacy())
             return call.execute().use { response ->
                 when (response.code) {
                     200 -> Unit
                     400 -> throw Mail48Failure("Gmail odrzucił parametry zapytania. Spróbuj wyszukać bez frazy.")
-                    401,403 -> throw Mail48Failure("Gmail odmówił dostępu. Sprawdź połączenie konta w ustawieniach.")
+                    401,403 -> {
+                        cancel()
+                        onRefused(response.code)
+                        throw Mail48Failure(if(response.code==401)"Gmail odmówił dostępu do tej sesji. Połącz ponownie."
+                            else "Gmail odmówił dostępu. Sprawdź uprawnienia lub limit usługi.")
+                    }
                     404 -> throw Mail48Failure("Wiadomość lub wątek jest niedostępny. Wyszukaj ponownie.")
                     429 -> throw Mail48Failure("Osiągnięto limit Gmaila. Spróbuj później.")
                     in 500..599 -> throw Mail48Failure("Błąd serwera Gmaila. Spróbuj później.")

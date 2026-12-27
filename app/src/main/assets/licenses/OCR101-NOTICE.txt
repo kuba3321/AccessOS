@@ -1,0 +1,13 @@
+Offline PDF text recognition
+
+Tesseract4Android 4.9.0 by Adaptech, Apache License 2.0
+https://github.com/adaptech-cz/Tesseract4Android/tree/4.9.0
+Tesseract OCR 5.5.1, Apache License 2.0
+https://github.com/tesseract-ocr/tesseract
+Polish LSTM data, tessdata_fast, Apache License 2.0
+https://github.com/tesseract-ocr/tessdata_fast/tree/87416418657359cb625c412a48b6e1d6d41c29bd
+
+Tesseract4Android also includes Leptonica 1.85.0, libpng 1.6.48 and libjpeg v9f.
+This software is based in part on the work of the Independent JPEG Group.
+Upstream terms and notices are included in assets/ocr101/android.txt,
+tess.txt, tessdata.txt, lept.txt, png.txt and jpeg.txt.

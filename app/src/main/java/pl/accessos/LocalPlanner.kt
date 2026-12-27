@@ -102,7 +102,7 @@ object LocalPlanner : ModelGateway {
             "(?:skończyliśmy|przerwaliśmy))"),
         Command.OPEN to grammar("$READ(?: mi)?(?: $MESSAGE)?"),
         Command.SLOW to grammar("zwolnij(?: tempo)?|$PACE(?:wolniej|za szybko(?: mi)?(?: to)? (?:czytasz|mówisz|idzie))"),
-        Command.FAST to grammar("przy(?:ś|s)piesz(?:a)?(?: tempo)?|$PACE(?:szybciej|żwawiej)"),
+        Command.FAST to grammar("przyspiesz(?:a)?(?: tempo)?|$PACE(?:szybciej|żwawiej)"),
         Command.NORMAL to grammar("(?:normalne|normalny|zwykłe) tempo|$PACE(?:znowu )?(?:normalnie|jak zwykle|tak jak zwykle)" +
             "|wróć do (?:zwykłego|normalnego) tempa"),
         Command.CLOSE to grammar("(?:już wystarczy )?(?:zakończ|zakończę|zamknij|zamykamy)(?: już)?" +

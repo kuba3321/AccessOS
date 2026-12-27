@@ -31,12 +31,59 @@ internal fun step50(raw:String,frame:NavFrame):NavStep? {
     return step.takeIf{ NavPolicy.permits(frame,it) }
 }
 
-internal class Task50(val goal:String, val offered:List<String>) {
+internal class Task50(val goal:String, offered:List<String>) {
+    val offered = offered.toList()
+    // Snapshot the account generation before the planner sees the offer.
+    val mailSession100 = if (Wire100.GMAIL in offered) DailyAccess.lease() else null
+    val contactSession102 = if (ContactVoice102.TOOL in offered) ContactVoice102.lease() else null
+    // Only the approved utterances already selected for this task, never tool results.
+    var turns96:List<String> = emptyList()
+    var disclosed96=0
+    fun route96(route:String,history:List<MilaExchange>):String {
+        val alias=route.substringBefore('|')
+        require("app_"+alias in offered)
+        if(history.isEmpty()){ require(alias==route);return alias }
+        val suffix=route.removePrefix(alias+"|turns96=")
+        require(suffix!=route && history.size<=6)
+        val indices=if(suffix.isEmpty())emptyList() else suffix.split(',').map {
+            require(it.length==1 && it[0] in '0'..'5')
+            it.toInt()
+        }
+        require(indices.size<=5 && indices.all{ it in history.indices } &&
+            indices.zipWithNext().all { (a,b)->a<b })
+        if(turns96.isNotEmpty()){
+            // Synthetic markers (e.g. the mailbox hint) cannot become user context.
+            require(turns96==listOf(goal) && indices.all{it<disclosed96})
+            turns96=indices.map { history[it].user } + goal
+        }
+        return alias
+    }
+    var applications95:Map<String,Offer95> = emptyMap()
     // Per task only. The previous server revision never receives the new phase field.
+    @Volatile var planning104=false
+    @Volatile var choices163=false
+    @Volatile var revision179=false
+    @Volatile var readAvailable129=false
     @Volatile var supportsDefer=false
     @Volatile var supports63=false
     @Volatile var supports70=false
+    @Volatile var supports71=false
+    @Volatile var controlStarted101: Long? = null
+        private set
+    val controlCeiling101: ControlProfile101?
+        get() = controlStarted101?.let {
+            ControlProfile101.ceiling(offered.asSequence().filter { tool -> tool.startsWith("app_") }.distinct().count())
+        }
+
+    @Synchronized fun acceptControl101(startedAt: Long) {
+        require(startedAt >= 0)
+        if (controlStarted101 == null) controlStarted101 = startedAt
+    }
+
     val id=java.util.UUID.randomUUID().toString().replace("-","")
+    // Bound to this task, never to the model that proposed the next read.
+    val results = Results103(id,this.offered.toSet())
+    fun stopResults() = results.stop()
     val trail=mutableListOf<String>()
     private val views=Trail50()
     private var waiting:String?=null

@@ -4,6 +4,57 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class Planner61Test {
+    @Test fun anUncitedReadCannotTurnARejectedParentIntoCompletedEvidence() {
+        val v=screen.copy(items=listOf(item.copy(state="parent=n99")))
+        assertNull(ScreenReading60.capture(v,item.id))
+        val p=create(source,other.copy(dependsOn=listOf("A")))!!
+        assertFalse(p.verify("one",v,v,read))
+        assertEquals("A",p.current!!.id)
+    }
+
+    @Test fun clockShapedLabelMightBeAnAlarmOrAnotherCity() {
+        val p=create(source,other.copy(dependsOn=listOf("A")))!!
+        val first=screen.copy(items=listOf(item.copy(text="9:35 PM",role="Label")))
+        assertTrue(p.verify("one",first,first,read,cited=true))
+        assertTrue(p.context().last().contains("na ekranie widniała godzina"))
+        assertTrue(p.verify("one",screen,screen,read))
+        assertFalse(p.report().contains("była godzina"))
+    }
+
+    @Test fun changingTimeIsBoundToTheReadingEvenWithAPixelWitness() {
+        for (visual in listOf(false,true)) {
+            val p=create(source,other.copy(dependsOn=listOf("A")))!!
+            val clock=item.copy(text="9:35 PM",role="TextClock")
+            val v=screen.copy(items=listOf(clock))
+            val move=if(visual)image.copy(value=clock.text) else read
+            assertTrue(p.verify("one",v,v,move,pixelsVerified=visual))
+            assertTrue(p.context().last().contains("W chwili odczytu"))
+        }
+    }
+
+    @Test fun identityMarkersCannotEnterTheScreenProjection() {
+        for(s in listOf("Klucz API test","API_KEY","api-key","Klucz\u200b_API", "API   key")) {
+            val node=item.copy(text=s)
+            val v=screen.copy(items=listOf(node))
+            assertTrue(s,Guard60.privateText(s))
+            assertTrue(s,Disclosure62.exposed(v).isEmpty())
+            assertNull(ScreenReading60.capture(v,node.id))
+        }
+    }
+
+    @Test fun aMatchingImageLabelWithAmbiguousIdCannotBeVerified() {
+        val v=screen.copy(items=listOf(item,item.copy(text="Inny",box=Box60(3,55,65,88))))
+        assertNull(Visual61.read(v,image))
+    }
+
+    @Test fun sentenceSeparatorDoesNotBecomeASeparateSpokenDot() {
+        val p=create(source,other)!!
+        val first=screen.copy(items=listOf(item.copy(text="Odczyt.")))
+        assertTrue(p.verify("one",first,first,read))
+        assertTrue(p.verify("one",screen,screen,read))
+        assertEquals("Odczytałam kolejno. Odczyt. Lipa",p.report())
+    }
+
     private val source = Subgoal61("A", "one", "Pierwszy odczyt")
     private val other = Subgoal61("B", "one", "Niezależny odczyt")
     private val final = Subgoal61("C", "two", "Ostatni odczyt", listOf("A", "B"))
@@ -14,6 +65,15 @@ class Planner61Test {
     private val image = Move60("read_image", value = "Lipa", box = item.box)
     private fun create(vararg goals: Subgoal61) =
         Planner61.create(goals.toList(), "one", packages.keys, packages)
+
+    @Test fun citedClockInEarlierStepCarriesTimeOfObservationInsteadOfAClaimAboutNow() {
+        val p=create(source,other.copy(dependsOn=listOf("A")))!!
+        val first=screen.copy(items=listOf(item.copy(text="9:35 PM",role="TextClock")))
+        assertTrue(p.verify("one",first,first,read,cited=true))
+        assertTrue(p.context().last().contains("W chwili odczytu"))
+        assertTrue(p.verify("one",screen,screen,read))
+        assertTrue(p.report().contains("W chwili odczytu na ekranie widniała godzina dwudziesta pierwsza trzydzieści pięć"))
+    }
 
     @Test fun invalidGraphOrGrantRejectsTheEntireProposalBeforeAnyAction() {
         assertNull(create())

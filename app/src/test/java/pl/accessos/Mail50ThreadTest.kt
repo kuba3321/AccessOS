@@ -40,6 +40,39 @@ class Mail50ThreadTest {
         assertEquals(listOf("thread wybrany", "c"), calls)
     }
 
+    @Test fun fullReaderStartsAtOldestAndContinuesPastFiveWithoutSkippingLongBodies() {
+        entries = listOf("r1","r2","r3","r4","r5","b","r7").map { row(it) }
+        load = { id -> row(id,body = if(id=="r1") "start " + "x".repeat(13000) + " koniec" else "List $id.") }
+        val full=Mail48(source,refresh=true)
+        full.ask("search","",0)
+        val answers = mutableListOf(full.ask("thread","",2))
+        assertTrue(answers.first().contains("start"))
+        repeat(15) { if(!answers.last().contains("List r7.")) answers += full.ask("next","",0) }
+        val text=answers.joinToString("")
+        assertTrue(text.contains("koniec"))
+        assertEquals(13000,text.count { it=='x' })
+        assertTrue(text.indexOf("koniec") < text.indexOf("List r2."))
+        assertTrue(text.indexOf("List b.") in 1 until text.indexOf("List r7."))
+        calls.clear()
+        full.ask("next","",0)
+        assertTrue(calls.isEmpty())
+    }
+
+    @Test fun differentMessageOrChangedOrderInvalidatesRemainingReading() {
+        for(changeBody in listOf(true,false)) {
+            entries=listOf(row("b"), row("c"))
+            load = { id -> row(id,body="x".repeat(13000)+" koniec") }
+            val full=Mail48(source,refresh=true)
+            full.ask("search","",0)
+            assertTrue(full.ask("thread","",2).contains("xxx"))
+            if(changeBody) load={ id -> row(id,body="x".repeat(13000)+" poufne") }
+            else entries=entries.reversed()
+            val answer=full.ask("next","",0)
+            assertFalse(answer.contains("xxx") || answer.contains("poufne"))
+            assertTrue(answer.contains("zmien",true))
+        }
+    }
+
     @Test fun noBodyFetchedUntilAllThreadMetadataMatches() {
         for (invalid in listOf(
             emptyList(), listOf(row("c")), listOf(row("b"), row("b")),

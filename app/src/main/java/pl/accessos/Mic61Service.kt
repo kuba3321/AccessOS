@@ -25,12 +25,21 @@ internal class Mic61Service : Service() {
         private const val STOP = "pl.accessos.MIC61_STOP"
         private var session = WeakReference<Voice61>(null)
 
-        fun request(host: MilaFrontActivity, owner: Voice61) {
-            check(session.get() == null && owner.canPromote())
+        // QA inputs share immediate revocation but never request a foreground
+        // microphone, acquire RECORD_AUDIO or launch this service.
+        fun claim(owner: Voice61) {
+            check(!Handoff91.blocked && session.get() == null && owner.canPromote())
             session = WeakReference(owner)
+        }
+
+        fun request(host: MilaFrontActivity, owner: Voice61) {
+            check(!owner.syntheticInput)
+            claim(owner)
             checkNotNull(host.startForegroundService(Intent(host, Mic61Service::class.java)
                 .setIdentifier(owner.token)))
         }
+
+        fun cut() { session.get()?.halt() }
 
         fun release(owner: Voice61) {
             if (session.get() === owner) session.clear()
@@ -41,7 +50,7 @@ internal class Mic61Service : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val owner = session.get()
-        if (intent == null || owner == null || intent.identifier != owner.token) {
+        if (intent == null || owner == null || owner.syntheticInput || intent.identifier != owner.token) {
             if (client == null) stopSelfResult(startId)
             return START_NOT_STICKY
         }
@@ -62,7 +71,7 @@ internal class Mic61Service : Service() {
             val notice = Notification.Builder(this, CHANNEL)
                 .setSmallIcon(R.drawable.access)
                 .setContentTitle("Mila • Sterowanie głosem")
-                .setContentText("Mikrofon aktywny. Dotknij, aby zatrzymać sterowanie.")
+                .setContentText("Dotknij, aby zatrzymać sterowanie głosem.")
                 .setContentIntent(halt)
                 .addAction(Notification.Action.Builder(null, "Stop", halt).build())
                 .setVisibility(Notification.VISIBILITY_SECRET)

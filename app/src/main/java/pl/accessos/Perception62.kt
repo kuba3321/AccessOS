@@ -20,6 +20,19 @@ internal object Perception62 {
         }
     }
 
+    // A unit hint is evidence for local formatting only, never a caption or a capability.
+    fun display104(pkg:String, id:String?):Display104? {
+        val name=id?.takeIf{it.startsWith("$pkg:id/")}?.substringAfter('/') ?: return null
+        if (!name.matches(Regex("[a-z_]{3,64}"))) return null
+        val stem=name.removeSuffix("_text")
+        return when {
+            stem.endsWith("_setup_time") || stem.endsWith("_input_duration") -> Display104.DURATION_INPUT
+            stem.endsWith("_hundredths") -> Display104.HUNDREDTHS
+            stem.endsWith("_time") || stem.endsWith("_seconds") -> Display104.TIME
+            else -> null
+        }
+    }
+
     // The parent already owns the click. A single enclosed, passive image can supply its description.
     fun caption(parent: Item60, children: List<Item60>): Item60 {
         if (parent.text.isNotBlank() || parent.ops != listOf("click") || parent.editable || parent.slider != null ||

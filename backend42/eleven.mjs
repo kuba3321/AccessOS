@@ -85,7 +85,24 @@ function compatiblePcm(contentType) {
   })
 }
 
-export async function eleven({ voice, text, signal, onUsage }, { env = process.env, request = fetch } = {}) {
+// Owner-only check on the isolated revision. Never relay plan, identifiers,
+// returned messages or billing details to a phone or a model.
+export async function voiceAllowance101(env=process.env,request=fetch) {
+  const host=env.ELEVENLABS_REGION==='eu'?'https://api.eu.residency.elevenlabs.io':'https://api.elevenlabs.io'
+  const response=await request(host+'/v1/user/subscription',{headers:{'xi-api-key':env.ELEVENLABS_API_KEY},
+    signal:AbortSignal.timeout(6000),redirect:'error'})
+  if(!response.ok){
+    await response.body?.cancel()
+    return {status:response.status}
+  }
+  const {character_count:used,character_limit:limit}=await response.json()
+  if(![used,limit].every(x=>Number.isSafeInteger(x)&&x>=0))return {status:502}
+  return {limit,used}
+}
+const knownFailures101 = new Set(['quota_exceeded','missing_permissions','voice_not_found','model_not_found',
+  'too_many_concurrent_requests','system_busy','detected_unusual_activity','invalid_api_key','invalid_voice_id',
+  'voice_not_allowed','subscription_required','insufficient_credits','model_deprecated','rate_limit_exceeded'])
+export async function eleven({ voice, text, signal, onUsage, onIssue }, { env = process.env, request = fetch } = {}) {
   if (!elevenVoices(env).includes(voice) || !(signal instanceof AbortSignal) || signal.aborted ||
       typeof text !== 'string' || !text.trim() || text.length > 450) throw failure()
   text = speechText(text)
@@ -103,10 +120,32 @@ export async function eleven({ voice, text, signal, onUsage }, { env = process.e
       headers: { 'xi-api-key': env.ELEVENLABS_API_KEY, 'content-type': 'application/json' },
       body: JSON.stringify({ text, language_code: 'pl', model_id: 'eleven_flash_v2_5' })
     })
+    if (response.status !== 200 && onIssue) {
+      let reason
+      const reader=response.body?.getReader()
+      if(reader) {
+        try {
+          const buf=Buffer.alloc(8192)
+          let used=0
+          while(true){
+            const {done,value}=await reader.read()
+            if(done){reason=JSON.parse(buf.toString('utf8',0,used))?.detail?.status;break}
+            if(value.byteLength>buf.length-used)break
+            buf.set(value,used)
+            used+=value.byteLength
+          }
+        } catch {} finally { void reader.cancel().catch(()=>{}) }
+      }
+      onIssue(knownFailures101.has(reason)?reason:'http_'+response.status)
+      throw failure()
+    }
     const cost = response.headers.get('character-cost')
     onUsage?.({ characters: /^\d{1,9}$/.test(cost ?? '') ? Number(cost) : null })
     if (active.aborted || response.status !== 200 || !response.body ||
-        !compatiblePcm(response.headers.get('content-type'))) throw failure()
+        !compatiblePcm(response.headers.get('content-type'))) {
+      onIssue?.('format')
+      throw failure()
+    }
     return pcmFrames(response.body, active)
   } catch {
     await response?.body?.cancel().catch(() => {})

@@ -7,13 +7,20 @@ internal class Voice63(
     private val allowed: () -> Boolean,
     private val deliver: (Voice61Turn) -> Unit
 ) {
-    private fun permitted() = runCatching(allowed).getOrDefault(false)
+    private val ticket = gate.beginPrompt()
+    private var retired = ticket == null
+    // Sampled while the prompt is active as well as at the final callback.
+    // Re-enabling overlap cannot restore a partially recorded proposal.
+    fun current(): Boolean {
+        if (!retired && !runCatching(allowed).getOrDefault(false)) retired = true
+        return !retired
+    }
     // Never start collecting evidence retrospectively if consent changes mid-clip.
-    val evidence = if (permitted()) Evidence(prompt) else null
+    val evidence = if (current()) Evidence(prompt) else null
 
     fun offer(words: String): Boolean {
-        if (evidence?.accepts(words) != true || !permitted()) return false
-        val turn = gate.propose(words) ?: return false
+        if (!current() || evidence?.accepts(words) != true) return false
+        val turn = gate.propose(ticket ?: return false, words) ?: return false
         deliver(turn)
         return true
     }

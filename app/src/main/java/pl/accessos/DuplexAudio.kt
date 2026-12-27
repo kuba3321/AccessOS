@@ -27,6 +27,7 @@ internal class DuplexAudio(
     private class Pcm(val bytes: ByteArray, val cue: Boolean = false, val current: (() -> Boolean)? = null) : Work
     private class Drain(val done: () -> Unit) : Work
 
+    private val session91 = Handoff91.audio.permit()
     private val gate = Object()
     private val queue = ArrayDeque<Work>()
     private var queuedBytes = 0
@@ -41,6 +42,7 @@ internal class DuplexAudio(
             if (closed || failure != null) return
             failure = onFailure
         }
+        if (!Handoff91.audio.valid(session91)) return stop()
         try {
             thread(name = "Duplex-out", isDaemon = true) { outputLoop() }
             thread(name = "Duplex-in", isDaemon = true) { capture(onPcm) }
@@ -113,9 +115,12 @@ internal class DuplexAudio(
 
     private fun capture(onPcm: (ByteArray) -> Unit) {
         if (closed) return
+        val lease = Handoff91.audio.reserve(session91, ::stop) ?: return stop()
+        var released = true
         try {
-            openInput().use { input ->
-                if (closed) return
+            val input = openInput()
+            try {
+                if (closed || !Handoff91.audio.valid(session91)) return
                 input.start()
                 val samples = ShortArray(INPUT_RATE / 25) // 40 ms
                 var used = 0
@@ -133,14 +138,17 @@ internal class DuplexAudio(
                     if (used == samples.size) {
                         val pcm = ByteBuffer.allocate(samples.size * 2).order(ByteOrder.LITTLE_ENDIAN)
                         pcm.asShortBuffer().put(samples)
-                        if (!closed) onPcm(pcm.array())
+                        if (!closed && Handoff91.audio.valid(session91)) onPcm(pcm.array())
                         used = 0
                     }
                 }
+            } finally {
+                released = runCatching { input.close() }.isSuccess
+                check(released)
             }
         } catch (_: Exception) {
             finish(failed = true)
-        }
+        } finally { lease.released(released) }
     }
 
     private fun active(id: Long) = !closed && id == generation

@@ -76,7 +76,7 @@ class MilaListenTest {
     }
 
     @Test fun splitReadsYieldOneReadyAndCompleteFrameAndStopBeforeRelease() {
-        readMila(capture, input, { events += "ready" }) { samples ->
+        readMila(capture, { input }, { events += "ready" }) { samples, _ ->
             assertEquals(640, samples.size)
             assertTrue(samples.all { it == Short.MAX_VALUE })
             assertEquals(32767.0, milaRms(samples), 0.1)
@@ -91,7 +91,7 @@ class MilaListenTest {
             override fun read(samples: ShortArray, offset: Int) = if (offset == 0) 320 else -3
         }
         assertThrows(IllegalStateException::class.java) {
-            readMila(capture, broken, { events += "ready" }) { fail("incomplete frame"); true }
+            readMila(capture, { broken }, { events += "ready" }) { _, _ -> fail("incomplete frame"); true }
         }
         assertEquals(listOf("start", "halt", "close"), events)
     }
@@ -103,7 +103,7 @@ class MilaListenTest {
                 return samples.size
             }
         }
-        readMila(capture, cancelled, { fail("late ready") }) { fail("late PCM"); false }
+        readMila(capture, { cancelled }, { fail("late ready") }) { _, _ -> fail("late PCM"); false }
         assertEquals(listOf("start", "halt", "close"), events)
     }
 
@@ -112,14 +112,14 @@ class MilaListenTest {
             override fun read(samples: ShortArray, offset: Int) = -3
         }
         assertThrows(IllegalStateException::class.java) {
-            readMila(capture, broken, { fail("ready") }) { fail("PCM"); true }
+            readMila(capture, { broken }, { fail("ready") }) { _, _ -> fail("PCM"); true }
         }
         assertEquals(listOf("start", "halt", "close"), events)
     }
 
     @Test fun stopBeforeInitializationNeverStartsTheDevice() {
         capture.cancel()
-        readMila(capture, input, { fail("ready") }) { fail("PCM"); true }
+        readMila(capture, { input }, { fail("ready") }) { _, _ -> fail("PCM"); true }
         assertEquals(listOf("close"), events)
     }
 

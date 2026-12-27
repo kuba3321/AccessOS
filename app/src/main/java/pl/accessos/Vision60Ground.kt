@@ -53,9 +53,10 @@ internal object Ground60 {
 
     // Scroll containers are not tap controls. A different interactive
     // element, including a disabled one, must not become a raw gesture.
-    private fun Item60.control() = ops.any { it !in scrollOps } || state.split(' ').any {
-        it in listOf("disabled", "editable", "interactive") || it.startsWith("range=") || it.startsWith("checked=")
-    }
+    private fun Item60.control() = editable || slider != null || verifiedTab || externalTab ||
+        ops.any { it !in scrollOps } || state.split(' ').any {
+            it in listOf("disabled", "editable", "interactive") || it.startsWith("range=") || it.startsWith("checked=")
+        }
     private val scrollOps = setOf("up", "down", "left", "right")
 
     fun unmapped(view: View60, box: Box60) = Mask62.clear(view, box) &&
@@ -83,6 +84,8 @@ internal object Ground60 {
         val node = view.items.singleOrNull { it.control() && it.box.intersection(box) > 0 } ?: return null
         if ("click" !in node.ops || !mask.clear(node.box) || node.role == "ocr" || node.id.isBlank() ||
             view.items.count { it.id == node.id } != 1) return null
+        // A native click acts on the entire node, not only the proposed caption.
+        if (view.items.any { it !== node && it.control() && it.box.intersection(node.box) > 0 }) return null
         // A small caption can name a large control. Its centre and most of
         // the caption must be inside that one control, not just touch it.
         val x = box.left + (box.right - box.left) / 2
@@ -103,10 +106,27 @@ internal object Ground60 {
             !Mask62.forbidden(normalized) && !grouped.containsMatchIn(normalized)
     }
 
-    fun reading(view: View60, text: String, box: Box60): Item60? {
+    // A verified omission is missing metadata. The complete window was
+    // inspected locally before export. This exception is for citations only.
+    fun citation173(view:View60,box:Box60) = view.omitted161.isNotEmpty() &&
+        Partial161.verified173(view) && HandsPolicy60.clear(box,Box60(0,0,view.width,view.height),emptyList())
+
+    fun reading(view: View60, text: String, box: Box60, hybrid149:Boolean=false): Item60? {
+        if (view.items.distinctBy { it.id }.size != view.items.size) return null
         val mask = Mask62.plan(view) ?: return null
-        if (!mask.clear(box) || !safeLabel(text)) return null
+        if ((!mask.clear(box) && !(hybrid149 && citation173(view,box))) || !safeLabel(text) && !(hybrid149 && PublicNumbers149.hybridValue158(view,text))) return null
         val label = clean(text)
+        // A visual fallback cannot contradict a complete, co-located native
+        // measurement. Allow a wider row or a spoken value without its heading.
+        if (hybrid149 && PublicNumbers149.qualifiedMeasure157(label)) {
+            val value=label.filter(Char::isDigit)
+            if (view.items.any { item ->
+                    item.role!="ocr" && item.ops.isEmpty() && mask.clear(item.box) &&
+                        item.box.intersection(box)>=minOf(item.box.area,box.area)*0.75 &&
+                        PublicNumbers149.qualifiedMeasure157(item.text) &&
+                        item.text.filter(Char::isDigit)!=value
+                }) return null
+        }
         // A whole-screen OCR box that happens to contain one matching caption is
         // insufficient evidence. Require most of this line in one matching node.
         return view.items.singleOrNull { item ->
@@ -135,6 +155,7 @@ internal object Ground60 {
     // A read can survive layout outside its region. It still needs a second capture
     // and exact pixel comparison. This exemption never authorises gestures.
     fun sameRegion(before: View60, after: View60, box: Box60): Boolean {
+        if (citation173(before,box)) return before==after && Partial161.verified173(after)
         if (!Mask62.clear(before, box) || !Mask62.sameZones(before, after) || before.copy(items=after.items) != after ||
             before.items.size != after.items.size) return false
         return before.items.indices.all { i ->
@@ -190,13 +211,10 @@ internal object Ground60 {
     }
 
     fun crop(view: View60, box: Box60, width: Int, height: Int): Box60? {
-        if (!box.inside(view) || width !in 1..view.width || height !in 1..view.height) return null
+        if (width !in 1..view.width || height !in 1..view.height) return null
         // Allow one pixel of rounding on the shorter side.
         if (abs(width.toLong() * view.height - height.toLong() * view.width) >
             maxOf(view.width, view.height)) return null
-        return Box60((box.left.toLong() * width / view.width).toInt(),
-            (box.top.toLong() * height / view.height).toInt(),
-            ((box.right.toLong() * width + view.width - 1) / view.width).toInt(),
-            ((box.bottom.toLong() * height + view.height - 1) / view.height).toInt())
+        return Window162.scaled(view,box,width,height)
     }
 }

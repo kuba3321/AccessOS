@@ -8,11 +8,6 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.content.edit
 import java.time.Instant
-import java.time.LocalDate
-import java.time.ZoneId
-
-private val gmailVoiceEnd = LocalDate.of(2027, 2, 1)
-    .atStartOfDay(ZoneId.of("Europe/Warsaw")).toInstant()
 
 internal data class IntegrationStatus50(
     val unlocked: Boolean = false,
@@ -27,10 +22,14 @@ internal data class IntegrationStatus50(
     val calendarRead: Boolean = false,
     val calendarWrite: Boolean = false,
     val gmail: Boolean = false,
-    val now: Instant = Instant.MAX
+    val now: Instant = Instant.MAX,
+    val mcp100:Boolean=false,
+    val voice100:Boolean=false,
+    val contactVoice:Boolean=false,
+    val sharedReader103:Boolean=false
 ) {
     val supportsControl get() = api >= 33 && (build == "pilot" || build == "mobileQa")
-    val gmailVoicePeriod get() = now < gmailVoiceEnd
+    val gmailVoicePeriod get() = Workspace92.legacy(now)
 
     val offered: List<String> get() = buildList {
         if (!unlocked) return@buildList
@@ -38,8 +37,11 @@ internal data class IntegrationStatus50(
         if (!daily) return@buildList
         if (listenerAllowed && listenerConnected) add("notifications")
         if (calendarRead) add("agenda")
-        add("proposal")
-        if (gmail && gmailVoicePeriod) add("gmail_read")
+        if (mcp100 && gmail && voice100) add(Wire100.GMAIL)
+        else add("proposal")
+        if (!mcp100 && gmail && gmailVoicePeriod) add("gmail_read")
+        if (contactVoice && "gmail_read" !in this && (Wire100.GMAIL !in this || sharedReader103))
+            add(ContactVoice102.TOOL)
     }
 
     val controlState get() = when {
@@ -65,7 +67,10 @@ internal data class IntegrationStatus50(
 
     val mailState get() = when {
         !gmail -> "Testowy Gmail odłączony."
-        !daily || !gmailVoicePeriod -> "Gmail połączony. Odczyt tylko z panelu."
+        mcp100 && daily && voice100 -> "Testowy Gmail przez Google MCP. Odczyt także w rozmowie."
+        mcp100 -> "Testowy Gmail przez Google MCP. Odczyt tylko z panelu."
+        !gmailVoicePeriod -> "Do poczty potrzebuję zgodnego połączenia Google MCP."
+        !daily -> "Gmail połączony. Odczyt tylko z panelu."
         else -> "Gmail połączony. Odczyt dostępny też w rozmowie."
     }
 }
@@ -79,17 +84,26 @@ internal object IntegrationHub50 {
     private inline fun available(check: () -> Boolean) = try { check() }
         catch (_: RuntimeException) { false }
 
+    fun contactCurrent103(lease:Epoch90.Lease, granted:(()->Boolean)?) =
+        lease.current && available { granted?.invoke()==true } && lease.current
+
     fun optedIn(c: Context): Boolean = available {
         MilaVault.permissions(c,STORE).getBoolean(CONTROL, false)
     }
 
     fun setOptedIn(c: Context, enabled: Boolean) {
+        if(!enabled)Identity90.stopWork()
         MilaVault.permissions(c,STORE).edit { putBoolean(CONTROL, enabled) }
     }
 
-    fun offered(c: Context): List<String> = status(c).offered + Apps60.grants(c)
+    fun offered(c: Context, contactProfile: MilaProfile? = null): List<String> {
+        val scope=Access96.current(c)
+        val apps=Apps60.grants(c,scope)
+        val ordinaryProfile=contactProfile.takeUnless { apps.isNotEmpty() && scope==Access96.READER }
+        return status(c,ordinaryProfile).offered.filter { it!="android_control" || scope==Access96.DEV } + apps
+    }
 
-    fun status(c: Context): IntegrationStatus50 {
+    fun status(c: Context, contactProfile: MilaProfile? = null): IntegrationStatus50 {
         if (!available { c.dailyUnlocked() }) return IntegrationStatus50()
         fun allowed(permission: String) = available {
             c.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
@@ -112,17 +126,23 @@ internal object IntegrationHub50 {
             calendarRead = allowed(Manifest.permission.READ_CALENDAR),
             calendarWrite = allowed(Manifest.permission.WRITE_CALENDAR),
             gmail = DailyAccess.connected(),
+            mcp100 = DailyAccess.bound100(),
+            voice100 = DailyAccess.voice100(),
+            contactVoice = available { ContactVoice102.offered(c,contactProfile) },
+            sharedReader103 = contactProfile?.offers103==true && contactProfile.integrations100 &&
+                contactProfile.access96==Access96.READER && contactProfile.identity90.current,
             now = Instant.now()
         )
     }
 }
 
 // The mail reader is the single validator of search words and addresses.
-internal fun mailRequest50(mode: String, index: String, text: String): String? {
+internal fun mailRequest50(mode: String, index: String, text: String, mail101: Boolean = false): String? {
     val number = index.ifEmpty { "0" }
-    if (number.length != 1 || number[0] !in '0'..'5') return null
+    if (!mailIndex50(mode, number, mail101)) return null
     val value = when (mode) {
         "read", "thread" -> ""
+        "more", "next" -> if (text.isBlank()) "" else return null
         "search" -> text.trim()
         "draft", "find" -> text.trim().ifEmpty { return null }
         else -> return null

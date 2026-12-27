@@ -2,6 +2,9 @@
 !Dockerfile
 !.dockerignore
 !server.mjs
+!openai101.mjs
+!budget101.mjs
+!agenda101.mjs
 !asr.mjs
 !compute.mjs
 !package.json
@@ -15,3 +18,5 @@
 !adapter70.mjs
 !registry70.mjs
 !runtime70.mjs
+!orchestration71.mjs
+!memory81.mjs

@@ -45,7 +45,7 @@ async function request(t,actions,limit=4,headers={'X-Mila-Agent':'70'},data=body
   const originFetch=globalThis.fetch
   const calls=[],store=memory(),book=ledger(store,{...caps,dayTurns:limit})
   const owner=randomBytes(32).toString('base64url'),hash=createHash('sha256').update(owner).digest()
-  const bearer=development?await book.exchange(await book.invite(true)):owner
+  let bearer=development?await book.exchange(await book.invite(true)):owner
   t.mock.method(globalThis,'fetch',async(url,opts)=>{
     calls.push(JSON.parse(opts.body))
     const [name,args]=actions.shift()
@@ -59,6 +59,14 @@ async function request(t,actions,limit=4,headers={'X-Mila-Agent':'70'},data=body
   gateway.listen(0,'127.0.0.1')
   await once(gateway,'listening')
   t.after(()=>{gateway.closeAllConnections();gateway.close()})
+  if(!development && headers['X-Mila-Memory']==='81'){
+    const invitation=await book.invite()
+    const result=await originFetch('http://127.0.0.1:'+gateway.address().port+'/v1/pair',{method:'POST',
+      headers:{'X-Mila-Agent':'70','X-Mila-Memory-Client':'81','Content-Type':'application/json'},
+      body:JSON.stringify({pin:invitation})})
+    assert.equal(result.headers.get('x-mila-memory'),'81')
+    bearer=(await result.json()).token
+  }
   const post=async(input,extra={})=>{
     const res=await originFetch('http://127.0.0.1:'+gateway.address().port+'/v2/turn',{method:'POST',
       headers:{...headers,...extra,Authorization:'Bearer '+bearer,'Content-Type':'application/json'},body:JSON.stringify(input)})
@@ -209,22 +217,136 @@ test('reservation closing after the deadline never authorizes a provider send',a
   assert.equal(book.active(revised),false)
   assert.equal(book.active(ticket),false)
 })
-test('unavailable notification categories are not advertised, direct evidence precedes navigation',()=>{
+test('unavailable notification categories are not advertised and both authorized methods remain available',()=>{
   const input={...body,agent70:true,noMissed70:true,task:{...task,tools:['notifications','app_clock','control61']}}
-  const tools=prepare70(input).tools.map(t=>t.function)
+  const offer=prepare70(input)
+  const tools=offer.tools.map(t=>t.function)
   const granted=name=>tools.find(t=>t.name===name).parameters.properties
   assert.ok(!granted('notifications').mode.enum.includes('calls'))
   assert.ok(!granted('read_sequence').steps.items.enum.includes('notifications.calls'))
-  assert.ok(tools.findIndex(t=>t.name==='read_phone') < tools.findIndex(t=>t.name==='use_android'))
+  assert.ok(granted('read_phone').steps.items.enum.includes('now.time'))
+  assert.deepEqual(granted('use_android').app.enum,['clock'])
+  assert.match(offer.messages[0].content,/Preferuj dozwolone API.*ten sam wynik/u)
 })
 
-test('lack of progress changes the recommended method without widening the screen offer',()=>{
+test('lack of progress informs the model without reordering or widening screen tools',()=>{
   const data={...body,agent70:true,task:{...task,seq:1,tools:['app_clock']},
     screen:{app:'clock',dialog:false,ops:['vision'],image:'',trail:[],phase:{context:[],next:''},
       nodes:[{id:'n01',role:'Button',text:'Fikcyjna funkcja',state:'',box:[1,2,100,210],ops:['click']}]}}
   const names=i=>prepare70(i).tools.map(t=>t.function.name)
   const initial=names(data),retry=names({...data,progress70:state70('1.1.0.1.0.0')})
   assert.deepEqual(new Set(initial),new Set(retry))
-  assert.ok(initial.indexOf('click') < initial.indexOf('vision'))
-  assert.ok(retry.indexOf('vision') < retry.indexOf('click'))
+  assert.ok(initial.includes('click') && initial.includes('vision'))
+  assert.deepEqual(initial,retry)
+  const rules=prepare70({...data,progress70:state70('1.1.0.1.0.0')}).messages[0].content
+  assert.match(rules,/Brak potwierdzonego postępu/)
+  assert.doesNotMatch(rules,/najpierw użyj drzewa|Gest to ostatnia możliwość/i)
+})
+
+const headers71={'X-Mila-Agent':'70','X-Mila-Orchestration':'71'}
+const node71=(id,op,...args)=>({id,op,args})
+const initial71={nodes:[node71('a','read','storage.used'),node71('b','read','storage.total'),
+  node71('c','percent','a','b')],outputs:['c']}
+const revision71={nodes:[initial71.nodes[1],node71('d','read','storage.free'),
+  node71('a','subtract','b','d'),initial71.nodes[2]],outputs:['c']}
+test('one task: clarification, computed goal, repair only the unavailable measurement',async t=>{
+  const q='Którą pamięć masz na myśli?'
+  const start=await request(t,[['ask_detail',{question:q}],['derive_local',initial71],['derive_local',revision71]],4,headers71)
+  assert.equal(start.res.headers.get('x-mila-orchestration'),'71')
+  assert.equal(start.text,JSON.stringify({type:'ask',value:q})+'\n{"type":"done"}\n')
+  const ask={...body,task:{...task,seq:1},follow:{kind:'ask',proof:q,answer:'Wewnętrzną.'}}
+  const altered=await start.post({...ask,follow:{...ask.follow,proof:'Inny cel?'}})
+  assert.notEqual(altered.res.status,200)
+  assert.equal(start.calls.length,1)
+  const flow=await start.post(ask)
+  assert.equal(flow.res.status,200)
+  assert.equal(JSON.parse(flow.text.split('\n')[0]).value,JSON.stringify(initial71))
+  const retry={...body,task:{...task,seq:2},follow:{kind:'flow',proof:JSON.stringify(initial71),failed:['a']}}
+  const result=await start.post(retry)
+  assert.equal(result.res.status,200)
+  assert.equal(JSON.parse(result.text.split('\n')[0]).value,JSON.stringify(revision71))
+  assert.equal(result.calls.length,3)
+  assert.equal(result.day.advancedCalls,1)
+  assert.equal(result.day.continuationCalls,2)
+  assert.equal(result.day.tasks,1)
+  assert.equal(result.day.screenCalls??0,0)
+  assert.deepEqual(result.calls[2].tools.map(x=>x.function.name).sort(),['derive_local','refuse'])
+  assert.notEqual((await start.post(retry)).res.status,200)
+  assert.equal(start.calls.length,3)
+})
+test('links only refer to provided history, not raw credentials or forged claims',async t=>{
+  const data={...body,history:[{user:'Opisz lipę.',answer:'To drzewo liściaste.'}]}
+  const link={target:0,kind:'return',answer:'Lipa ma pachnące kwiaty.'}
+  const r=await request(t,[['answer_link',link]],4,{...headers71,'X-Mila-Targets':'0'},data)
+  assert.equal(JSON.parse(r.text.split('\n')[0]).value,JSON.stringify(link))
+  const bad=await r.post({...data,task:{...task,id:'c'.repeat(32)}},{'X-Mila-Links':'0.3.return'})
+  assert.equal(bad.res.status,400)
+  assert.equal(r.calls.length,1)
+})
+
+const h81={...headers71,'X-Mila-Memory':'81'}
+const data81={...body,text:'Przypomnij nazwę sprzętu w kuchni.',memory81:'single',task:{...task,tools:[]}}
+const query81=['recall_local',{kind:'device',terms:[],related:'kuchnia'}]
+test('81 private lookup sends no records, no context, no escalation and no commands',async t=>{
+  const r=await request(t,[query81],4,h81,data81)
+  assert.equal(r.res.status,200)
+  assert.equal(r.res.headers.get('x-mila-memory'),'81')
+  assert.equal(r.calls.length,1)
+  assert.deepEqual(r.calls[0].tools.map(x=>x.function.name).sort(),['propose_local','recall_local','refuse'])
+  assert.deepEqual(r.calls[0].messages.slice(1),[{role:'user',content:data81.text}])
+  assert.equal(r.text,'{"type":"memory","value":"lookup|device||kuchnia"}\n{"type":"done"}\n')
+})
+test('81 rejects signal without negotiation and rejects arbitrary extra payloads',async t=>{
+  const r=await request(t,[],4,headers71,data81)
+  assert.equal(r.res.status,400)
+  for(const extra of [{task},{text:'Zapisz klucz API próbka.'},{text:'Pamiętaj hasło próbne.'},{history:[{user:'Cel.',answer:'Tak.'}]},{entries:[]},{memory81:false},{canResume:true}]){
+    assert.equal((await r.post({...data81,...extra},h81)).res.status,400)
+  }
+  assert.equal(r.calls.length,0)
+})
+test('81 refuses invented details',async t=>{
+  const args={operation:'create',kind:'device',name:'Robot',detail:'Światło'}
+  const r=await request(t,[['propose_local',args]],4,h81,{...data81,text:'Zapisz Robot jako odkurzacz.'})
+  assert.doesNotMatch(r.text,/"type":"memory"/)
+  assert.equal(r.res.status,200)
+  assert.match(r.text,/"type":"refuse"/)
+})
+test('legacy 71 never receives a memory tool even if the provider invents one',async t=>{
+  const legacy=await request(t,[query81],4,headers71)
+  assert.equal(legacy.calls.length,1)
+  assert.ok(!legacy.calls.at(-1).tools.some(x=>x.function.name==='recall_local'))
+  assert.doesNotMatch(legacy.text,/"type":"memory"/)
+})
+test('81 proposes only a local review, no execution',async t=>{
+  const args={operation:'update',kind:'device',name:'Eos',detail:'Lampka na biurku'}
+  const r=await request(t,[['propose_local',args]],4,h81,{...data81,text:'Zmień opis Eos na Lampka na biurku.'})
+  assert.equal(r.text,'{"type":"memory","value":"update|device|Eos|Lampka na biurku"}\n{"type":"done"}\n')
+})
+
+test('81 admission is bound to the paired credential and not available to legacy clients',async t=>{
+  const r=await request(t,[query81],4,h81,data81,true)
+  assert.ok([401,403,429].includes(r.res.status))
+  assert.equal(r.calls.length,0)
+})
+test('81 literal names have boundaries and secrets cannot reach the provider',async t=>{
+  const args={operation:'remove',kind:'person',name:'Ewa',detail:''}
+  const r=await request(t,[['propose_local',args]],4,h81,{...data81,text:'Usuń Ewańska.'})
+  assert.match(r.text,/"type":"refuse"/)
+  for(const text of ['Zapamiętaj klucz API próba','PIN jest ukryty','token sesji','Dane a@a.pl']){
+    const rejected=await r.post({...data81,text,task:{...data81.task,id:'d'.repeat(32)}})
+    assert.equal(rejected.res.status,400)
+  }
+  assert.equal(r.calls.length,1)
+})
+
+test('81 opt-in dialogue can look up an object by context but never proposes a write',async t=>{
+  const data={...data81,memory81:'lookup',history:[{user:'Opisz kuchnię.',answer:'To miejsce przygotowywania posiłków.'}]}
+  const r=await request(t,[query81],4,h81,data)
+  assert.equal(r.res.status,200)
+  const tools=r.calls[0].tools.map(x=>x.function.name)
+  assert.ok(tools.includes('recall_local') && tools.includes('calculate'))
+  assert.ok(!tools.includes('propose_local') && !tools.includes('request_review'))
+  assert.equal(r.text,'{"type":"memory","value":"lookup|device||kuchnia"}\n{"type":"done"}\n')
+  assert.equal(r.calls.length,1)
+  assert.equal(r.day.turns,1)
 })

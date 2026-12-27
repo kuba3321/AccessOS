@@ -1,0 +1,12 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <queries>
+        <package android:name="pl.accessos.qa"/>
+    </queries>
+    <application>
+        <!-- Independent test-APK process. Requires a signed QA caller starting for result. -->
+        <activity android:name="pl.accessos.Manual175Activity"
+            android:exported="true" android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar"
+            android:label="Instrukcja"/>
+    </application>
+</manifest>

@@ -25,7 +25,7 @@ class Session @JvmOverloads constructor(
     private val render: (Screen) -> Unit,
     private val signal: (Signal) -> Unit,
     private val conversation: Conversation = Conversation(),
-    private val interpreter: Interpreter = LocalPlanner,
+    private val interpreter: Interpreter? = null,
     private val deadline: Deadline? = null,
     private val dialogue: Dialogue? = null
 ) {
@@ -295,6 +295,8 @@ class Session @JvmOverloads constructor(
     private fun respond(text: String) {
         if (!current()) return
         if (dialogue != null) return ask(dialogue, text)
+        // Only the standalone practice session can reach the old grammar.
+        val interpreter = this.interpreter ?: LocalPlanner
         if (text.isBlank() || text.length > 1024) return execute(Command.UNKNOWN)
         val ticket = ++epoch
         val id = turnId
@@ -536,8 +538,8 @@ class Session @JvmOverloads constructor(
         trace.add(Step.STOP, playback)
         cancelSafely(voice::stop)
         cancelSafely(mic::cancel)
-        cancelSafely(interpreter::cancel)
-        dialogue?.let { cancelSafely(it::cancel) }
+        if (dialogue != null) cancelSafely(dialogue::cancel)
+        else interpreter?.let { cancelSafely(it::cancel) }
         conversation.discardPending()
         if (background || expired) {
             exchanges.clear()

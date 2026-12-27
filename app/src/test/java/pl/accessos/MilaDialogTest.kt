@@ -4,6 +4,38 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class MilaDialogTest {
+    @Test fun longerLocalTurnPreservesFinalClauseAfterPause() {
+        val longTurn = MilaDialog({}, {}, longTurn = true)
+        val first = "Opisz sytuację i zaplanuj spotkanie."
+        repeat(300) { longTurn.frame(900.0, null, true, first, false) { "" } }
+        assertNull(longTurn.frame(0.0, null, true, first, true) { "" })
+        repeat(40) { assertNull(longTurn.frame(0.0, null, true, null, false) { "" }) }
+        repeat(100) { assertNull(longTurn.frame(900.0, null, true, null, false) { "" }) }
+        val last = "Nie zmieniaj terminu."
+        repeat(45) { assertNull(longTurn.frame(0.0, null, true, null, false) { last }) }
+        assertEquals("$first $last", longTurn.frame(0.0, null, true, null, false) { last })
+    }
+
+    @Test fun overlongLocalTurnDoesNotBecomeAClippedRequest() {
+        val longTurn = MilaDialog({}, {}, longTurn = true)
+        val invalid = "a".repeat(2001)
+        repeat(10) { longTurn.frame(900.0, null, true, invalid, false) { "" } }
+        repeat(17) { assertNull(longTurn.frame(0.0, null, true, null, false) { invalid }) }
+        assertEquals("", longTurn.frame(0.0, null, true, null, false) { invalid })
+    }
+
+    @Test fun longerDictationStillCutsPlaybackAsSoonAsFreshSpeechIsConfirmed() {
+        var cuts = 0
+        val longTurn = MilaDialog({}, { cuts++ }, longTurn = true)
+        val clip = "Zaraz coś sprawdzę."
+        repeat(5) { longTurn.frame(900.0, clip, true, "która godzina", false) { "" } }
+        assertEquals(1, cuts)
+        repeat(300) {
+            assertNull(longTurn.frame(900.0, null, true, "która godzina", false) { "" })
+        }
+        assertEquals(1, cuts)
+    }
+
     private val events = mutableListOf<String>()
     private val dialog = MilaDialog(
         onPartial = { events += "partial $it" },
